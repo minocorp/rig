@@ -10,6 +10,7 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController!
     private var settingsController: SettingsWindowController!
     private var onboardingController: OnboardingWindowController?
+    private var isShuttingDown = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -35,21 +36,20 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Escape hatch: reopening Rig from Spotlight or Finder always surfaces Settings
-    /// even if the menu bar icon was hidden behind the notch or a divider.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         settingsController?.show()
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        let h = host
-        let semaphore = DispatchSemaphore(value: 0)
-        Task { @MainActor in
-            await h?.shutdown()
-            semaphore.signal()
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isShuttingDown else { return .terminateNow }
+        isShuttingDown = true
+        statusBarController?.hideControlCenter()
+        Task { @MainActor [weak self] in
+            await self?.host.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
         }
-        _ = semaphore.wait(timeout: .now() + 1.0)
+        return .terminateLater
     }
 }
 

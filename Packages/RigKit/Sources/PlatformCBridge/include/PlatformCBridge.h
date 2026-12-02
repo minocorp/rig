@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 typedef void (*RigCarbonHotKeyCallback)(uint32_t hotkeyID, void * _Nullable userData);
 
 bool RigCarbonInstallHandler(RigCarbonHotKeyCallback callback, void * _Nullable userData);
+void RigCarbonUninstallHandler(void);
 void * _Nullable RigCarbonRegisterHotKey(uint32_t hotkeyID, uint32_t keyCode, uint32_t carbonModifiers);
 void RigCarbonUnregisterHotKey(void * _Nullable hotKeyRef);
 
@@ -19,7 +20,7 @@ void RigCarbonUnregisterHotKey(void * _Nullable hotKeyRef);
 
 bool RigAXGetWindowID(AXUIElementRef element, CGWindowID *outWindowID);
 
-// MARK: - Media Key Parsing (NX_SYSDEFINED)
+// MARK: - Thread-Safe Media Key Parsing (Zero AppKit)
 
 typedef struct {
     int32_t keyCode;
@@ -29,17 +30,17 @@ typedef struct {
 
 bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo);
 
-// MARK: - Appearance (Zero-TCC SkyLight dlsym + fallback)
+// MARK: - Keyboard Layout Translation
 
-bool RigIsDarkMode(void);
-bool RigSetDarkMode(bool dark);
+bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen);
 
 // MARK: - Mouse Acceleration (IOHID)
 
 bool RigGetMouseScaling(double *outScaling);
 bool RigSetMouseScaling(double scaling);
+bool RigSetPointerLinear(bool linear);
 
-// MARK: - System Metrics (Zero-TCC Mach / IOKit / BSD)
+// MARK: - System Metrics & Hardware Telemetry (Zero-TCC Mach / IOKit / BSD)
 
 typedef struct {
     uint64_t cpuUserTicks;
@@ -48,21 +49,44 @@ typedef struct {
     uint64_t cpuNiceTicks;
     uint64_t memoryUsedBytes;
     uint64_t memoryTotalBytes;
+    uint64_t swapUsedBytes;
     uint64_t diskFreeBytes;
     uint64_t diskTotalBytes;
+    uint64_t diskReadBytes;
+    uint64_t diskWriteBytes;
     uint64_t netRxBytes;
     uint64_t netTxBytes;
     int32_t batteryPercent;
     bool hasBattery;
     bool isCharging;
+    bool isPluggedIn;
+    int32_t batteryCycleCount;
+    double batteryHealthPercent;
+    double batteryWatts;
+    double batteryTemperatureC;
+    int32_t batteryTimeRemainingMinutes;
+    double cpuTemperatureC;
+    double gpuTemperatureC;
+    double systemPowerWatts;
+    int32_t fanRPM;
+    double gpuUsagePercent;
 } RigRawMetrics;
 
-bool RigReadSystemMetrics(RigRawMetrics *outMetrics);
+typedef struct {
+    int32_t pid;
+    char name[128];
+    uint64_t residentBytes;
+    uint64_t cpuTimeNs;
+} RigProcessSample;
 
-// MARK: - External Display DDC/CI (Apple Silicon IOAVService dlsym)
+bool RigReadSystemMetrics(RigRawMetrics *outMetrics);
+int32_t RigReadProcesses(RigProcessSample *buffer, int32_t maxCount);
+
+// MARK: - Apple Silicon DDC/CI & Display Services
 
 typedef struct {
     uint32_t index;
+    uint32_t cgDisplayID;
     uint32_t vendorID;
     uint32_t productID;
     bool supportsDDC;
@@ -72,6 +96,24 @@ typedef struct {
 int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCount);
 bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value);
 bool RigDDCReadVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t *outCurrent, uint16_t *outMax);
+
+bool RigAppleDisplayGetBrightness(uint32_t displayID, float *outBrightness);
+bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness);
+
+// MARK: - Virtual Display (CoreGraphics SPI via runtime lookup)
+
+id _Nullable RigCreateVirtualDisplay(
+    const char *name,
+    uint32_t width,
+    uint32_t height,
+    uint32_t ppi,
+    bool hiDPI,
+    uint32_t *outDisplayID
+);
+
+// MARK: - XPC Audit Token Code Signing Verification
+
+bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID);
 
 NS_ASSUME_NONNULL_END
 

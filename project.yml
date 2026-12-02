@@ -37,6 +37,11 @@ targets:
         excludes:
           - Info.plist
           - Rig.entitlements
+      - path: Workers/RigSystemHelper/ai.minocorp.rig.system-helper.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchDaemons
     entitlements:
       path: App/Rig.entitlements
     settings:
@@ -44,13 +49,15 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.rig
         PRODUCT_NAME: Rig
         INFOPLIST_FILE: App/Info.plist
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "2"
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - package: RigKit
         product: PlatformCBridge
+      - package: RigKit
+        product: RigIPC
       - package: RigKit
         product: CoreKit
       - package: RigKit
@@ -63,6 +70,11 @@ targets:
         embed: true
       - target: RigDisplayWorker
         embed: true
+      - target: RigSystemHelper
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Library/HelperTools
 
   RigMonitorWorker:
     type: xpc-service
@@ -81,7 +93,7 @@ targets:
       - package: RigKit
         product: PlatformCBridge
       - package: RigKit
-        product: CoreKit
+        product: RigIPC
 
   RigDisplayWorker:
     type: xpc-service
@@ -100,4 +112,22 @@ targets:
       - package: RigKit
         product: PlatformCBridge
       - package: RigKit
-        product: CoreKit
+        product: RigIPC
+
+  RigSystemHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Workers/RigSystemHelper
+        excludes:
+          - ai.minocorp.rig.system-helper.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.rig.system-helper
+        PRODUCT_NAME: RigSystemHelper
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: RigKit
+        product: PlatformCBridge
+      - package: RigKit
+        product: RigIPC

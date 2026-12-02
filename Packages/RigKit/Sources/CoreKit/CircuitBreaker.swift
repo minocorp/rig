@@ -1,52 +1,48 @@
 import Foundation
 
-public final class CircuitBreaker: Sendable {
-    private struct Sentinel: Codable {
-        var consecutiveCrashes: Int
-        var lastAttempt: Date
-    }
-
-    private let directory: URL
+public final class CircuitBreaker: @unchecked Sendable {
+    private let sentinelDirectory: URL
     private let maxCrashes: Int
+    private let lock = NSLock()
 
-    public init(maxCrashes: Int = 2) {
+    public init(baseDirectory: URL = ConfigStore.defaultConfigDirectory(), maxCrashes: Int = 2) {
+        self.sentinelDirectory = baseDirectory.appendingPathComponent("sentinels", isDirectory: true)
         self.maxCrashes = maxCrashes
-        let base = ConfigStore.defaultConfigDirectory()
-        self.directory = base.appendingPathComponent("sentinels", isDirectory: true)
+        try? FileManager.default.createDirectory(at: sentinelDirectory, withIntermediateDirectories: true)
     }
 
     private func sentinelURL(for moduleID: String) -> URL {
-        directory.appendingPathComponent("\(moduleID).json")
+        sentinelDirectory.appendingPathComponent("\(moduleID).crashcount")
     }
 
     public func isTripped(moduleID: String) -> Bool {
-        let url = sentinelURL(for: moduleID)
-        guard let data = try? Data(contentsOf: url),
-              let sentinel = try? JSONDecoder().decode(Sentinel.self, from: data) else {
-            return false
-        }
-        return sentinel.consecutiveCrashes >= maxCrashes
+        lock.lock()
+        defer { lock.unlock() }
+        return readCount(moduleID: moduleID) >= maxCrashes
     }
 
     public func recordStartAttempt(moduleID: String) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = sentinelURL(for: moduleID)
-        var count = 1
-        if let data = try? Data(contentsOf: url),
-           let existing = try? JSONDecoder().decode(Sentinel.self, from: data) {
-            count = existing.consecutiveCrashes + 1
-        }
-        let sentinel = Sentinel(consecutiveCrashes: count, lastAttempt: Date())
-        if let data = try? JSONEncoder().encode(sentinel) {
-            try? data.write(to: url, options: .atomic)
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        let next = readCount(moduleID: moduleID) + 1
+        try? "\(next)".write(to: sentinelURL(for: moduleID), atomically: true, encoding: .utf8)
     }
 
     public func markStable(moduleID: String) {
+        lock.lock()
+        defer { lock.unlock() }
         try? FileManager.default.removeItem(at: sentinelURL(for: moduleID))
     }
 
     public func reset(moduleID: String) {
         markStable(moduleID: moduleID)
+    }
+
+    private func readCount(moduleID: String) -> Int {
+        guard let str = try? String(contentsOf: sentinelURL(for: moduleID), encoding: .utf8),
+              let val = Int(str.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return 0
+        }
+        return val
     }
 }
