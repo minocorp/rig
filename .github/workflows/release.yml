@@ -103,7 +103,13 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           DMG_PATH="dist/Rig-${{ steps.meta.outputs.version }}.dmg"
-          hdiutil create -volname "Rig" -srcfolder dist/Rig.app -ov -format UDZO "$DMG_PATH"
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/pip" install -q dmgbuild
+          "$RUNNER_TEMP/dmgbuild-venv/bin/dmgbuild" \
+            -s Packaging/dmg/settings.py \
+            -D app=dist/Rig.app \
+            "Rig" \
+            "$DMG_PATH"
           codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
 
           if [[ -n "$ASC_KEY_P8_BASE64" ]]; then
