@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build RigKit package
+        working-directory: Packages/RigKit
+        run: swift build
+
+      - name: Build Rig.app
+        run: |
+          xcodebuild \
+            -project Rig.xcodeproj \
+            -scheme Rig \
+            -configuration Debug \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
