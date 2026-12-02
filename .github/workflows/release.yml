@@ -1,0 +1,172 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    env:
+      TEAM_ID: 6M2785TSD2
+      SIGN_IDENTITY: "Developer ID Application: Mino Jeon (6M2785TSD2)"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Import Developer ID certificate
+        env:
+          CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/rig-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          echo "KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
+
+          echo "$CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Archive Rig.app
+        run: |
+          mkdir -p dist
+          xcodebuild archive \
+            -project Rig.xcodeproj \
+            -scheme Rig \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            -archivePath dist/Rig.xcarchive \
+            MARKETING_VERSION="${{ steps.meta.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            OTHER_CODE_SIGN_FLAGS="--timestamp --options=runtime"
+
+          cp -R dist/Rig.xcarchive/Products/Applications/Rig.app dist/Rig.app
+
+      - name: Sign with pinned Designated Requirements
+        run: |
+          APP_PATH="dist/Rig.app"
+
+          sign_with_dr() {
+            local target="$1"
+            local bundle_id="$2"
+            local req="designated => identifier \"${bundle_id}\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"${TEAM_ID}\""
+            codesign --force --timestamp --options runtime \
+              --sign "$SIGN_IDENTITY" \
+              -r="${req}" \
+              "${target}"
+          }
+
+          SPARKLE_FW="${APP_PATH}/Contents/Frameworks/Sparkle.framework/Versions/Current"
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "${SPARKLE_FW}/XPCServices/Installer.xpc"
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "${SPARKLE_FW}/XPCServices/Downloader.xpc"
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "${SPARKLE_FW}/Autoupdate"
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "${SPARKLE_FW}/Updater.app"
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "${SPARKLE_FW}"
+
+          sign_with_dr "${APP_PATH}/Contents/XPCServices/RigMonitorWorker.xpc" "ai.minocorp.rig.monitor-worker"
+          sign_with_dr "${APP_PATH}/Contents/XPCServices/RigDisplayWorker.xpc" "ai.minocorp.rig.display-worker"
+          sign_with_dr "${APP_PATH}" "ai.minocorp.rig"
+
+          codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+      - name: Package and notarize DMG
+        env:
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          DMG_PATH="dist/Rig-${{ steps.meta.outputs.version }}.dmg"
+          hdiutil create -volname "Rig" -srcfolder dist/Rig.app -ov -format UDZO "$DMG_PATH"
+          codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
+
+          if [[ -n "$ASC_KEY_P8_BASE64" ]]; then
+            echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+            xcrun notarytool submit "$DMG_PATH" \
+              --key "$RUNNER_TEMP/AuthKey.p8" \
+              --key-id "$ASC_KEY_ID" \
+              --issuer "$ASC_ISSUER_ID" \
+              --wait
+            rm -f "$RUNNER_TEMP/AuthKey.p8"
+          elif [[ -n "$APPLE_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+          else
+            echo "Missing notarization secrets (ASC_KEY_* or APPLE_ID/APPLE_APP_PASSWORD)." >&2
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG_PATH"
+          spctl -a -vv -t open --context context:primary-signature "$DMG_PATH"
+          shasum -a 256 "$DMG_PATH" > dist/SHA256SUMS.txt
+
+      - name: Generate Sparkle appcast.xml
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          SPARKLE_BIN="$(dirname "$(find build/DerivedData/SourcePackages/artifacts -name generate_appcast -print -quit)")"
+          mkdir -p dist/feed
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml" -o dist/feed/appcast.xml || true
+          cp "dist/Rig-${{ steps.meta.outputs.version }}.dmg" dist/feed/
+
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_BIN/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/" \
+            dist/feed
+
+          cp dist/feed/appcast.xml dist/appcast.xml
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG="dist/Rig-${VERSION}.dmg"
+          SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" dist/appcast.xml --clobber
+          else
+            gh release create "$TAG" "$DMG" dist/appcast.xml \
+              --title "Rig ${VERSION}" \
+              --generate-notes \
+              --notes "SHA-256 (\`Rig-${VERSION}.dmg\`): \`${SHA}\`"
+          fi
+
+      - name: Clean up signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+          if [[ -n "${KEYCHAIN_PATH:-}" && -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
