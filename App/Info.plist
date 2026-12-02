@@ -26,6 +26,14 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Rig uses Apple Events for Finder power shortcuts such as cut-and-move files and copying paths.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Rig uses System Audio Recording to control per-app volume, audio routing, and optional screen recording sound.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Rig accesses microphone device state to mute your mic globally and prevent Bluetooth headsets from switching your input.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Rig uses Screen Recording for screenshots, area OCR, color picking, screen recording, and live window thumbnails.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Mino Corp.</string>
 	<key>NSPrincipalClass</key>

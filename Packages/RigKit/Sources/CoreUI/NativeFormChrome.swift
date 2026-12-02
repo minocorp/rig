@@ -68,3 +68,22 @@ public struct InsetDivider: View {
             .padding(.leading, 14)
     }
 }
+
+public struct StatusBadge: View {
+    private let text: String
+    private let color: Color
+
+    public init(_ text: String, color: Color) {
+        self.text = text
+        self.color = color
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+}

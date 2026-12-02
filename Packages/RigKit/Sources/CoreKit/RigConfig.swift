@@ -1,5 +1,6 @@
 import Foundation
 import Carbon
+import PlatformCBridge
 
 public enum JSONValue: Codable, Equatable, Sendable {
     case string(String)
@@ -111,6 +112,12 @@ public struct HotkeySpec: Codable, Hashable, Sendable {
         return flags
     }
 
+    public func matches(keyCode: UInt32, cgFlags: CGEventFlags) -> Bool {
+        guard self.keyCode == keyCode else { return false }
+        let mask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+        return cgFlags.intersection(mask) == cgEventFlags
+    }
+
     public var displayString: String {
         let modSymbols = modifiers.map { mod -> String in
             switch mod {
@@ -125,7 +132,51 @@ public struct HotkeySpec: Codable, Hashable, Sendable {
     }
 }
 
+public enum HotkeyBinding: Codable, Equatable, Sendable {
+    case assigned(HotkeySpec)
+    case cleared
+
+    public var spec: HotkeySpec? {
+        if case .assigned(let s) = self { return s }
+        return nil
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .cleared
+        } else if let spec = try? container.decode(HotkeySpec.self) {
+            self = .assigned(spec)
+        } else {
+            self = .cleared
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .assigned(let spec):
+            try container.encode(spec)
+        case .cleared:
+            try container.encodeNil()
+        }
+    }
+}
+
 public enum KeyCodeTable {
+    public static func isFunctionKey(_ keyCode: UInt32) -> Bool {
+        switch keyCode {
+        case UInt32(kVK_F1), UInt32(kVK_F2), UInt32(kVK_F3), UInt32(kVK_F4),
+             UInt32(kVK_F5), UInt32(kVK_F6), UInt32(kVK_F7), UInt32(kVK_F8),
+             UInt32(kVK_F9), UInt32(kVK_F10), UInt32(kVK_F11), UInt32(kVK_F12),
+             UInt32(kVK_F13), UInt32(kVK_F14), UInt32(kVK_F15), UInt32(kVK_F16),
+             UInt32(kVK_F17), UInt32(kVK_F18), UInt32(kVK_F19), UInt32(kVK_F20):
+            return true
+        default:
+            return false
+        }
+    }
+
     public static func label(for keyCode: UInt32) -> String {
         switch keyCode {
         case UInt32(kVK_LeftArrow): return "←"
@@ -137,55 +188,63 @@ public enum KeyCodeTable {
         case UInt32(kVK_Space): return "Space"
         case UInt32(kVK_Escape): return "Esc"
         case UInt32(kVK_Delete): return "⌫"
-        case UInt32(kVK_ANSI_A): return "A"
-        case UInt32(kVK_ANSI_B): return "B"
-        case UInt32(kVK_ANSI_C): return "C"
-        case UInt32(kVK_ANSI_D): return "D"
-        case UInt32(kVK_ANSI_E): return "E"
-        case UInt32(kVK_ANSI_F): return "F"
-        case UInt32(kVK_ANSI_G): return "G"
-        case UInt32(kVK_ANSI_H): return "H"
-        case UInt32(kVK_ANSI_I): return "I"
-        case UInt32(kVK_ANSI_J): return "J"
-        case UInt32(kVK_ANSI_K): return "K"
-        case UInt32(kVK_ANSI_L): return "L"
-        case UInt32(kVK_ANSI_M): return "M"
-        case UInt32(kVK_ANSI_N): return "N"
-        case UInt32(kVK_ANSI_O): return "O"
-        case UInt32(kVK_ANSI_P): return "P"
-        case UInt32(kVK_ANSI_Q): return "Q"
-        case UInt32(kVK_ANSI_R): return "R"
-        case UInt32(kVK_ANSI_S): return "S"
-        case UInt32(kVK_ANSI_T): return "T"
-        case UInt32(kVK_ANSI_U): return "U"
-        case UInt32(kVK_ANSI_V): return "V"
-        case UInt32(kVK_ANSI_W): return "W"
-        case UInt32(kVK_ANSI_X): return "X"
-        case UInt32(kVK_ANSI_Y): return "Y"
-        case UInt32(kVK_ANSI_Z): return "Z"
-        case UInt32(kVK_ANSI_1): return "1"
-        case UInt32(kVK_ANSI_2): return "2"
-        case UInt32(kVK_ANSI_3): return "3"
-        case UInt32(kVK_ANSI_4): return "4"
-        case UInt32(kVK_ANSI_5): return "5"
-        case UInt32(kVK_ANSI_6): return "6"
-        case UInt32(kVK_ANSI_7): return "7"
-        case UInt32(kVK_ANSI_8): return "8"
-        case UInt32(kVK_ANSI_9): return "9"
-        case UInt32(kVK_ANSI_0): return "0"
-        default: return "#\(keyCode)"
+        case UInt32(kVK_ForwardDelete): return "⌦"
+        case UInt32(kVK_Home): return "↖"
+        case UInt32(kVK_End): return "↘"
+        case UInt32(kVK_PageUp): return "⇞"
+        case UInt32(kVK_PageDown): return "⇟"
+        case UInt32(kVK_F1): return "F1"
+        case UInt32(kVK_F2): return "F2"
+        case UInt32(kVK_F3): return "F3"
+        case UInt32(kVK_F4): return "F4"
+        case UInt32(kVK_F5): return "F5"
+        case UInt32(kVK_F6): return "F6"
+        case UInt32(kVK_F7): return "F7"
+        case UInt32(kVK_F8): return "F8"
+        case UInt32(kVK_F9): return "F9"
+        case UInt32(kVK_F10): return "F10"
+        case UInt32(kVK_F11): return "F11"
+        case UInt32(kVK_F12): return "F12"
+        case UInt32(kVK_F13): return "F13"
+        case UInt32(kVK_F14): return "F14"
+        case UInt32(kVK_F15): return "F15"
+        case UInt32(kVK_F16): return "F16"
+        case UInt32(kVK_F17): return "F17"
+        case UInt32(kVK_F18): return "F18"
+        case UInt32(kVK_F19): return "F19"
+        case UInt32(kVK_F20): return "F20"
+        case UInt32(kVK_ANSI_Minus): return "-"
+        case UInt32(kVK_ANSI_Equal): return "="
+        case UInt32(kVK_ANSI_LeftBracket): return "["
+        case UInt32(kVK_ANSI_RightBracket): return "]"
+        case UInt32(kVK_ANSI_Backslash): return "\\"
+        case UInt32(kVK_ANSI_Semicolon): return ";"
+        case UInt32(kVK_ANSI_Quote): return "'"
+        case UInt32(kVK_ANSI_Comma): return ","
+        case UInt32(kVK_ANSI_Period): return "."
+        case UInt32(kVK_ANSI_Slash): return "/"
+        case UInt32(kVK_ANSI_Grave): return "`"
+        default:
+            var buf = [CChar](repeating: 0, count: 16)
+            if RigTranslateKeyCode(keyCode, &buf, 16) {
+                let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                let s = String(decoding: bytes, as: UTF8.self)
+                if !s.isEmpty { return s }
+            }
+            return "#\(keyCode)"
         }
     }
 }
 
 public struct RigConfig: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var hasCompletedOnboarding: Bool
     public var launchAtLogin: Bool
     public var enabledModules: [String]
-    public var hotkeys: [String: HotkeySpec]
+    public var pinnedControlCenterModules: [String]
+    public var hotkeys: [String: HotkeyBinding]
     public var modules: [String: [String: JSONValue]]
 
     public init(
@@ -193,76 +252,49 @@ public struct RigConfig: Codable, Equatable, Sendable {
         hasCompletedOnboarding: Bool = false,
         launchAtLogin: Bool = false,
         enabledModules: [String] = [],
-        hotkeys: [String: HotkeySpec] = RigConfig.defaultHotkeys,
-        modules: [String: [String: JSONValue]] = RigConfig.defaultModuleSettings
+        pinnedControlCenterModules: [String] = RigConfig.defaultPinnedControlCenterModules,
+        hotkeys: [String: HotkeyBinding] = [:],
+        modules: [String: [String: JSONValue]] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.launchAtLogin = launchAtLogin
         self.enabledModules = enabledModules
+        self.pinnedControlCenterModules = pinnedControlCenterModules
         self.hotkeys = hotkeys
         self.modules = modules
     }
 
-    public static var defaultHotkeys: [String: HotkeySpec] {
+    public static var defaultPinnedControlCenterModules: [String] {
         [
-            "windowManager.leftHalf": HotkeySpec(keyCode: UInt32(kVK_LeftArrow), modifiers: ["control", "option"]),
-            "windowManager.rightHalf": HotkeySpec(keyCode: UInt32(kVK_RightArrow), modifiers: ["control", "option"]),
-            "windowManager.topHalf": HotkeySpec(keyCode: UInt32(kVK_UpArrow), modifiers: ["control", "option"]),
-            "windowManager.bottomHalf": HotkeySpec(keyCode: UInt32(kVK_DownArrow), modifiers: ["control", "option"]),
-            "windowManager.maximize": HotkeySpec(keyCode: UInt32(kVK_Return), modifiers: ["control", "option"]),
-            "windowManager.center": HotkeySpec(keyCode: UInt32(kVK_ANSI_C), modifiers: ["control", "option"]),
-            "windowManager.leftThird": HotkeySpec(keyCode: UInt32(kVK_ANSI_D), modifiers: ["control", "option"]),
-            "windowManager.centerThird": HotkeySpec(keyCode: UInt32(kVK_ANSI_F), modifiers: ["control", "option"]),
-            "windowManager.rightThird": HotkeySpec(keyCode: UInt32(kVK_ANSI_G), modifiers: ["control", "option"]),
-            "windowManager.leftTwoThirds": HotkeySpec(keyCode: UInt32(kVK_ANSI_E), modifiers: ["control", "option"]),
-            "windowManager.rightTwoThirds": HotkeySpec(keyCode: UInt32(kVK_ANSI_T), modifiers: ["control", "option"]),
-            "windowManager.topLeftQuarter": HotkeySpec(keyCode: UInt32(kVK_ANSI_U), modifiers: ["control", "option"]),
-            "windowManager.topRightQuarter": HotkeySpec(keyCode: UInt32(kVK_ANSI_I), modifiers: ["control", "option"]),
-            "windowManager.bottomLeftQuarter": HotkeySpec(keyCode: UInt32(kVK_ANSI_J), modifiers: ["control", "option"]),
-            "windowManager.bottomRightQuarter": HotkeySpec(keyCode: UInt32(kVK_ANSI_K), modifiers: ["control", "option"]),
-            "windowManager.restore": HotkeySpec(keyCode: UInt32(kVK_Delete), modifiers: ["control", "option"]),
-            "windowManager.nextDisplay": HotkeySpec(keyCode: UInt32(kVK_RightArrow), modifiers: ["control", "option", "command"]),
-            "windowManager.previousDisplay": HotkeySpec(keyCode: UInt32(kVK_LeftArrow), modifiers: ["control", "option", "command"]),
-            "windowSwitcher.cycle": HotkeySpec(keyCode: UInt32(kVK_Tab), modifiers: ["option"]),
-            "keepAwake.toggle": HotkeySpec(keyCode: UInt32(kVK_ANSI_K), modifiers: ["control", "option", "command"])
+            RigModuleID.audioControl,
+            RigModuleID.display,
+            RigModuleID.keepAwake,
+            RigModuleID.systemMonitor,
+            RigModuleID.menuBar,
+            RigModuleID.macosTweaks
         ]
     }
 
-    public static var defaultModuleSettings: [String: [String: JSONValue]] {
-        [
-            RigModuleID.windowManager: [
-                "gap": .number(8),
-                "snapOnDrag": .bool(true)
-            ],
-            RigModuleID.windowSwitcher: [
-                "liveThumbnails": .bool(false),
-                "currentSpaceOnly": .bool(false)
-            ],
-            RigModuleID.menuBar: [
-                "autoCollapseSeconds": .number(10)
-            ],
-            RigModuleID.systemMonitor: [
-                "showInMenuBar": .bool(true),
-                "showRunner": .bool(true),
-                "customMetricsPath": .string("~/.config/rig/metrics.json")
-            ],
-            RigModuleID.display: [
-                "brightnessStep": .number(6),
-                "softwareFallback": .bool(true)
-            ],
-            RigModuleID.input: [
-                "reverseMouseScroll": .bool(true),
-                "scrollMultiplier": .number(1.0),
-                "linearPointer": .bool(false),
-                "sideButtonNavigation": .bool(true)
-            ],
-            RigModuleID.keepAwake: [
-                "defaultDurationMinutes": .number(120),
-                "preventDisplaySleep": .bool(true),
-                "watchedBundleIDs": .array([])
-            ],
-            RigModuleID.quickToggles: [:]
-        ]
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.enabledModules = try c.decodeIfPresent([String].self, forKey: .enabledModules) ?? []
+        self.pinnedControlCenterModules = try c.decodeIfPresent([String].self, forKey: .pinnedControlCenterModules)
+            ?? Self.defaultPinnedControlCenterModules
+        self.hotkeys = try c.decodeIfPresent([String: HotkeyBinding].self, forKey: .hotkeys) ?? [:]
+        self.modules = try c.decodeIfPresent([String: [String: JSONValue]].self, forKey: .modules) ?? [:]
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case hasCompletedOnboarding
+        case launchAtLogin
+        case enabledModules
+        case pinnedControlCenterModules
+        case hotkeys
+        case modules
     }
 }
