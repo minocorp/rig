@@ -6,12 +6,16 @@ public enum RigModules {
         [
             WindowManagerModule(),
             WindowSwitcherModule(),
+            ScreenCaptureModule(),
+            ClipboardModule(),
+            AudioControlModule(),
+            DisplayControlModule(),
+            KeepAwakeModule(),
             MenuBarManagerModule(),
             SystemMonitorModule(),
-            DisplayControlModule(),
+            AppUninstallerModule(),
             InputControlModule(),
-            KeepAwakeModule(),
-            QuickTogglesModule()
+            MacOSTweaksModule()
         ]
     }
 }

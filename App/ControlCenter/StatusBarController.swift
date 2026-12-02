@@ -29,6 +29,10 @@ final class StatusBarController {
     }
 
     @objc private func toggleControlCenter() {
+        if panelController.isVisible {
+            panelController.hide()
+            return
+        }
         let view = ControlCenterView(
             host: host,
             onOpenSettings: { [weak self] in
@@ -41,8 +45,8 @@ final class StatusBarController {
         )
         let hosting = NSHostingView(rootView: view)
         let fitting = hosting.fittingSize
-        let size = NSSize(width: 292, height: max(120, min(520, fitting.height)))
-        panelController.toggle(relativeTo: statusItem?.button, content: view, size: size)
+        let size = NSSize(width: 320, height: max(140, min(580, fitting.height)))
+        panelController.show(relativeTo: statusItem?.button, content: view, size: size)
     }
 
     func hideControlCenter() {

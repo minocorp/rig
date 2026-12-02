@@ -1,22 +1,27 @@
 #import "PlatformCBridge.h"
 
-#import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #import <IOKit/hidsystem/event_status_driver.h>
+#import <Security/Security.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 #import <mach/mach.h>
 #import <mach/processor_info.h>
 #import <sys/sysctl.h>
+#import <sys/socket.h>
 #import <sys/mount.h>
-#import <ifaddrs.h>
 #import <net/if.h>
 #import <net/if_dl.h>
+#import <net/route.h>
+#import <libproc.h>
+#import <string.h>
 
-// MARK: - Carbon Hotkeys
+// MARK: - Carbon Global Hotkeys
 
 static EventHandlerRef gHotKeyHandlerRef = NULL;
 static RigCarbonHotKeyCallback gHotKeyCallback = NULL;
@@ -60,6 +65,15 @@ bool RigCarbonInstallHandler(RigCarbonHotKeyCallback callback, void *userData) {
         &gHotKeyHandlerRef
     );
     return status == noErr;
+}
+
+void RigCarbonUninstallHandler(void) {
+    gHotKeyCallback = NULL;
+    gHotKeyUserData = NULL;
+    if (gHotKeyHandlerRef != NULL) {
+        RemoveEventHandler(gHotKeyHandlerRef);
+        gHotKeyHandlerRef = NULL;
+    }
 }
 
 void *RigCarbonRegisterHotKey(uint32_t hotkeyID, uint32_t keyCode, uint32_t carbonModifiers) {
@@ -108,7 +122,11 @@ bool RigAXGetWindowID(AXUIElementRef element, CGWindowID *outWindowID) {
     return false;
 }
 
-// MARK: - Media Key Parsing
+// MARK: - Thread-Safe Media Key Parsing (Pure CoreGraphics TLV, Zero AppKit)
+
+static uint32_t RigReadBE32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
 
 bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo) {
     if (!event || !outInfo) {
@@ -117,68 +135,89 @@ bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo) {
     if ((uint32_t)CGEventGetType(event) != 14) { // NX_SYSDEFINED
         return false;
     }
-    @autoreleasepool {
-        NSEvent *nsEvent = [NSEvent eventWithCGEvent:event];
-        if (!nsEvent || nsEvent.subtype != 8) {
-            return false;
-        }
-        NSInteger data1 = nsEvent.data1;
-        int32_t keyCode = (int32_t)((data1 & 0xFFFF0000) >> 16);
-        int32_t keyFlags = (int32_t)(data1 & 0x0000FFFF);
-        int32_t keyState = (keyFlags & 0xFF00) >> 8;
-        outInfo->keyCode = keyCode;
-        outInfo->isKeyDown = (keyState == 0x0A);
-        outInfo->isRepeat = (keyFlags & 0x1) != 0;
-        return true;
+
+    CFDataRef data = CGEventCreateData(kCFAllocatorDefault, event);
+    if (!data) {
+        return false;
     }
+
+    const uint8_t *bytes = CFDataGetBytePtr(data);
+    CFIndex len = CFDataGetLength(data);
+    bool foundSubtype = false;
+    uint32_t subtype = 0;
+    bool foundData1 = false;
+    uint32_t data1 = 0;
+
+    // CGEventCreateData wire format: 4-byte version header followed by big-endian TLV records
+    // [wordCount: 2B][flags: 1B][fieldID: 1B][payload: wordCount * 4 bytes]
+    CFIndex offset = 4;
+    while (offset + 4 <= len) {
+        uint16_t wordCount = (uint16_t)(((uint16_t)bytes[offset] << 8) | (uint16_t)bytes[offset + 1]);
+        uint8_t fieldID = bytes[offset + 3];
+        CFIndex payloadOffset = offset + 4;
+        CFIndex payloadBytes = (CFIndex)wordCount * 4;
+        if (payloadBytes <= 0 || payloadOffset + payloadBytes > len) {
+            break;
+        }
+
+        if (fieldID == 0x53 && payloadBytes >= 4) { // subtype
+            subtype = RigReadBE32(bytes + payloadOffset);
+            foundSubtype = true;
+        } else if (fieldID == 0x54 && payloadBytes >= 4) { // compound data1
+            data1 = RigReadBE32(bytes + payloadOffset);
+            foundData1 = true;
+        }
+        offset = payloadOffset + payloadBytes;
+    }
+
+    CFRelease(data);
+
+    if (!foundSubtype || subtype != 8 || !foundData1) {
+        return false;
+    }
+
+    int32_t keyCode = (int32_t)((data1 & 0xFFFF0000u) >> 16);
+    int32_t keyFlags = (int32_t)(data1 & 0x0000FFFFu);
+    int32_t keyState = (keyFlags & 0xFF00) >> 8;
+    outInfo->keyCode = keyCode;
+    outInfo->isKeyDown = (keyState == 0x0A);
+    outInfo->isRepeat = (keyFlags & 0x1) != 0;
+    return true;
 }
 
-// MARK: - Appearance (Zero-TCC SkyLight dlsym)
+// MARK: - Keyboard Layout Translation (UCKeyTranslate)
 
-typedef BOOL (*SLSGetAppearanceThemeLegacyFn)(void);
-typedef void (*SLSSetAppearanceThemeLegacyFn)(BOOL);
-
-static void *RigSkyLightHandle(void) {
-    static void *handle = NULL;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
-    });
-    return handle;
-}
-
-bool RigIsDarkMode(void) {
-    void *handle = RigSkyLightHandle();
-    if (handle) {
-        SLSGetAppearanceThemeLegacyFn fn = (SLSGetAppearanceThemeLegacyFn)dlsym(handle, "SLSGetAppearanceThemeLegacy");
-        if (fn) {
-            return fn() ? true : false;
-        }
+bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen) {
+    if (!buffer || bufferLen <= 1) return false;
+    TISInputSourceRef source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+    if (!source) return false;
+    CFDataRef layoutData = (CFDataRef)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+    if (!layoutData) {
+        CFRelease(source);
+        return false;
     }
-    NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
-    return [style isEqualToString:@"Dark"];
-}
-
-bool RigSetDarkMode(bool dark) {
-    void *handle = RigSkyLightHandle();
-    if (handle) {
-        SLSSetAppearanceThemeLegacyFn fn = (SLSSetAppearanceThemeLegacyFn)dlsym(handle, "SLSSetAppearanceThemeLegacy");
-        if (fn) {
-            fn(dark ? YES : NO);
-            return true;
-        }
-    }
-    if (dark) {
-        CFPreferencesSetAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication);
-    } else {
-        CFPreferencesSetAppValue(CFSTR("AppleInterfaceStyle"), NULL, kCFPreferencesAnyApplication);
-    }
-    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
-    [[NSDistributedNotificationCenter defaultCenter]
-        postNotificationName:@"AppleInterfaceThemeChangedNotification"
-                      object:nil
-                    userInfo:nil
-          deliverImmediately:YES];
+    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(layoutData);
+    UInt32 deadKeyState = 0;
+    UniChar chars[4];
+    UniCharCount actualLen = 0;
+    OSStatus status = UCKeyTranslate(
+        layout,
+        (UInt16)keyCode,
+        kUCKeyActionDisplay,
+        0,
+        LMGetKbdType(),
+        kUCKeyTranslateNoDeadKeysBit,
+        &deadKeyState,
+        4,
+        &actualLen,
+        chars
+    );
+    CFRelease(source);
+    if (status != noErr || actualLen == 0) return false;
+    NSString *str = [[NSString stringWithCharacters:chars length:actualLen] uppercaseString];
+    const char *utf8 = [str UTF8String];
+    if (!utf8 || utf8[0] == '\0') return false;
+    strlcpy(buffer, utf8, (size_t)bufferLen);
     return true;
 }
 
@@ -217,65 +256,251 @@ bool RigSetMouseScaling(double scaling) {
 }
 #pragma clang diagnostic pop
 
-// MARK: - System Metrics
+bool RigSetPointerLinear(bool linear) {
+    CFPreferencesSetAppValue(
+        CFSTR("com.apple.mouse.linear"),
+        linear ? kCFBooleanTrue : kCFBooleanFalse,
+        kCFPreferencesAnyApplication
+    );
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    if (linear) {
+        return RigSetMouseScaling(-1.0);
+    }
+    return true;
+}
 
-bool RigReadSystemMetrics(RigRawMetrics *outMetrics) {
-    if (!outMetrics) return false;
-    memset(outMetrics, 0, sizeof(RigRawMetrics));
+// MARK: - SMC & IOHID Hardware Sensors (Apple Silicon Read-Only)
 
-    // CPU ticks
-    host_cpu_load_info_data_t cpuInfo;
-    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&cpuInfo, &count) == KERN_SUCCESS) {
-        outMetrics->cpuUserTicks = cpuInfo.cpu_ticks[CPU_STATE_USER];
-        outMetrics->cpuSystemTicks = cpuInfo.cpu_ticks[CPU_STATE_SYSTEM];
-        outMetrics->cpuIdleTicks = cpuInfo.cpu_ticks[CPU_STATE_IDLE];
-        outMetrics->cpuNiceTicks = cpuInfo.cpu_ticks[CPU_STATE_NICE];
+typedef struct {
+    char major;
+    char minor;
+    char build;
+    char reserved[1];
+    uint16_t release;
+} RigSMCKeyDataVers;
+
+typedef struct {
+    uint16_t version;
+    uint16_t length;
+    uint32_t cpuPLimit;
+    uint32_t gpuPLimit;
+    uint32_t memPLimit;
+} RigSMCKeyDataPLimit;
+
+typedef struct {
+    uint32_t dataSize;
+    uint32_t dataType;
+    uint8_t dataAttributes;
+} RigSMCKeyDataKeyInfo;
+
+typedef struct {
+    uint32_t key;
+    RigSMCKeyDataVers vers;
+    RigSMCKeyDataPLimit pLimitData;
+    RigSMCKeyDataKeyInfo keyInfo;
+    uint8_t result;
+    uint8_t status;
+    uint8_t data8;
+    uint32_t data32;
+    uint8_t bytes[32];
+} RigSMCKeyData;
+
+static uint32_t RigFourCC(const char *s) {
+    return ((uint32_t)(uint8_t)s[0] << 24)
+         | ((uint32_t)(uint8_t)s[1] << 16)
+         | ((uint32_t)(uint8_t)s[2] << 8)
+         | (uint32_t)(uint8_t)s[3];
+}
+
+static bool RigSMCReadDouble(io_connect_t conn, const char *keyStr, double *outVal) {
+    if (!conn || !keyStr || !outVal) return false;
+    RigSMCKeyData input;
+    RigSMCKeyData output;
+    memset(&input, 0, sizeof(input));
+    memset(&output, 0, sizeof(output));
+
+    input.key = RigFourCC(keyStr);
+    input.data8 = 9; // kSMCGetKeyInfo
+    size_t outSize = sizeof(output);
+    kern_return_t kr = IOConnectCallStructMethod(conn, 2, &input, sizeof(input), &output, &outSize);
+    if (kr != KERN_SUCCESS || output.keyInfo.dataSize == 0) return false;
+
+    uint32_t dataType = output.keyInfo.dataType;
+    uint32_t dataSize = output.keyInfo.dataSize;
+
+    memset(&input, 0, sizeof(input));
+    memset(&output, 0, sizeof(output));
+    input.key = RigFourCC(keyStr);
+    input.keyInfo.dataSize = dataSize;
+    input.data8 = 5; // kSMCReadKey
+    outSize = sizeof(output);
+    kr = IOConnectCallStructMethod(conn, 2, &input, sizeof(input), &output, &outSize);
+    if (kr != KERN_SUCCESS) return false;
+
+    if (dataType == RigFourCC("flt ") && dataSize == 4) {
+        float f = 0;
+        memcpy(&f, output.bytes, 4);
+        *outVal = (double)f;
+        return isfinite(*outVal);
+    }
+    if (dataType == RigFourCC("sp78") && dataSize == 2) {
+        int16_t raw = (int16_t)((output.bytes[0] << 8) | output.bytes[1]);
+        *outVal = (double)raw / 256.0;
+        return true;
+    }
+    if (dataType == RigFourCC("fpe2") && dataSize == 2) {
+        uint16_t raw = (uint16_t)((output.bytes[0] << 8) | output.bytes[1]);
+        *outVal = (double)raw / 4.0;
+        return true;
+    }
+    if (dataType == RigFourCC("ui16") && dataSize == 2) {
+        uint16_t raw = (uint16_t)((output.bytes[0] << 8) | output.bytes[1]);
+        *outVal = (double)raw;
+        return true;
+    }
+    if (dataType == RigFourCC("ui8 ") && dataSize == 1) {
+        *outVal = (double)output.bytes[0];
+        return true;
+    }
+    return false;
+}
+
+static void RigPopulateHardwareSensors(RigRawMetrics *outMetrics) {
+    io_service_t smc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
+    if (smc) {
+        io_connect_t conn = 0;
+        if (IOServiceOpen(smc, mach_task_self(), 0, &conn) == KERN_SUCCESS) {
+            // Try common Apple Silicon CPU/GPU thermal & power keys
+            const char *cpuKeys[] = { "Tp09", "Tp0T", "Tp01", "Tp05", "Tp0D", "Tc0c", "TC0P", NULL };
+            double cpuSum = 0;
+            int cpuCount = 0;
+            for (int i = 0; cpuKeys[i] != NULL; i++) {
+                double v = 0;
+                if (RigSMCReadDouble(conn, cpuKeys[i], &v) && v > 10.0 && v < 125.0) {
+                    cpuSum += v;
+                    cpuCount++;
+                }
+            }
+            if (cpuCount > 0) {
+                outMetrics->cpuTemperatureC = cpuSum / (double)cpuCount;
+            }
+
+            const char *gpuKeys[] = { "Tg05", "Tg0D", "Tg0L", "Tg0T", "TG0P", NULL };
+            double gpuSum = 0;
+            int gpuCount = 0;
+            for (int i = 0; gpuKeys[i] != NULL; i++) {
+                double v = 0;
+                if (RigSMCReadDouble(conn, gpuKeys[i], &v) && v > 10.0 && v < 125.0) {
+                    gpuSum += v;
+                    gpuCount++;
+                }
+            }
+            if (gpuCount > 0) {
+                outMetrics->gpuTemperatureC = gpuSum / (double)gpuCount;
+            }
+
+            double pwr = 0;
+            if (RigSMCReadDouble(conn, "PSTR", &pwr) && pwr > 0.0 && pwr < 500.0) {
+                outMetrics->systemPowerWatts = pwr;
+            }
+
+            double fan0 = 0;
+            if (RigSMCReadDouble(conn, "F0Ac", &fan0) && fan0 >= 0.0 && fan0 < 15000.0) {
+                outMetrics->fanRPM = (int32_t)llround(fan0);
+            }
+
+            IOServiceClose(conn);
+        }
+        IOObjectRelease(smc);
     }
 
-    // Total physical memory
-    uint64_t totalMem = 0;
-    size_t memLen = sizeof(totalMem);
-    if (sysctlbyname("hw.memsize", &totalMem, &memLen, NULL, 0) == 0) {
-        outMetrics->memoryTotalBytes = totalMem;
+    // GPU utilization via IOAccelerator PerformanceStatistics
+    io_iterator_t accelIter = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &accelIter) == KERN_SUCCESS) {
+        io_service_t accel = 0;
+        while ((accel = IOIteratorNext(accelIter)) != 0) {
+            CFTypeRef statsRef = IORegistryEntryCreateCFProperty(accel, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+            if (statsRef && CFGetTypeID(statsRef) == CFDictionaryGetTypeID()) {
+                CFDictionaryRef stats = (CFDictionaryRef)statsRef;
+                CFNumberRef util = CFDictionaryGetValue(stats, CFSTR("Device Utilization %"));
+                if (!util) util = CFDictionaryGetValue(stats, CFSTR("Renderer Utilization %"));
+                if (util) {
+                    double pct = 0;
+                    if (CFNumberGetValue(util, kCFNumberDoubleType, &pct) && pct >= 0 && pct <= 100) {
+                        outMetrics->gpuUsagePercent = pct;
+                    }
+                }
+            }
+            if (statsRef) CFRelease(statsRef);
+            IOObjectRelease(accel);
+            if (outMetrics->gpuUsagePercent > 0) break;
+        }
+        IOObjectRelease(accelIter);
     }
+}
 
-    // Used memory (active + wired + compressed)
-    vm_statistics64_data_t vmStats;
-    mach_msg_type_number_t vmCount = HOST_VM_INFO64_COUNT;
-    vm_size_t pageSize = 0;
-    host_page_size(mach_host_self(), &pageSize);
-    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vmStats, &vmCount) == KERN_SUCCESS) {
-        uint64_t usedPages = (uint64_t)vmStats.active_count
-            + (uint64_t)vmStats.wire_count
-            + (uint64_t)vmStats.compressor_page_count;
-        outMetrics->memoryUsedBytes = usedPages * (uint64_t)pageSize;
+static void RigPopulateDiskIO(RigRawMetrics *outMetrics) {
+    io_iterator_t iter = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iter) != KERN_SUCCESS) {
+        return;
     }
-
-    // Disk usage (root volume)
-    struct statfs fsStats;
-    if (statfs("/", &fsStats) == 0) {
-        outMetrics->diskTotalBytes = (uint64_t)fsStats.f_blocks * (uint64_t)fsStats.f_bsize;
-        outMetrics->diskFreeBytes = (uint64_t)fsStats.f_bavail * (uint64_t)fsStats.f_bsize;
-    }
-
-    // Network cumulative bytes across active non-loopback interfaces
-    struct ifaddrs *ifaddr = NULL;
-    if (getifaddrs(&ifaddr) == 0 && ifaddr != NULL) {
-        for (struct ifaddrs *ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_LINK) continue;
-            if ((ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
-            if ((ifa->ifa_flags & IFF_UP) == 0) continue;
-            struct if_data *data = (struct if_data *)ifa->ifa_data;
-            if (data) {
-                outMetrics->netRxBytes += data->ifi_ibytes;
-                outMetrics->netTxBytes += data->ifi_obytes;
+    io_service_t driver = 0;
+    while ((driver = IOIteratorNext(iter)) != 0) {
+        CFTypeRef statsRef = IORegistryEntryCreateCFProperty(driver, CFSTR("Statistics"), kCFAllocatorDefault, 0);
+        if (statsRef && CFGetTypeID(statsRef) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef stats = (CFDictionaryRef)statsRef;
+            CFNumberRef readNum = CFDictionaryGetValue(stats, CFSTR("Bytes (Read)"));
+            CFNumberRef writeNum = CFDictionaryGetValue(stats, CFSTR("Bytes (Write)"));
+            int64_t r = 0, w = 0;
+            if (readNum && CFNumberGetValue(readNum, kCFNumberSInt64Type, &r) && r > 0) {
+                outMetrics->diskReadBytes += (uint64_t)r;
+            }
+            if (writeNum && CFNumberGetValue(writeNum, kCFNumberSInt64Type, &w) && w > 0) {
+                outMetrics->diskWriteBytes += (uint64_t)w;
             }
         }
-        freeifaddrs(ifaddr);
+        if (statsRef) CFRelease(statsRef);
+        IOObjectRelease(driver);
     }
+    IOObjectRelease(iter);
+}
 
-    // Battery
+static void RigPopulateNetwork64(RigRawMetrics *outMetrics) {
+    int mib[6] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0 };
+    size_t len = 0;
+    if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0 || len == 0) {
+        return;
+    }
+    uint8_t *buf = (uint8_t *)malloc(len);
+    if (!buf) return;
+
+    if (sysctl(mib, 6, buf, &len, NULL, 0) == 0) {
+        uint8_t *next = buf;
+        uint8_t *lim = buf + len;
+        while (next < lim) {
+            struct if_msghdr *ifm = (struct if_msghdr *)next;
+            if (ifm->ifm_msglen == 0) break;
+            if (ifm->ifm_type == RTM_IFINFO2) {
+                struct if_msghdr2 *if2m = (struct if_msghdr2 *)ifm;
+                struct sockaddr_dl *sdl = (struct sockaddr_dl *)(if2m + 1);
+                if (sdl && sdl->sdl_family == AF_LINK && sdl->sdl_nlen > 0 && sdl->sdl_nlen < IFNAMSIZ) {
+                    char name[IFNAMSIZ];
+                    memcpy(name, sdl->sdl_data, sdl->sdl_nlen);
+                    name[sdl->sdl_nlen] = '\0';
+                    // Count only primary physical interfaces (en*) to prevent VPN/utun/awdl double-counting
+                    if (strncmp(name, "en", 2) == 0 && (if2m->ifm_flags & IFF_UP) && !(if2m->ifm_flags & IFF_LOOPBACK)) {
+                        outMetrics->netRxBytes += if2m->ifm_data.ifi_ibytes;
+                        outMetrics->netTxBytes += if2m->ifm_data.ifi_obytes;
+                    }
+                }
+            }
+            next += ifm->ifm_msglen;
+        }
+    }
+    free(buf);
+}
+
+static void RigPopulateBatteryDetails(RigRawMetrics *outMetrics) {
     CFTypeRef blob = IOPSCopyPowerSourcesInfo();
     if (blob) {
         CFArrayRef sources = IOPSCopyPowerSourcesList(blob);
@@ -296,6 +521,15 @@ bool RigReadSystemMetrics(RigRawMetrics *outMetrics) {
                     outMetrics->batteryPercent = maxv > 0 ? (cur * 100 / maxv) : cur;
                     CFBooleanRef charging = CFDictionaryGetValue(desc, CFSTR(kIOPSIsChargingKey));
                     outMetrics->isCharging = (charging && CFBooleanGetValue(charging));
+                    CFStringRef state = CFDictionaryGetValue(desc, CFSTR(kIOPSPowerSourceStateKey));
+                    outMetrics->isPluggedIn = (state && CFEqual(state, CFSTR(kIOPSACPowerValue)));
+                    CFNumberRef timeRem = CFDictionaryGetValue(desc, CFSTR(kIOPSTimeToEmptyKey));
+                    if (outMetrics->isCharging) {
+                        timeRem = CFDictionaryGetValue(desc, CFSTR(kIOPSTimeToFullChargeKey));
+                    }
+                    int32_t mins = -1;
+                    if (timeRem) CFNumberGetValue(timeRem, kCFNumberSInt32Type, &mins);
+                    outMetrics->batteryTimeRemainingMinutes = mins;
                     break;
                 }
             }
@@ -304,10 +538,139 @@ bool RigReadSystemMetrics(RigRawMetrics *outMetrics) {
         CFRelease(blob);
     }
 
+    // AppleSmartBattery IORegistry telemetry (cycles, health %, watts, temperature)
+    io_service_t batt = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
+    if (batt) {
+        CFMutableDictionaryRef props = NULL;
+        if (IORegistryEntryCreateCFProperties(batt, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props) {
+            int32_t cycles = 0;
+            CFNumberRef cycleRef = CFDictionaryGetValue(props, CFSTR("CycleCount"));
+            if (cycleRef && CFNumberGetValue(cycleRef, kCFNumberSInt32Type, &cycles)) {
+                outMetrics->batteryCycleCount = cycles;
+            }
+
+            int32_t rawMax = 0, designCap = 0;
+            CFNumberRef rawMaxRef = CFDictionaryGetValue(props, CFSTR("AppleRawMaxCapacity"));
+            if (!rawMaxRef) rawMaxRef = CFDictionaryGetValue(props, CFSTR("NominalChargeCapacity"));
+            CFNumberRef designRef = CFDictionaryGetValue(props, CFSTR("DesignCapacity"));
+            if (rawMaxRef) CFNumberGetValue(rawMaxRef, kCFNumberSInt32Type, &rawMax);
+            if (designRef) CFNumberGetValue(designRef, kCFNumberSInt32Type, &designCap);
+            if (rawMax > 0 && designCap > 0) {
+                double health = ((double)rawMax / (double)designCap) * 100.0;
+                outMetrics->batteryHealthPercent = fmin(100.0, fmax(0.0, health));
+            }
+
+            int32_t voltageMv = 0, amperageMa = 0;
+            CFNumberRef vRef = CFDictionaryGetValue(props, CFSTR("Voltage"));
+            CFNumberRef aRef = CFDictionaryGetValue(props, CFSTR("InstantAmperage"));
+            if (!aRef) aRef = CFDictionaryGetValue(props, CFSTR("Amperage"));
+            if (vRef) CFNumberGetValue(vRef, kCFNumberSInt32Type, &voltageMv);
+            if (aRef) CFNumberGetValue(aRef, kCFNumberSInt32Type, &amperageMa);
+            if (voltageMv > 0) {
+                outMetrics->batteryWatts = ((double)voltageMv * (double)amperageMa) / 1000000.0;
+            }
+
+            int32_t tempCenti = 0;
+            CFNumberRef tempRef = CFDictionaryGetValue(props, CFSTR("Temperature"));
+            if (tempRef && CFNumberGetValue(tempRef, kCFNumberSInt32Type, &tempCenti) && tempCenti > 0) {
+                outMetrics->batteryTemperatureC = (double)tempCenti / 100.0;
+            }
+
+            CFRelease(props);
+        }
+        IOObjectRelease(batt);
+    }
+}
+
+bool RigReadSystemMetrics(RigRawMetrics *outMetrics) {
+    if (!outMetrics) return false;
+    memset(outMetrics, 0, sizeof(RigRawMetrics));
+    outMetrics->batteryTimeRemainingMinutes = -1;
+
+    // CPU ticks
+    host_cpu_load_info_data_t cpuInfo;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&cpuInfo, &count) == KERN_SUCCESS) {
+        outMetrics->cpuUserTicks = cpuInfo.cpu_ticks[CPU_STATE_USER];
+        outMetrics->cpuSystemTicks = cpuInfo.cpu_ticks[CPU_STATE_SYSTEM];
+        outMetrics->cpuIdleTicks = cpuInfo.cpu_ticks[CPU_STATE_IDLE];
+        outMetrics->cpuNiceTicks = cpuInfo.cpu_ticks[CPU_STATE_NICE];
+    }
+
+    // Physical memory & swap
+    uint64_t totalMem = 0;
+    size_t memLen = sizeof(totalMem);
+    if (sysctlbyname("hw.memsize", &totalMem, &memLen, NULL, 0) == 0) {
+        outMetrics->memoryTotalBytes = totalMem;
+    }
+
+    struct xsw_usage swapInfo;
+    size_t swapLen = sizeof(swapInfo);
+    if (sysctlbyname("vm.swapusage", &swapInfo, &swapLen, NULL, 0) == 0) {
+        outMetrics->swapUsedBytes = swapInfo.xsu_used;
+    }
+
+    vm_statistics64_data_t vmStats;
+    mach_msg_type_number_t vmCount = HOST_VM_INFO64_COUNT;
+    vm_size_t pageSize = 0;
+    host_page_size(mach_host_self(), &pageSize);
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vmStats, &vmCount) == KERN_SUCCESS) {
+        uint64_t usedPages = (uint64_t)vmStats.active_count
+            + (uint64_t)vmStats.wire_count
+            + (uint64_t)vmStats.compressor_page_count;
+        outMetrics->memoryUsedBytes = usedPages * (uint64_t)pageSize;
+    }
+
+    // Root volume disk space
+    struct statfs fsStats;
+    if (statfs("/", &fsStats) == 0) {
+        outMetrics->diskTotalBytes = (uint64_t)fsStats.f_blocks * (uint64_t)fsStats.f_bsize;
+        outMetrics->diskFreeBytes = (uint64_t)fsStats.f_bavail * (uint64_t)fsStats.f_bsize;
+    }
+
+    RigPopulateDiskIO(outMetrics);
+    RigPopulateNetwork64(outMetrics);
+    RigPopulateBatteryDetails(outMetrics);
+    RigPopulateHardwareSensors(outMetrics);
+
     return true;
 }
 
-// MARK: - Apple Silicon DDC/CI (IOAVService via dlsym)
+int32_t RigReadProcesses(RigProcessSample *buffer, int32_t maxCount) {
+    if (!buffer || maxCount <= 0) return 0;
+    int numPids = proc_listallpids(NULL, 0);
+    if (numPids <= 0) return 0;
+
+    int32_t capacity = numPids + 64;
+    pid_t *pids = (pid_t *)calloc((size_t)capacity, sizeof(pid_t));
+    if (!pids) return 0;
+
+    int actual = proc_listallpids(pids, capacity * (int)sizeof(pid_t));
+    int32_t written = 0;
+    for (int i = 0; i < actual && written < maxCount; i++) {
+        pid_t pid = pids[i];
+        if (pid <= 0) continue;
+        struct proc_taskinfo taskInfo;
+        int ret = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, (int)sizeof(taskInfo));
+        if (ret != (int)sizeof(taskInfo)) continue;
+
+        char pname[128];
+        memset(pname, 0, sizeof(pname));
+        proc_name(pid, pname, sizeof(pname));
+        if (pname[0] == '\0') continue;
+
+        RigProcessSample *sample = &buffer[written++];
+        sample->pid = pid;
+        strlcpy(sample->name, pname, sizeof(sample->name));
+        sample->residentBytes = taskInfo.pti_resident_size;
+        sample->cpuTimeNs = taskInfo.pti_total_user + taskInfo.pti_total_system;
+    }
+
+    free(pids);
+    return written;
+}
+
+// MARK: - Apple Silicon DDC/CI (IOAVService + EDID/ProductAttributes)
 
 typedef CFTypeRef (*IOAVServiceCreateWithServiceFn)(CFAllocatorRef, io_service_t);
 typedef IOReturn (*IOAVServiceWriteI2CFn)(CFTypeRef, uint32_t, uint32_t, void *, uint32_t);
@@ -326,6 +689,68 @@ static void RigLoadIOAVSymbols(void) {
         gIOAVWrite = (IOAVServiceWriteI2CFn)dlsym(handle, "IOAVServiceWriteI2C");
         gIOAVRead = (IOAVServiceReadI2CFn)dlsym(handle, "IOAVServiceReadI2C");
     });
+}
+
+static void RigExtractDisplayMetadata(io_service_t avProxyService, RigDDCDisplayInfo *info) {
+    // Walk up the IORegistry parents to find AppleCLCD2 / IOMFB DisplayAttributes / ProductAttributes
+    io_registry_entry_t current = avProxyService;
+    IOObjectRetain(current);
+    for (int depth = 0; depth < 6; depth++) {
+        CFTypeRef attrsRef = IORegistryEntryCreateCFProperty(current, CFSTR("DisplayAttributes"), kCFAllocatorDefault, 0);
+        if (attrsRef && CFGetTypeID(attrsRef) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef attrs = (CFDictionaryRef)attrsRef;
+            CFDictionaryRef prod = CFDictionaryGetValue(attrs, CFSTR("ProductAttributes"));
+            if (prod && CFGetTypeID(prod) == CFDictionaryGetTypeID()) {
+                CFStringRef name = CFDictionaryGetValue(prod, CFSTR("ProductName"));
+                if (name && CFGetTypeID(name) == CFStringGetTypeID()) {
+                    CFStringGetCString(name, info->name, sizeof(info->name), kCFStringEncodingUTF8);
+                }
+                CFNumberRef vid = CFDictionaryGetValue(prod, CFSTR("LegacyManufacturerID"));
+                if (vid) CFNumberGetValue(vid, kCFNumberSInt32Type, &info->vendorID);
+                CFNumberRef pid = CFDictionaryGetValue(prod, CFSTR("ProductID"));
+                if (pid) CFNumberGetValue(pid, kCFNumberSInt32Type, &info->productID);
+            }
+            CFRelease(attrsRef);
+            if (info->name[0] != '\0') {
+                IOObjectRelease(current);
+                return;
+            }
+        } else if (attrsRef) {
+            CFRelease(attrsRef);
+        }
+
+        io_registry_entry_t parent = 0;
+        if (IORegistryEntryGetParentEntry(current, kIOServicePlane, &parent) != KERN_SUCCESS || parent == 0) {
+            break;
+        }
+        IOObjectRelease(current);
+        current = parent;
+    }
+    IOObjectRelease(current);
+}
+
+static uint32_t RigMatchCGDisplayID(uint32_t vendorID, uint32_t productID, uint32_t fallbackExternalIndex) {
+    CGDirectDisplayID active[16];
+    uint32_t count = 0;
+    if (CGGetOnlineDisplayList(16, active, &count) != kCGErrorSuccess) {
+        return 0;
+    }
+    uint32_t externalIdx = 0;
+    uint32_t fallbackID = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        CGDirectDisplayID did = active[i];
+        if (CGDisplayIsBuiltin(did)) continue;
+        if (vendorID != 0 && productID != 0) {
+            if (CGDisplayVendorNumber(did) == vendorID && CGDisplayModelNumber(did) == productID) {
+                return did;
+            }
+        }
+        if (externalIdx == fallbackExternalIndex) {
+            fallbackID = did;
+        }
+        externalIdx++;
+    }
+    return fallbackID;
 }
 
 static CFTypeRef RigCopyAVServiceAtIndex(uint32_t targetIndex) {
@@ -386,7 +811,11 @@ int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCo
             memset(info, 0, sizeof(RigDDCDisplayInfo));
             info->index = (uint32_t)found;
             info->supportsDDC = (gIOAVCreate != NULL && gIOAVWrite != NULL);
-            snprintf(info->name, sizeof(info->name), "External Display %d", found + 1);
+            RigExtractDisplayMetadata(service, info);
+            if (info->name[0] == '\0') {
+                snprintf(info->name, sizeof(info->name), "External Display %d", found + 1);
+            }
+            info->cgDisplayID = RigMatchCGDisplayID(info->vendorID, info->productID, (uint32_t)found);
             found++;
         }
         IOObjectRelease(service);
@@ -403,7 +832,7 @@ bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value) {
     if (!avService) return false;
 
     uint8_t packet[6];
-    packet[0] = 0x84; // length = 4 | 0x80
+    packet[0] = 0x84;
     packet[1] = 0x03; // Set VCP Feature
     packet[2] = vcpCode;
     packet[3] = (uint8_t)((value >> 8) & 0xFF);
@@ -415,7 +844,7 @@ bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value) {
     packet[5] = checksum;
 
     bool ok = false;
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt < 3; attempt++) {
         IOReturn ret = gIOAVWrite(avService, 0x37, 0x51, packet, sizeof(packet));
         if (ret == kIOReturnSuccess) {
             ok = true;
@@ -440,25 +869,169 @@ bool RigDDCReadVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t *outCurrent,
     request[2] = vcpCode;
     request[3] = (uint8_t)(0x6E ^ 0x51 ^ request[0] ^ request[1] ^ request[2]);
 
-    IOReturn wr = gIOAVWrite(avService, 0x37, 0x51, request, sizeof(request));
-    if (wr != kIOReturnSuccess) {
-        CFRelease(avService);
+    bool ok = false;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        IOReturn wr = gIOAVWrite(avService, 0x37, 0x51, request, sizeof(request));
+        if (wr != kIOReturnSuccess) {
+            usleep(15000);
+            continue;
+        }
+
+        usleep(45000);
+
+        uint8_t reply[12];
+        memset(reply, 0, sizeof(reply));
+        IOReturn rd = gIOAVRead(avService, 0x37, 0x00, reply, sizeof(reply));
+        if (rd != kIOReturnSuccess) {
+            usleep(15000);
+            continue;
+        }
+
+        // Reply: [0x6E, 0x88, 0x02, result, vcp, type, maxHi, maxLo, curHi, curLo, checksum]
+        uint8_t expectedChecksum = 0x50;
+        for (int i = 0; i < 10; i++) {
+            expectedChecksum ^= reply[i];
+        }
+        if (reply[2] == 0x02 && reply[3] == 0x00 && reply[4] == vcpCode && reply[10] == expectedChecksum) {
+            if (outMax) *outMax = (uint16_t)((reply[6] << 8) | reply[7]);
+            if (outCurrent) *outCurrent = (uint16_t)((reply[8] << 8) | reply[9]);
+            ok = true;
+            break;
+        }
+        usleep(20000);
+    }
+
+    CFRelease(avService);
+    return ok;
+}
+
+// MARK: - Apple DisplayServices (Studio Display / Pro Display XDR / Built-in)
+
+typedef int (*DisplayServicesGetBrightnessFn)(CGDirectDisplayID, float *);
+typedef int (*DisplayServicesSetBrightnessFn)(CGDirectDisplayID, float);
+
+static DisplayServicesGetBrightnessFn gDSGetBrightness = NULL;
+static DisplayServicesSetBrightnessFn gDSSetBrightness = NULL;
+
+static void RigLoadDisplayServices(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY);
+        if (handle) {
+            gDSGetBrightness = (DisplayServicesGetBrightnessFn)dlsym(handle, "DisplayServicesGetBrightness");
+            gDSSetBrightness = (DisplayServicesSetBrightnessFn)dlsym(handle, "DisplayServicesSetBrightness");
+        }
+    });
+}
+
+bool RigAppleDisplayGetBrightness(uint32_t displayID, float *outBrightness) {
+    RigLoadDisplayServices();
+    if (!gDSGetBrightness || !outBrightness) return false;
+    return gDSGetBrightness((CGDirectDisplayID)displayID, outBrightness) == 0;
+}
+
+bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness) {
+    RigLoadDisplayServices();
+    if (!gDSSetBrightness) return false;
+    float clamped = fminf(1.0f, fmaxf(0.0f, brightness));
+    return gDSSetBrightness((CGDirectDisplayID)displayID, clamped) == 0;
+}
+
+// MARK: - Virtual Display (CGVirtualDisplay runtime bridge)
+
+id RigCreateVirtualDisplay(
+    const char *name,
+    uint32_t width,
+    uint32_t height,
+    uint32_t ppi,
+    bool hiDPI,
+    uint32_t *outDisplayID
+) {
+    Class descClass = NSClassFromString(@"CGVirtualDisplayDescriptor");
+    Class displayClass = NSClassFromString(@"CGVirtualDisplay");
+    Class settingsClass = NSClassFromString(@"CGVirtualDisplaySettings");
+    Class modeClass = NSClassFromString(@"CGVirtualDisplayMode");
+    if (!descClass || !displayClass || !settingsClass || !modeClass) {
+        return nil;
+    }
+
+    id desc = [[descClass alloc] init];
+    if (!desc) return nil;
+
+    NSString *nsName = name ? [NSString stringWithUTF8String:name] : @"Rig Virtual Display";
+    [desc setValue:nsName forKey:@"name"];
+    [desc setValue:@(width * (hiDPI ? 2 : 1)) forKey:@"maxPixelsWide"];
+    [desc setValue:@(height * (hiDPI ? 2 : 1)) forKey:@"maxPixelsHigh"];
+
+    double mmPerInch = 25.4;
+    double physW = (double)width / (double)MAX(ppi, 72u) * mmPerInch;
+    double physH = (double)height / (double)MAX(ppi, 72u) * mmPerInch;
+    [desc setValue:[NSValue valueWithSize:NSMakeSize(physW, physH)] forKey:@"sizeInMillimeters"];
+    [desc setValue:@(0x1234) forKey:@"productID"];
+    [desc setValue:@(0x5678) forKey:@"vendorID"];
+    [desc setValue:@(0x0001) forKey:@"serialNum"];
+    [desc setValue:dispatch_get_main_queue() forKey:@"queue"];
+
+    SEL initDescSel = NSSelectorFromString(@"initWithDescriptor:");
+    if (![displayClass instancesRespondToSelector:initDescSel]) {
+        return nil;
+    }
+    id display = ((id (*)(id, SEL, id))objc_msgSend)([displayClass alloc], initDescSel, desc);
+    if (!display) return nil;
+
+    SEL modeInitSel = NSSelectorFromString(@"initWithWidth:height:refreshRate:");
+    if (![modeClass instancesRespondToSelector:modeInitSel]) {
+        return nil;
+    }
+    id mode = ((id (*)(id, SEL, NSUInteger, NSUInteger, double))objc_msgSend)(
+        [modeClass alloc], modeInitSel, (NSUInteger)width, (NSUInteger)height, 60.0
+    );
+
+    id settings = [[settingsClass alloc] init];
+    [settings setValue:@(hiDPI ? 1 : 0) forKey:@"hiDPI"];
+    if (mode) {
+        [settings setValue:@[mode] forKey:@"modes"];
+    }
+
+    SEL applySel = NSSelectorFromString(@"applySettings:");
+    if ([display respondsToSelector:applySel]) {
+        ((BOOL (*)(id, SEL, id))objc_msgSend)(display, applySel, settings);
+    }
+
+    if (outDisplayID) {
+        NSNumber *did = [display valueForKey:@"displayID"];
+        *outDisplayID = did ? [did unsignedIntValue] : 0;
+    }
+    return display;
+}
+
+// MARK: - XPC Code Signing Audit Token Verification
+
+bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID) {
+    if (!connection || !expectedTeamID || !expectedBundleID) return false;
+
+    pid_t pid = connection.processIdentifier;
+    if (pid <= 0) return false;
+
+    NSDictionary *attrs = @{ (__bridge NSString *)kSecGuestAttributePid : @(pid) };
+    SecCodeRef guest = NULL;
+    OSStatus status = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attrs, kSecCSDefaultFlags, &guest);
+    if (status != errSecSuccess || !guest) {
         return false;
     }
 
-    usleep(40000);
-
-    uint8_t reply[12];
-    memset(reply, 0, sizeof(reply));
-    IOReturn rd = gIOAVRead(avService, 0x37, 0x00, reply, sizeof(reply));
-    CFRelease(avService);
-    if (rd != kIOReturnSuccess) return false;
-
-    // Reply: [0x6E, len, 0x02, result, vcp, type, maxHi, maxLo, curHi, curLo, checksum]
-    if (reply[2] == 0x02 && reply[3] == 0x00 && reply[4] == vcpCode) {
-        if (outMax) *outMax = (uint16_t)((reply[6] << 8) | reply[7]);
-        if (outCurrent) *outCurrent = (uint16_t)((reply[8] << 8) | reply[9]);
-        return true;
+    NSString *reqString = [NSString stringWithFormat:
+        @"identifier \"%s\" and anchor apple generic and certificate leaf[subject.OU] = \"%s\"",
+        expectedBundleID, expectedTeamID];
+    SecRequirementRef requirement = NULL;
+    status = SecRequirementCreateWithString((__bridge CFStringRef)reqString, kSecCSDefaultFlags, &requirement);
+    if (status != errSecSuccess || !requirement) {
+        CFRelease(guest);
+        return false;
     }
-    return false;
+
+    OSStatus valid = SecCodeCheckValidity(guest, kSecCSDefaultFlags, requirement);
+    CFRelease(requirement);
+    CFRelease(guest);
+    return valid == errSecSuccess;
 }

@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "PlatformCBridge", targets: ["PlatformCBridge"]),
+        .library(name: "RigIPC", targets: ["RigIPC"]),
         .library(name: "CoreKit", targets: ["CoreKit"]),
         .library(name: "CoreUI", targets: ["CoreUI"]),
         .library(name: "Modules", targets: ["Modules"])
@@ -22,12 +23,19 @@ let package = Package(
                 .linkedFramework("IOKit"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ApplicationServices"),
-                .linkedFramework("AppKit")
+                .linkedFramework("Security")
+            ]
+        ),
+        .target(
+            name: "RigIPC",
+            path: "Sources/RigIPC",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
             ]
         ),
         .target(
             name: "CoreKit",
-            dependencies: ["PlatformCBridge"],
+            dependencies: ["PlatformCBridge", "RigIPC"],
             path: "Sources/CoreKit",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -43,13 +51,17 @@ let package = Package(
         ),
         .target(
             name: "Modules",
-            dependencies: ["PlatformCBridge", "CoreKit", "CoreUI"],
+            dependencies: ["PlatformCBridge", "RigIPC", "CoreKit", "CoreUI"],
             path: "Sources/Modules",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("Vision"),
                 .linkedFramework("IOKit")
             ]
         )
