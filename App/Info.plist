@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
@@ -29,7 +31,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUFeedURL</key>
-	<string>https://minocorp.github.io/rig/appcast.xml</string>
+	<string>https://github.com/minocorp/rig/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>3AeB1csqgqGXsrySCvyJjxeFdq2nIX2omJ1THwgK4Ig=</string>
 	<key>SUEnableAutomaticChecks</key>
