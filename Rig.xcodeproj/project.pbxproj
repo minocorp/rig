@@ -16,6 +16,7 @@
 		4AFFDC022C2319CD7838C501 /* Modules in Frameworks */ = {isa = PBXBuildFile; productRef = 4B008594E7E42F8D20B52456 /* Modules */; };
 		54DF057D3E6FD5F0734EC233 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4B7AFB0650F3951AAE46F4 /* main.swift */; };
 		6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = AA1EF3B2BA5B7A217DF4F22A /* RigDisplayWorker.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7E07B5596E2BA06B7A5C0EE2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1730348B25692ECE2C6F94BA /* Assets.xcassets */; };
 		8548A5399E5788A02AF5A892 /* SparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199C6480FB3D905F4E0FFB5A /* SparkleUpdater.swift */; };
 		8A004D8CB4FEE91FA2D28B46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2C8F31EB193F6173D65B35 /* SettingsView.swift */; };
 		8FAE0710790311D18842E898 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 0CF570E9F17D5B34CFE49DE6 /* Sparkle */; };
@@ -61,6 +62,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1730348B25692ECE2C6F94BA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		199C6480FB3D905F4E0FFB5A /* SparkleUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdater.swift; sourceTree = "<group>"; };
 		2B2C8F31EB193F6173D65B35 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3836B7E5B0B74EBA5BFE95B0 /* OnboardingWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindowController.swift; sourceTree = "<group>"; };
@@ -150,6 +152,7 @@
 		87D6E6C230FF45B6BB323C10 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				1730348B25692ECE2C6F94BA /* Assets.xcassets */,
 				F880DD7C305C4485B9D63413 /* RigApp.swift */,
 				534AA8955DDE428EA708F50D /* ControlCenter */,
 				E425894FDA0A85F3DCF7620C /* Onboarding */,
@@ -217,6 +220,7 @@
 			buildConfigurationList = 7C9B1C926641806B563531D5 /* Build configuration list for PBXNativeTarget "Rig" */;
 			buildPhases = (
 				093B840A21C3C55425F58C17 /* Sources */,
+				DD2AD12AA7BC909124AEFB64 /* Resources */,
 				EC3250244014C5FB1963959C /* CopyFiles */,
 				A86F5902E901B84A8AEE1548 /* Frameworks */,
 			);
@@ -322,6 +326,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DD2AD12AA7BC909124AEFB64 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7E07B5596E2BA06B7A5C0EE2 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		07106A0456AAF7951077E015 /* Sources */ = {
