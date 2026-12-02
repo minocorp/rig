@@ -53,10 +53,9 @@ sign_with_dr "${APP_PATH}" "ai.minocorp.rig"
 
 codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
 
-rm -f "${DMG_PATH}" dist/Rig.dmg
+rm -f "${DMG_PATH}"
 hdiutil create -volname "Rig" -srcfolder "${APP_PATH}" -ov -format UDZO "${DMG_PATH}"
 codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
-cp "${DMG_PATH}" dist/Rig.dmg
 
 SPARKLE_BIN="$(find build/DerivedData/SourcePackages/artifacts -name generate_appcast -print -quit 2>/dev/null | xargs -I{} dirname {} || true)"
 if [[ -n "${SPARKLE_BIN}" && -x "${SPARKLE_BIN}/generate_appcast" ]]; then
