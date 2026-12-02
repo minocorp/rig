@@ -90,6 +90,7 @@ jobs:
 
           sign_with_dr "${APP_PATH}/Contents/XPCServices/RigMonitorWorker.xpc" "ai.minocorp.rig.monitor-worker"
           sign_with_dr "${APP_PATH}/Contents/XPCServices/RigDisplayWorker.xpc" "ai.minocorp.rig.display-worker"
+          sign_with_dr "${APP_PATH}/Contents/Library/HelperTools/RigSystemHelper" "ai.minocorp.rig.system-helper"
           sign_with_dr "${APP_PATH}" "ai.minocorp.rig"
 
           codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
