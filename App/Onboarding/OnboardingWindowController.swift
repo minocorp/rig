@@ -25,7 +25,7 @@ final class OnboardingWindowController {
         let win = NSWindow(contentViewController: hosting)
         win.title = "Set up Rig"
         win.styleMask = [.titled, .closable]
-        win.setContentSize(NSSize(width: 460, height: 480))
+        win.setContentSize(NSSize(width: 520, height: 560))
         win.center()
         win.isReleasedWhenClosed = false
         self.window = win
@@ -35,7 +35,7 @@ final class OnboardingWindowController {
 }
 
 private struct OnboardingView: View {
-    enum Mode { case restore, fresh }
+    enum Mode { case fresh, restore }
 
     let host: ModuleHost
     let onFinish: () -> Void
@@ -43,8 +43,12 @@ private struct OnboardingView: View {
     @State private var mode: Mode = .fresh
     @State private var selectedIDs: Set<String> = [
         RigModuleID.windowManager,
+        RigModuleID.windowSwitcher,
+        RigModuleID.clipboard,
+        RigModuleID.audioControl,
         RigModuleID.systemMonitor,
-        RigModuleID.keepAwake
+        RigModuleID.keepAwake,
+        RigModuleID.menuBar
     ]
     @State private var importedCount: Int?
     @State private var errorMessage: String?
@@ -54,7 +58,7 @@ private struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Set up Rig")
                     .font(.title2.weight(.semibold))
-                Text("Restore a config.json from another Mac or pick modules to enable.")
+                Text("Pick the macOS utilities you want active. Disabled modules use zero resources and request no permissions.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -77,38 +81,47 @@ private struct OnboardingView: View {
                 }
             } else {
                 ScrollView {
-                    GroupedSection {
-                        ForEach(Array(host.modules.enumerated()), id: \.element.id) { idx, mod in
-                            if idx > 0 { InsetDivider() }
-                            SettingsRow(mod.name, subtitle: mod.summary) {
-                                Toggle("", isOn: Binding(
-                                    get: { selectedIDs.contains(mod.id) },
-                                    set: { on in
-                                        if on { selectedIDs.insert(mod.id) } else { selectedIDs.remove(mod.id) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(ModuleCategory.allCases) { category in
+                            let mods = host.modules(in: category)
+                            if !mods.isEmpty {
+                                GroupedSection(category.title) {
+                                    ForEach(Array(mods.enumerated()), id: \.element.id) { idx, mod in
+                                        if idx > 0 { InsetDivider() }
+                                        SettingsRow(mod.name, subtitle: mod.summary) {
+                                            Toggle("", isOn: Binding(
+                                                get: { selectedIDs.contains(mod.id) },
+                                                set: { on in
+                                                    if on { selectedIDs.insert(mod.id) } else { selectedIDs.remove(mod.id) }
+                                                }
+                                            ))
+                                            .labelsHidden()
+                                            .toggleStyle(.switch)
+                                            .controlSize(.small)
+                                        }
                                     }
-                                ))
-                                .labelsHidden()
-                                .toggleStyle(.switch)
+                                }
                             }
                         }
                     }
                 }
-                .frame(maxHeight: 230)
+                .frame(maxHeight: 280)
             }
 
-            if neededPermissions.contains(.accessibility) {
-                GroupedSection {
-                    SettingsRow("Accessibility", subtitle: "Needed for your selected modules.") {
-                        if host.permissionCenter.hasFullAccessibility {
-                            Text("Granted")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Button("Grant") {
-                                host.permissionCenter.request(.accessibility)
+            if !neededPermissions.isEmpty {
+                GroupedSection("Required for Selected Modules") {
+                    ForEach(Array(neededPermissions.sorted { $0.displayName < $1.displayName }.enumerated()), id: \.element.id) { idx, perm in
+                        if idx > 0 { InsetDivider() }
+                        SettingsRow(perm.displayName, subtitle: perm.explanation) {
+                            if host.permissionCenter.isGranted(perm) {
+                                StatusBadge("Granted", color: .green)
+                            } else {
+                                Button("Grant") {
+                                    host.permissionCenter.request(perm)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
                         }
                     }
                 }
@@ -123,7 +136,15 @@ private struct OnboardingView: View {
             Spacer()
 
             HStack {
+                Button("Select All") {
+                    selectedIDs = Set(host.modules.map(\.id))
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .opacity(mode == .fresh ? 1 : 0)
+
                 Spacer()
+
                 Button("Continue") {
                     finishSetup()
                 }
@@ -131,9 +152,12 @@ private struct OnboardingView: View {
             }
         }
         .padding(20)
-        .frame(width: 460, height: 480)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            host.permissionCenter.refresh()
+        .frame(width: 520, height: 560)
+        .onAppear {
+            host.permissionCenter.beginActivePolling()
+        }
+        .onDisappear {
+            host.permissionCenter.endActivePolling()
         }
     }
 
@@ -168,6 +192,7 @@ private struct OnboardingView: View {
             }
         }
         host.configStore.setOnboardingCompleted(true)
+        host.configStore.flushNow()
         Task {
             await host.reconcileAll()
             onFinish()

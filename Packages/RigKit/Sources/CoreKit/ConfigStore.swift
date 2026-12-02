@@ -10,12 +10,19 @@ public final class ConfigStore {
     public private(set) var configFileURL: URL
     public private(set) var lastError: String?
 
-    public var onConfigChanged: (() -> Void)?
+    public var onConfigChanged: ((String?) -> Void)?
+
+    private var registeredDefaultHotkeys: [String: HotkeySpec] = [:]
+    private var saveWorkItem: DispatchWorkItem?
+    private var directoryWatcher: DispatchSourceFileSystemObject?
+    private var watchedDirectoryFD: Int32 = -1
+    private var lastWriteDate: Date = .distantPast
 
     public init() {
         let url = Self.resolveConfigURL()
         self.configFileURL = url
         self.config = Self.loadFromDisk(url: url) ?? RigConfig()
+        startExternalWatcherIfCustom()
     }
 
     public nonisolated static func defaultConfigDirectory() -> URL {
@@ -39,6 +46,15 @@ public final class ConfigStore {
         return false
     }
 
+    public func registerDefaultHotkeys(_ defaults: [String: HotkeySpec]) {
+        for (actionID, spec) in defaults {
+            registeredDefaultHotkeys[actionID] = spec
+            if config.hotkeys[actionID] == nil {
+                config.hotkeys[actionID] = .assigned(spec)
+            }
+        }
+    }
+
     public func setConfigFolder(_ folderURL: URL?) {
         if let folderURL {
             UserDefaults.standard.set(folderURL.path, forKey: Self.customFolderKey)
@@ -47,12 +63,15 @@ public final class ConfigStore {
         }
         let nextURL = Self.resolveConfigURL()
         self.configFileURL = nextURL
+        stopExternalWatcher()
         if let existing = Self.loadFromDisk(url: nextURL) {
             self.config = existing
-            onConfigChanged?()
+            applyRegisteredDefaults()
+            onConfigChanged?(nil)
         } else {
-            save()
+            flushNow()
         }
+        startExternalWatcherIfCustom()
     }
 
     public func isModuleEnabled(_ id: String) -> Bool {
@@ -67,7 +86,29 @@ public final class ConfigStore {
         } else {
             config.enabledModules.removeAll { $0 == id }
         }
-        save()
+        scheduleSave(changedModuleID: id)
+    }
+
+    public func isPinnedInControlCenter(_ id: String) -> Bool {
+        config.pinnedControlCenterModules.contains(id)
+    }
+
+    public func setPinnedInControlCenter(_ id: String, pinned: Bool) {
+        if pinned {
+            if !config.pinnedControlCenterModules.contains(id) {
+                config.pinnedControlCenterModules.append(id)
+            }
+        } else {
+            config.pinnedControlCenterModules.removeAll { $0 == id }
+        }
+        scheduleSave(changedModuleID: nil)
+    }
+
+    public func movePinnedControlCenterModule(from source: IndexSet, to destination: Int) {
+        var list = config.pinnedControlCenterModules
+        list.move(fromOffsets: source, toOffset: destination)
+        config.pinnedControlCenterModules = list
+        scheduleSave(changedModuleID: nil)
     }
 
     public func moduleValue(moduleID: String, key: String) -> JSONValue? {
@@ -78,26 +119,56 @@ public final class ConfigStore {
         var dict = config.modules[moduleID] ?? [:]
         dict[key] = value
         config.modules[moduleID] = dict
-        save()
+        scheduleSave(changedModuleID: moduleID)
+    }
+
+    public func decodeModuleConfig<T: Codable>(_ type: T.Type, moduleID: String, default defaultValue: T) -> T {
+        guard let dict = config.modules[moduleID],
+              let data = try? JSONEncoder().encode(dict),
+              let decoded = try? JSONDecoder().decode(T.self, from: data) else {
+            return defaultValue
+        }
+        return decoded
+    }
+
+    public func encodeModuleConfig<T: Codable>(_ value: T, moduleID: String) {
+        guard let data = try? JSONEncoder().encode(value),
+              let dict = try? JSONDecoder().decode([String: JSONValue].self, from: data) else {
+            return
+        }
+        config.modules[moduleID] = dict
+        scheduleSave(changedModuleID: moduleID)
     }
 
     public func hotkey(for actionID: String) -> HotkeySpec? {
-        config.hotkeys[actionID]
+        if let binding = config.hotkeys[actionID] {
+            return binding.spec
+        }
+        return registeredDefaultHotkeys[actionID]
     }
 
     public func setHotkey(_ spec: HotkeySpec?, for actionID: String) {
-        config.hotkeys[actionID] = spec
-        save()
+        config.hotkeys[actionID] = spec.map { .assigned($0) } ?? .cleared
+        scheduleSave(changedModuleID: nil)
+    }
+
+    public func resetHotkeyToDefault(for actionID: String) {
+        if let def = registeredDefaultHotkeys[actionID] {
+            config.hotkeys[actionID] = .assigned(def)
+        } else {
+            config.hotkeys[actionID] = .cleared
+        }
+        scheduleSave(changedModuleID: nil)
     }
 
     public func setOnboardingCompleted(_ completed: Bool) {
         config.hasCompletedOnboarding = completed
-        save()
+        scheduleSave(changedModuleID: nil)
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
         config.launchAtLogin = enabled
-        save()
+        scheduleSave(changedModuleID: nil)
     }
 
     public func prettyJSONString() -> String {
@@ -110,16 +181,34 @@ public final class ConfigStore {
         return string
     }
 
-    public func save() {
+    public func scheduleSave(changedModuleID: String?) {
+        onConfigChanged?(changedModuleID)
+        saveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.writeToDisk()
+            }
+        }
+        saveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    public func flushNow() {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
+        writeToDisk()
+    }
+
+    private func writeToDisk() {
         do {
             let dir = configFileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(config)
+            lastWriteDate = Date()
             try data.write(to: configFileURL, options: .atomic)
             lastError = nil
-            onConfigChanged?()
         } catch {
             lastError = error.localizedDescription
         }
@@ -134,25 +223,78 @@ public final class ConfigStore {
 
     public func importConfig(from sourceURL: URL) throws {
         let data = try Data(contentsOf: sourceURL)
-        let decoded = try JSONDecoder().decode(RigConfig.self, from: data)
-        var merged = decoded
-        for (key, value) in RigConfig.defaultHotkeys where merged.hotkeys[key] == nil {
-            merged.hotkeys[key] = value
+        var decoded = try JSONDecoder().decode(RigConfig.self, from: data)
+        decoded = Self.migrateIfNeeded(decoded)
+        decoded.hasCompletedOnboarding = true
+        self.config = decoded
+        applyRegisteredDefaults()
+        flushNow()
+        onConfigChanged?(nil)
+    }
+
+    private func applyRegisteredDefaults() {
+        for (actionID, spec) in registeredDefaultHotkeys where config.hotkeys[actionID] == nil {
+            config.hotkeys[actionID] = .assigned(spec)
         }
-        merged.hasCompletedOnboarding = true
-        self.config = merged
-        save()
+    }
+
+    private func startExternalWatcherIfCustom() {
+        guard isUsingCustomLocation else { return }
+        let dirPath = configFileURL.deletingLastPathComponent().path
+        try? FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true)
+        let fd = open(dirPath, O_EVTONLY)
+        guard fd >= 0 else { return }
+        watchedDirectoryFD = fd
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if Date().timeIntervalSince(self.lastWriteDate) < 0.8 { return }
+                if let reloaded = Self.loadFromDisk(url: self.configFileURL), reloaded != self.config {
+                    self.config = reloaded
+                    self.applyRegisteredDefaults()
+                    self.onConfigChanged?(nil)
+                }
+            }
+        }
+        source.setCancelHandler { [fd] in
+            close(fd)
+        }
+        directoryWatcher = source
+        source.resume()
+    }
+
+    private func stopExternalWatcher() {
+        directoryWatcher?.cancel()
+        directoryWatcher = nil
+        watchedDirectoryFD = -1
     }
 
     private static func loadFromDisk(url: URL) -> RigConfig? {
         guard FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url),
-              var decoded = try? JSONDecoder().decode(RigConfig.self, from: data) else {
+              let decoded = try? JSONDecoder().decode(RigConfig.self, from: data) else {
             return nil
         }
-        for (key, value) in RigConfig.defaultHotkeys where decoded.hotkeys[key] == nil {
-            decoded.hotkeys[key] = value
+        return migrateIfNeeded(decoded)
+    }
+
+    private static func migrateIfNeeded(_ input: RigConfig) -> RigConfig {
+        var cfg = input
+        if cfg.schemaVersion < 2 {
+            // Migrate legacy v1 quickToggles -> macosTweaks
+            if let idx = cfg.enabledModules.firstIndex(of: "quickToggles") {
+                cfg.enabledModules[idx] = RigModuleID.macosTweaks
+            }
+            if let legacyToggles = cfg.modules.removeValue(forKey: "quickToggles") {
+                cfg.modules[RigModuleID.macosTweaks] = legacyToggles
+            }
+            cfg.schemaVersion = RigConfig.currentSchemaVersion
         }
-        return decoded
+        return cfg
     }
 }
