@@ -103,6 +103,9 @@ public final class MenuBarManagerModule: UtilityModule {
     /// collapsed expands the bar instead, and the next click opens Notification Center.
     private var clockItem: MenuBarExtraItem?
     private var clockClickMonitor: Any?
+    /// macOS 27+: hiding also hides the capsule naming an app that records, so a recording
+    /// that starts while icons are hidden shows them again.
+    private var captureMonitor: CaptureActivityMonitor?
 
     private static let collapsedDividerLength: CGFloat = 10_000
     private static let expandedDividerLength: CGFloat = 16
@@ -144,6 +147,13 @@ public final class MenuBarManagerModule: UtilityModule {
         toggle.isVisible = true
         divider.isVisible = true
 
+        if hidingMethod == .appVisibility {
+            let monitor = CaptureActivityMonitor()
+            monitor.onStart = { [weak self] in self?.captureDidStart() }
+            monitor.start()
+            captureMonitor = monitor
+        }
+
         updateToggleChevron(collapsed: false)
 
         context.hotkeyRegistry.bindCarbonAction(id: Self.toggleActionID) { [weak self] in
@@ -180,6 +190,8 @@ public final class MenuBarManagerModule: UtilityModule {
         removePointerMonitors()
         scanTask?.cancel()
         scanTask = nil
+        captureMonitor?.stop()
+        captureMonitor = nil
         releaseAppVisibility()
         searchPanelController.hide()
         state.isSearchBarOpen = false
@@ -410,6 +422,12 @@ public final class MenuBarManagerModule: UtilityModule {
         RigMenuBarVisibilityInvalidate(visibilityAssertion)
         visibilityAssertion = assertion
         startClockWatch()
+    }
+
+    private func captureDidStart() {
+        guard state.isCollapsed, visibilityAssertion != nil else { return }
+        // Stay expanded so the capsule stays in view; the next collapse hides as usual.
+        setCollapsed(false, scheduleAutoCollapse: false, interactive: false)
     }
 
     private func startClockWatch() {
