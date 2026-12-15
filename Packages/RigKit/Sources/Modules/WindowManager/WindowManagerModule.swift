@@ -168,7 +168,7 @@ private struct WindowManagerConfig: Codable, Equatable, Sendable {
 
     static let defaultValue = WindowManagerConfig(
         gap: 8,
-        snapOnDrag: true,
+        snapOnDrag: false,
         repeatedHotkeyCycling: true,
         excludedBundleIDs: [],
         savedLayouts: []
@@ -176,7 +176,7 @@ private struct WindowManagerConfig: Codable, Equatable, Sendable {
 
     init(
         gap: Double = 8,
-        snapOnDrag: Bool = true,
+        snapOnDrag: Bool = false,
         repeatedHotkeyCycling: Bool = true,
         excludedBundleIDs: [String] = [],
         savedLayouts: [WorkspaceLayoutPreset] = []
@@ -191,7 +191,7 @@ private struct WindowManagerConfig: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.gap = try c.decodeIfPresent(Double.self, forKey: .gap) ?? 8
-        self.snapOnDrag = try c.decodeIfPresent(Bool.self, forKey: .snapOnDrag) ?? true
+        self.snapOnDrag = try c.decodeIfPresent(Bool.self, forKey: .snapOnDrag) ?? false
         self.repeatedHotkeyCycling = try c.decodeIfPresent(Bool.self, forKey: .repeatedHotkeyCycling) ?? true
         self.excludedBundleIDs = try c.decodeIfPresent([String].self, forKey: .excludedBundleIDs) ?? []
         self.savedLayouts = try c.decodeIfPresent([WorkspaceLayoutPreset].self, forKey: .savedLayouts) ?? []

@@ -939,20 +939,54 @@ bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness) {
 
 // MARK: - Accessibility trust for all apps (macOS 27.3 option keys via runtime lookup)
 
-bool RigAXIsTrustedForAllApplications(void) {
-    static CFStringRef *targetKey = NULL;
-    static CFStringRef *allApplications = NULL;
+static CFStringRef RigAXTargetKey = NULL;
+static CFStringRef RigAXAllApplications = NULL;
+
+// False before macOS 27.3, where trust always covers every app.
+static bool RigAXLoadTargetKeys(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        targetKey = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckOptionTargetBundleIdentifier");
-        allApplications = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckTargetAllApplications");
+        CFStringRef *key = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckOptionTargetBundleIdentifier");
+        CFStringRef *all = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckTargetAllApplications");
+        if (key && all && *key && *all) {
+            RigAXTargetKey = *key;
+            RigAXAllApplications = *all;
+        }
     });
-    if (!targetKey || !allApplications || !*targetKey || !*allApplications) {
-        // Before macOS 27.3 trust always covers every app.
+    return RigAXTargetKey != NULL;
+}
+
+static bool RigAXCheckTarget(id _Nullable target, bool prompt) {
+    NSMutableDictionary *options = [NSMutableDictionary dictionary];
+    if (prompt) {
+        options[(__bridge NSString *)kAXTrustedCheckOptionPrompt] = @YES;
+    }
+    if (target && RigAXLoadTargetKeys()) {
+        options[(__bridge NSString *)RigAXTargetKey] = target;
+    }
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+bool RigAXIsTrustedForAllApplications(void) {
+    if (!RigAXLoadTargetKeys()) {
         return AXIsProcessTrusted();
     }
-    NSDictionary *options = @{ (__bridge NSString *)*targetKey: (__bridge id)*allApplications };
-    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    return RigAXCheckTarget((__bridge id)RigAXAllApplications, false);
+}
+
+bool RigAXIsTrustedForApplication(NSString *bundleIdentifier) {
+    if (!RigAXLoadTargetKeys()) {
+        return AXIsProcessTrusted();
+    }
+    if (bundleIdentifier.length == 0) {
+        return RigAXIsTrustedForAllApplications();
+    }
+    return RigAXCheckTarget(bundleIdentifier, false);
+}
+
+void RigAXPromptForAllApplications(void) {
+    id target = RigAXLoadTargetKeys() ? (__bridge id)RigAXAllApplications : nil;
+    (void)RigAXCheckTarget(target, true);
 }
 
 // MARK: - Menu Bar Visibility (MenuBarClientCore runtime bridge)

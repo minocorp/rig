@@ -822,6 +822,16 @@ private struct MenuBarSettingsView: View {
         configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal")?.boolValue ?? false
     }
 
+    private var appVisibilityFooter: String {
+        var text = "Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider."
+        // macOS 27.3 added a menu bar indicator for apps that control other apps. The
+        // system's visibility restriction hides it along with the other icons.
+        if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) {
+            text += " While icons are hidden, macOS also hides the indicator that shows when an app is controlling other apps."
+        }
+        return text
+    }
+
     var body: some View {
         Section {
             if !state.isDividerPositionedCorrectly {
@@ -853,14 +863,13 @@ private struct MenuBarSettingsView: View {
                 get: { scrollReveal },
                 set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
             ))
-            // From macOS 27.3 Accessibility can be allowed per app; Rig needs it for all apps.
-            if !context.permissionCenter.accessibilityGranted || !MenuBarAccessibility.canReadAllApps() {
+            if !context.permissionCenter.accessibilityGranted {
                 PermissionNotice(.accessibility, center: context.permissionCenter)
             }
         } footer: {
             switch state.hidingMethod {
             case .appVisibility:
-                Text("Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider.")
+                Text(appVisibilityFooter)
             case .statusItemLength, .needsApplicationsFolder, .unavailable:
                 Text("Hold ⌘ and drag icons to the left of the divider to hide them.")
             }

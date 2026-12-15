@@ -10,6 +10,11 @@ on:
         description: "Release tag (e.g. v1.0.0)"
         required: true
         type: string
+      dry_run:
+        description: "Build, sign, and notarize only. Upload the DMG and appcast as a workflow artifact instead of publishing."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -21,7 +26,7 @@ jobs:
       TEAM_ID: 6M2785TSD2
       SIGN_IDENTITY: "Developer ID Application: Mino Jeon (6M2785TSD2)"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Resolve version
         id: meta
@@ -152,7 +157,53 @@ jobs:
 
           cp dist/feed/appcast.xml dist/appcast.xml
 
+      - name: Check architecture and appcast
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          for BIN in \
+            dist/Rig.app/Contents/MacOS/Rig \
+            dist/Rig.app/Contents/XPCServices/RigMonitorWorker.xpc/Contents/MacOS/RigMonitorWorker \
+            dist/Rig.app/Contents/XPCServices/RigDisplayWorker.xpc/Contents/MacOS/RigDisplayWorker \
+            dist/Rig.app/Contents/Library/HelperTools/RigSystemHelper; do
+            ARCHS="$(lipo -archs "$BIN")"
+            if [[ "$ARCHS" != "arm64" ]]; then
+              echo "$BIN must be arm64 only, got: $ARCHS" >&2
+              exit 1
+            fi
+          done
+
+          # Sparkle must not offer an Apple silicon-only build to Intel Macs.
+          python3 - "$VERSION" dist/appcast.xml <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          version, path = sys.argv[1], sys.argv[2]
+          ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+          items = [
+              item for item in ET.parse(path).getroot().iter("item")
+              if item.findtext("sparkle:shortVersionString", namespaces=ns) == version
+          ]
+          if len(items) != 1:
+              sys.exit(f"appcast.xml has {len(items)} items for {version}")
+          requirements = items[0].findtext("sparkle:hardwareRequirements", default="", namespaces=ns)
+          if "arm64" not in requirements.split():
+              sys.exit(f"appcast.xml item {version} has no arm64 hardware requirement")
+          print(f"appcast.xml item {version}: hardwareRequirements={requirements}")
+          PY
+
+      - name: Upload dry-run build
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Rig-${{ steps.meta.outputs.version }}-dry-run
+          path: |
+            dist/Rig-${{ steps.meta.outputs.version }}.dmg
+            dist/appcast.xml
+            dist/SHA256SUMS.txt
+          retention-days: 7
+
       - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
