@@ -2,36 +2,6 @@ import Foundation
 import SwiftUI
 @_exported import RigIPC
 
-public enum ModuleCategory: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
-    case windows
-    case captureAndClipboard
-    case hardwareAndAudio
-    case systemAndBar
-    case inputAndTweaks
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .windows: return "Windows"
-        case .captureAndClipboard: return "Capture & Clipboard"
-        case .hardwareAndAudio: return "Hardware & Audio"
-        case .systemAndBar: return "System & Menu Bar"
-        case .inputAndTweaks: return "Input & Tweaks"
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .windows: return "macwindow.on.rectangle"
-        case .captureAndClipboard: return "camera.viewfinder"
-        case .hardwareAndAudio: return "slider.horizontal.3"
-        case .systemAndBar: return "menubar.rectangle"
-        case .inputAndTweaks: return "keyboard"
-        }
-    }
-}
-
 public enum SystemPermission: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
     case accessibility
     case screenRecording
@@ -49,24 +19,18 @@ public enum SystemPermission: String, Codable, Hashable, Sendable, CaseIterable,
         case .audioCapture: return "System Audio Recording"
         case .inputMonitoring: return "Input Monitoring"
         case .fullDiskAccess: return "Full Disk Access"
-        case .systemHelper: return "System Helper (Root)"
+        case .systemHelper: return "Rig Helper"
         }
     }
 
-    public var explanation: String {
+    public var symbolName: String {
         switch self {
-        case .accessibility:
-            return "Move and resize windows, inspect open windows, and handle keyboard or mouse shortcuts."
-        case .screenRecording:
-            return "Capture screenshots, run area OCR, record screen clips, and render live window thumbnails."
-        case .audioCapture:
-            return "Adjust per-app volume and route individual app audio without installing virtual audio drivers."
-        case .inputMonitoring:
-            return "Intercept low-level keyboard and mouse events for smooth scrolling, Hyperkey, and input rules."
-        case .fullDiskAccess:
-            return "Scan protected Library containers when deeply uninstalling applications."
-        case .systemHelper:
-            return "Optional privileged background daemon for closed-display (clamshell) sleep override."
+        case .accessibility: return "accessibility"
+        case .screenRecording: return "rectangle.dashed.badge.record"
+        case .audioCapture: return "waveform"
+        case .inputMonitoring: return "keyboard"
+        case .fullDiskAccess: return "internaldrive"
+        case .systemHelper: return "lock.shield"
         }
     }
 }
@@ -99,37 +63,48 @@ public enum RigModuleID {
     public static let macosTweaks = "macosTweaks"
 }
 
+public struct ControlCenterItem: Identifiable {
+    public enum Width: Sendable {
+        case half
+        case full
+    }
+
+    public let id: String
+    public let width: Width
+    public let view: AnyView
+
+    public init(id: String, width: Width = .half, @ViewBuilder content: () -> some View) {
+        self.id = id
+        self.width = width
+        self.view = AnyView(content())
+    }
+}
+
 @MainActor
 public protocol UtilityModule: AnyObject {
     var id: String { get }
     var name: String { get }
-    var summary: String { get }
-    var category: ModuleCategory { get }
     var symbolName: String { get }
-    var keywords: [String] { get }
     var requiredPermissions: Set<SystemPermission> { get }
     var optionalPermissions: Set<SystemPermission> { get }
     var defaultHotkeys: [String: HotkeySpec] { get }
     var hotkeyDescriptors: [HotkeyDescriptor] { get }
     var supportsControlCenter: Bool { get }
-    var defaultControlCenterPinned: Bool { get }
 
     func start(context: ModuleContext) async throws
     func stop() async
     func reloadConfig(context: ModuleContext) async
     func makeSettingsView(context: ModuleContext) -> AnyView
-    func makeControlCenterSection(context: ModuleContext) -> AnyView?
+    func makeControls(context: ModuleContext) -> [ControlCenterItem]
 }
 
 public extension UtilityModule {
-    var keywords: [String] { [] }
     var optionalPermissions: Set<SystemPermission> { [] }
     var defaultHotkeys: [String: HotkeySpec] { [:] }
     var hotkeyDescriptors: [HotkeyDescriptor] { [] }
     var supportsControlCenter: Bool { false }
-    var defaultControlCenterPinned: Bool { false }
     func reloadConfig(context: ModuleContext) async {}
-    func makeControlCenterSection(context: ModuleContext) -> AnyView? { nil }
+    func makeControls(context: ModuleContext) -> [ControlCenterItem] { [] }
 }
 
 @MainActor

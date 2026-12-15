@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon
 import CoreKit
 
 public struct KeycapRecorder: View {
@@ -10,11 +11,7 @@ public struct KeycapRecorder: View {
     @State private var isRecording = false
     @State private var monitor: Any?
 
-    public init(
-        spec: Binding<HotkeySpec?>,
-        host: ModuleHost? = nil,
-        conflictText: String? = nil
-    ) {
+    public init(spec: Binding<HotkeySpec?>, host: ModuleHost? = nil, conflictText: String? = nil) {
         self._spec = spec
         self.host = host
         self.conflictText = conflictText
@@ -24,80 +21,50 @@ public struct KeycapRecorder: View {
         HStack(spacing: 6) {
             if let conflictText, !isRecording {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption)
                     .foregroundStyle(.orange)
                     .help(conflictText)
             }
-
             Button(action: toggleRecording) {
-                Text(buttonLabel)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(isRecording ? Color.accentColor.opacity(0.14) : Color(nsColor: .quaternaryLabelColor).opacity(0.35))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(
-                                isRecording
-                                    ? Color.accentColor
-                                    : (conflictText != nil ? Color.orange.opacity(0.8) : Color(nsColor: .separatorColor)),
-                                lineWidth: 0.75
-                            )
-                    )
-            }
-            .buttonStyle(.plain)
-
-            if spec != nil && !isRecording {
-                Button("Clear") {
-                    spec = nil
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(title)
+                    .monospacedDigit()
+                    .foregroundStyle(isRecording ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                    .frame(minWidth: 64)
             }
         }
-        .onDisappear {
-            stopRecording()
-        }
+        .onDisappear(perform: stopRecording)
     }
 
-    private var buttonLabel: String {
-        if isRecording { return "Press shortcut..." }
-        return spec?.displayString ?? "Record"
+    private var title: String {
+        if isRecording { return "Type Shortcut" }
+        return spec?.displayString ?? "Record Shortcut"
     }
 
     private func toggleRecording() {
-        if isRecording {
-            stopRecording()
-        } else {
-            startRecording()
-        }
+        isRecording ? stopRecording() : startRecording()
     }
 
     private func startRecording() {
         isRecording = true
         host?.suspendHotkeysForRecording(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // Esc cancels recording
+            if event.keyCode == UInt16(kVK_Escape) {
+                stopRecording()
+                return nil
+            }
+            if event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete) {
+                spec = nil
                 stopRecording()
                 return nil
             }
             let keyCode = UInt32(event.keyCode)
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            var mods: [String] = []
-            if flags.contains(.control) { mods.append("control") }
-            if flags.contains(.option) { mods.append("option") }
-            if flags.contains(.shift) { mods.append("shift") }
-            if flags.contains(.command) { mods.append("command") }
-
-            // Allow function keys without modifiers; require at least one modifier for regular keys
-            guard !mods.isEmpty || KeyCodeTable.isFunctionKey(keyCode) else { return nil }
-
-            spec = HotkeySpec(keyCode: keyCode, modifiers: mods)
+            var modifiers: [String] = []
+            if flags.contains(.control) { modifiers.append("control") }
+            if flags.contains(.option) { modifiers.append("option") }
+            if flags.contains(.shift) { modifiers.append("shift") }
+            if flags.contains(.command) { modifiers.append("command") }
+            guard !modifiers.isEmpty || KeyCodeTable.isFunctionKey(keyCode) else { return nil }
+            spec = HotkeySpec(keyCode: keyCode, modifiers: modifiers)
             stopRecording()
             return nil
         }

@@ -15,13 +15,6 @@ public enum RecordingFormat: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var id: String { rawValue }
 
-    public var displayName: String {
-        switch self {
-        case .mp4: return "MP4 Video"
-        case .gif: return "Animated GIF"
-        }
-    }
-
     public var shortLabel: String {
         switch self {
         case .mp4: return "MP4"
@@ -115,7 +108,6 @@ public final class ScreenRecordingEngine {
             let outputURL = Self.makeOutputURL(in: options.outputDirectory, format: options.format)
             self.activeOutputURL = outputURL
 
-            // Show border outline and stop pill BEFORE querying SCShareableContent so we can exclude their window IDs.
             let border = showRecordingBorder(for: appKitRect)
             let pill = showRecordingPill(near: appKitRect, screen: screen)
             let excludedWindowIDs: Set<CGWindowID> = Set([
@@ -123,7 +115,6 @@ public final class ScreenRecordingEngine {
                 CGWindowID(pill.windowNumber)
             ].filter { $0 > 0 })
 
-            // Instantiate SCShareableContent ONLY on explicit user capture trigger.
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let matchedDisplay = Self.matchDisplay(for: screen, in: shareable.displays) else {
                 cleanupOverlays()
@@ -147,7 +138,6 @@ public final class ScreenRecordingEngine {
             var pixelWidth = Int((sourceRect.width * scale).rounded())
             var pixelHeight = Int((sourceRect.height * scale).rounded())
             if options.format == .gif {
-                // Keep GIF dimensions sharp yet compact.
                 let maxDim: Double = 1080
                 let longest = Double(max(pixelWidth, pixelHeight))
                 if longest > maxDim {
@@ -156,7 +146,6 @@ public final class ScreenRecordingEngine {
                     pixelHeight = Int((Double(pixelHeight) * ratio).rounded())
                 }
             }
-            // H.264 encoders require even dimensions.
             pixelWidth = max(16, pixelWidth & ~1)
             pixelHeight = max(16, pixelHeight & ~1)
 
@@ -333,7 +322,6 @@ public final class ScreenRecordingEngine {
         let size = NSSize(width: 248, height: 42)
         let vf = screen.visibleFrame
 
-        // Position centered above capture rect if room, else below, else top-center of visible frame.
         var originX = rect.midX - size.width / 2
         originX = max(vf.minX + 12, min(originX, vf.maxX - size.width - 12))
         let originY: CGFloat
@@ -431,7 +419,6 @@ private enum RecordingEngineError: LocalizedError {
     }
 }
 
-/// Serial-queue-isolated ScreenCaptureKit output consumer writing either MP4 (AVAssetWriter) or GIF (CGImageDestination).
 private final class StreamRecorderCore: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let videoQueue = DispatchQueue(label: "ai.minocorp.rig.recording.video", qos: .userInitiated)
     let audioQueue = DispatchQueue(label: "ai.minocorp.rig.recording.audio", qos: .userInitiated)
@@ -444,19 +431,16 @@ private final class StreamRecorderCore: NSObject, SCStreamOutput, SCStreamDelega
     private let includeAudio: Bool
     private let onRuntimeError: @Sendable (Error) -> Void
 
-    // Synchronized strictly on `writerQueue`
     private let writerQueue = DispatchQueue(label: "ai.minocorp.rig.recording.writer", qos: .userInitiated)
     private var isClosed = false
     private var frameCount = 0
 
-    // MP4 state
     private var assetWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
     private var pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var sessionStarted = false
 
-    // GIF state
     private var gifDestination: CGImageDestination?
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private var lastGIFFrameTime: CMTime = .invalid
@@ -566,7 +550,6 @@ private final class StreamRecorderCore: NSObject, SCStreamOutput, SCStreamDelega
         guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer) else { return }
 
         if type == .screen {
-            // Check frame status attachment so idle/blank frames are skipped cleanly.
             if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
                let statusRaw = attachments.first?[.status] as? Int,
                let status = SCFrameStatus(rawValue: statusRaw),
@@ -724,53 +707,33 @@ private struct RecordingStopPillView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(Color.red)
-                .frame(width: 9, height: 9)
+            Image(systemName: "circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
                 .opacity(pulse ? 0.35 : 1.0)
                 .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
 
-            Text(state.activeFormat.shortLabel)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-
             Text(state.formattedElapsed)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.primary)
+                .font(.callout.weight(.semibold).monospacedDigit())
 
             Spacer(minLength: 4)
 
             Button(action: onStop) {
                 Label("Stop", systemImage: "stop.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.red, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
 
             Button(action: onCancel) {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Color.primary.opacity(0.07), in: Circle())
             }
-            .buttonStyle(.plain)
-            .help("Cancel Recording")
+            .buttonStyle(.borderless)
+            .help("Cancel")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-        )
+        .panelSurface()
         .onAppear {
             pulse = true
         }

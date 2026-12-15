@@ -8,8 +8,6 @@ import UniformTypeIdentifiers
 import CoreKit
 import CoreUI
 
-// MARK: - Config & Data Models
-
 public struct ClipboardConfig: Codable, Equatable, Sendable {
     public var maxHistoryCount: Int
     public var purePasteEnabled: Bool
@@ -189,8 +187,6 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - URL Tracking Parameter Stripper & Color Detector
-
 public enum URLTrackingStripper {
     private static let exactBlockedParams: Set<String> = [
         "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "twclid",
@@ -270,8 +266,6 @@ public enum URLTrackingStripper {
     }
 }
 
-// MARK: - Disk-Backed Clipboard Store
-
 @MainActor
 @Observable
 public final class ClipboardStore {
@@ -292,7 +286,7 @@ public final class ClipboardStore {
         self.historyFileURL = baseDirectory.appendingPathComponent("history.json")
 
         thumbnailCache.countLimit = 48
-        thumbnailCache.totalCostLimit = 24 * 1024 * 1024 // 24 MB cap
+        thumbnailCache.totalCostLimit = 24 * 1024 * 1024
         appIconCache.countLimit = 64
 
         loadFromDisk()
@@ -304,7 +298,6 @@ public final class ClipboardStore {
             existing.copiedAt = newItem.copiedAt
             existing.sourceBundleID = newItem.sourceBundleID ?? existing.sourceBundleID
             existing.sourceAppName = newItem.sourceAppName ?? existing.sourceAppName
-            // Remove duplicate newly-written blob if we kept the original blob filename
             if let dupBlob = newItem.imageBlobFilename, dupBlob != existing.imageBlobFilename {
                 deleteBlob(filename: dupBlob)
             }
@@ -472,7 +465,6 @@ public final class ClipboardStore {
             let data = try encoder.encode(items)
             try data.write(to: historyFileURL, options: .atomic)
         } catch {
-            // Non-fatal persistence error; keep in-memory items intact.
         }
     }
 
@@ -498,8 +490,6 @@ public final class ClipboardStore {
     }
 }
 
-// MARK: - Popup UI State
-
 @MainActor
 @Observable
 public final class ClipboardUIState {
@@ -511,23 +501,14 @@ public final class ClipboardUIState {
     public var totalStrippedCount: Int = 0
 }
 
-// MARK: - Clipboard Module
-
 @MainActor
 public final class ClipboardModule: UtilityModule {
     public let id = RigModuleID.clipboard
-    public let name = "Clipboard & Pure Paste"
-    public let summary = "Searchable clipboard history with image previews, pinning, excluded password managers, and Pure Paste formatting & tracker stripping"
-    public let category: ModuleCategory = .captureAndClipboard
+    public let name = "Clipboard"
     public let symbolName = "doc.on.clipboard"
-    public let keywords: [String] = [
-        "clipboard", "paste", "history", "pure paste", "plain text", "copy", "maccy",
-        "utm", "tracking", "strip", "pin", "image", "snippet"
-    ]
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.accessibility]
     public let supportsControlCenter: Bool = true
-    public let defaultControlCenterPinned: Bool = false
 
     public enum ActionID {
         public static let togglePopup = "clipboard.togglePopup"
@@ -543,8 +524,8 @@ public final class ClipboardModule: UtilityModule {
 
     public var hotkeyDescriptors: [HotkeyDescriptor] {
         [
-            HotkeyDescriptor(id: ActionID.togglePopup, moduleID: id, moduleName: name, actionTitle: "Open Clipboard History"),
-            HotkeyDescriptor(id: ActionID.pastePlainText, moduleID: id, moduleName: name, actionTitle: "Paste as Plain Text")
+            HotkeyDescriptor(id: ActionID.togglePopup, moduleID: id, moduleName: name, actionTitle: "Open history"),
+            HotkeyDescriptor(id: ActionID.pastePlainText, moduleID: id, moduleName: name, actionTitle: "Paste as plain text")
         ]
     }
 
@@ -623,8 +604,6 @@ public final class ClipboardModule: UtilityModule {
         store.enforceLimit(maxHistoryCount: next.maxHistoryCount)
     }
 
-    // MARK: - Sleep-Aware 400ms Polling
-
     private func startPollingTimer() {
         stopPollingTimer()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
@@ -684,12 +663,10 @@ public final class ClipboardModule: UtilityModule {
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
 
-        // 1. Check concealed / transient / auto-generated pasteboard markers
         if isSensitivePasteboard(pb) {
             return
         }
 
-        // 2. Check excluded source applications (password managers)
         let frontApp = NSWorkspace.shared.frontmostApplication
         let bundleID = frontApp?.bundleIdentifier
         let appName = frontApp?.localizedName
@@ -697,7 +674,6 @@ public final class ClipboardModule: UtilityModule {
             return
         }
 
-        // 3. File URLs take precedence over their filename string
         if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !fileURLs.isEmpty {
             let paths = fileURLs.map(\.path)
@@ -713,7 +689,6 @@ public final class ClipboardModule: UtilityModule {
             return
         }
 
-        // 4. Image data (only if there isn't plain text alongside a tiny icon, or explicit PNG/TIFF image copy)
         let types = Set(pb.types ?? [])
         let hasString = (pb.string(forType: .string)?.isEmpty == false)
         let hasImageType = types.contains(.png) || types.contains(.tiff)
@@ -737,9 +712,7 @@ public final class ClipboardModule: UtilityModule {
             return
         }
 
-        // 5. Text / URL / Hex Color (+ Pure Paste stripping)
         guard var rawString = pb.string(forType: .string), !rawString.isEmpty else {
-            // Fallback for image copied together with empty string
             if hasImageType,
                let pngData = extractPNGData(from: pb),
                let dims = Self.pngPixelDimensions(from: pngData),
@@ -762,7 +735,6 @@ public final class ClipboardModule: UtilityModule {
 
         var shouldRewritePasteboard = false
 
-        // Strip URL tracking parameters if configured
         if uiState.config.stripTrackingParameters {
             let (cleaned, changed) = URLTrackingStripper.stripTrackingIfURL(rawString)
             if changed {
@@ -772,7 +744,6 @@ public final class ClipboardModule: UtilityModule {
             }
         }
 
-        // Pure Paste: rewrite rich text to clean plain text
         let hasRichFormatting = !types.isDisjoint(with: Self.richTextTypes)
         if uiState.config.purePasteEnabled && hasRichFormatting {
             shouldRewritePasteboard = true
@@ -836,8 +807,6 @@ public final class ClipboardModule: UtilityModule {
         return nil
     }
 
-    // MARK: - Popup & Keyboard Navigation
-
     public func togglePopup() {
         if popupController.isVisible {
             hidePopup()
@@ -873,7 +842,6 @@ public final class ClipboardModule: UtilityModule {
 
     public func filteredItems() -> [ClipboardItem] {
         let matched = store.items.filter { $0.matches(query: uiState.searchQuery, filter: uiState.selectedFilter) }
-        // Keep pinned items first when viewing All with no search query, preserving recency inside each group.
         if uiState.selectedFilter == .all && uiState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let pinned = matched.filter(\.isPinned)
             let unpinned = matched.filter { !$0.isPinned }
@@ -968,8 +936,6 @@ public final class ClipboardModule: UtilityModule {
             popupKeyMonitor = nil
         }
     }
-
-    // MARK: - Paste & Pure Paste Actions
 
     public func selectAndPaste(_ item: ClipboardItem, plainTextOnly: Bool) {
         writeItemToPasteboard(item, plainTextOnly: plainTextOnly)
@@ -1068,8 +1034,6 @@ public final class ClipboardModule: UtilityModule {
         }
     }
 
-    // MARK: - Helpers
-
     private static func pngPixelDimensions(from data: Data) -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -1093,22 +1057,25 @@ public final class ClipboardModule: UtilityModule {
         return String(format: "%016llx", hash)
     }
 
-    // MARK: - Settings & Control Center Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(ClipboardSettingsView(module: self, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(ClipboardControlCenterSection(module: self))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [
+            ControlCenterItem(id: "clipboard.history") {
+                ControlTile("Clipboard", status: "History", symbolName: "doc.on.clipboard", isOn: false) { [weak self] in
+                    self?.showPopup()
+                }
+            }
+        ]
     }
 }
-
-// MARK: - Instant Clipboard Popup View
 
 private struct ClipboardPopupView: View {
     let module: ClipboardModule
     @FocusState private var searchFocused: Bool
+    @State private var confirmingClear = false
 
     private var filtered: [ClipboardItem] {
         module.filteredItems()
@@ -1129,15 +1096,18 @@ private struct ClipboardPopupView: View {
                 previewPane
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
-            footerHintBar
+            KeyHintBar([
+                KeyHint("↩", "Paste"),
+                KeyHint("⇧↩", "Plain"),
+                KeyHint("⌘P", "Pin"),
+                KeyHint("⌘⌫", "Delete")
+            ])
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 700, height: 470)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
-        )
+        .panelSurface()
         .onAppear {
             searchFocused = true
         }
@@ -1149,292 +1119,221 @@ private struct ClipboardPopupView: View {
                 module.uiState.selectedItemID = list.first?.id
             }
         }
+        .confirmationDialog("Clear clipboard history?", isPresented: $confirmingClear) {
+            Button("Clear History", role: .destructive) {
+                module.store.clearUnpinned()
+                module.uiState.selectedItemID = module.filteredItems().first?.id
+            }
+        } message: {
+            Text("Pinned items are kept.")
+        }
     }
 
     private var headerBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                    .font(.system(size: 14, weight: .medium))
 
                 TextField(
-                    "Search clipboard history…",
+                    "Search clipboard history",
                     text: Binding(
                         get: { module.uiState.searchQuery },
                         set: { module.uiState.searchQuery = $0 }
                     )
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
                 .focused($searchFocused)
 
-                if !module.uiState.searchQuery.isEmpty {
-                    Button {
-                        module.uiState.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
+                Toggle("Pure Paste", isOn: Binding(
+                    get: { module.uiState.config.purePasteEnabled },
+                    set: { value in module.updateConfig { $0.purePasteEnabled = value } }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
+
+            HStack(spacing: 12) {
+                Picker("Filter", selection: Binding(
+                    get: { module.uiState.selectedFilter },
+                    set: { value in
+                        module.uiState.selectedFilter = value
+                        module.uiState.selectedItemID = module.filteredItems().first?.id
+                    }
+                )) {
+                    ForEach(ClipboardFilter.allCases) { filter in
+                        Text(filter.title).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                Spacer()
+
+                Button("Clear History…") {
+                    confirmingClear = true
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(module.store.items.allSatisfy(\.isPinned))
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+    }
+
+    @ViewBuilder
+    private var itemListPane: some View {
+        if filtered.isEmpty {
+            if module.uiState.searchQuery.isEmpty {
+                ContentUnavailableView("No History", systemImage: "doc.on.clipboard")
+            } else {
+                ContentUnavailableView.search(text: module.uiState.searchQuery)
+            }
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filtered) { item in
+                            ClipboardListRow(
+                                item: item,
+                                isSelected: item.id == activeItem?.id,
+                                thumbnail: item.kind == .image ? module.store.thumbnailImage(for: item, maxPixelSize: 80) : nil,
+                                appIcon: module.store.appIcon(forBundleID: item.sourceBundleID)
+                            )
+                            .id(item.id)
+                            .contentShape(.rect)
+                            .onTapGesture(count: 2) {
+                                module.selectAndPaste(item, plainTextOnly: false)
+                            }
+                            .onTapGesture {
+                                module.uiState.selectedItemID = item.id
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: module.uiState.selectedItemID) { _, nextID in
+                    if let nextID {
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            proxy.scrollTo(nextID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var previewPane: some View {
+        if let item = activeItem {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView {
+                    previewContent(for: item)
+                        .padding(14)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        if let icon = module.store.appIcon(forBundleID: item.sourceBundleID) {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .frame(width: 16, height: 16)
+                        }
+                        Text(item.sourceAppName ?? "Unknown App")
+                        Text(item.copiedAt, style: .relative)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(metadataSummary(for: item))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                }
+                    .font(.caption)
 
-                // Pure Paste live toggle badge
-                Button {
-                    module.updateConfig { $0.purePasteEnabled.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.caption2.weight(.semibold))
-                        Text("Pure Paste")
-                            .font(.caption.weight(.medium))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .foregroundStyle(module.uiState.config.purePasteEnabled ? Color.white : Color.secondary)
-                    .background(
-                        module.uiState.config.purePasteEnabled
-                            ? Color.accentColor
-                            : Color.primary.opacity(0.08),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("Always strip rich formatting on copy")
-            }
-
-            HStack(spacing: 6) {
-                ForEach(ClipboardFilter.allCases) { filter in
-                    let isSelected = module.uiState.selectedFilter == filter
-                    Button {
-                        module.uiState.selectedFilter = filter
-                        module.uiState.selectedItemID = module.filteredItems().first?.id
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: filter.symbolName)
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(filter.title)
-                                .font(.caption.weight(.medium))
+                    HStack(spacing: 8) {
+                        Button("Paste") {
+                            module.selectAndPaste(item, plainTextOnly: false)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                        .background(
-                            isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
-                            in: Capsule()
-                        )
+                        .buttonStyle(.borderedProminent)
+
+                        if item.plainTextRepresentation != nil {
+                            Button("Paste as Plain Text") {
+                                module.selectAndPaste(item, plainTextOnly: true)
+                            }
+                        }
+
+                        Spacer()
+
+                        Button(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin") {
+                            module.store.togglePin(id: item.id)
+                        }
+                        .labelStyle(.iconOnly)
+
+                        Button("Delete", systemImage: "trash") {
+                            module.store.delete(id: item.id)
+                        }
+                        .labelStyle(.iconOnly)
                     }
-                    .buttonStyle(.plain)
+                    .controlSize(.small)
                 }
-                Spacer()
-                Text("\(filtered.count) item\(filtered.count == 1 ? "" : "s")")
-                    .font(.caption2)
+                .padding(14)
+            }
+        } else {
+            ContentUnavailableView("No Selection", systemImage: "doc.on.clipboard")
+        }
+    }
+
+    @ViewBuilder
+    private func previewContent(for item: ClipboardItem) -> some View {
+        switch item.kind {
+        case .text:
+            Text(item.text ?? "")
+                .font(.callout.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .url:
+            Text(item.text ?? "")
+                .font(.callout.monospaced())
+                .foregroundStyle(.tint)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .color:
+            colorPreviewContent(hex: item.colorHex ?? item.text ?? "#000000")
+
+        case .image:
+            if let img = module.store.thumbnailImage(for: item, maxPixelSize: 640) {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: 250)
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            } else {
+                Text("Image preview unavailable")
                     .foregroundStyle(.secondary)
             }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
 
-    private var itemListPane: some View {
-        Group {
-            if filtered.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.tertiary)
-                    Text(module.uiState.searchQuery.isEmpty ? "Clipboard history is empty" : "No matching items")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(filtered) { item in
-                                let isSelected = item.id == activeItem?.id
-                                ClipboardListRow(
-                                    item: item,
-                                    isSelected: isSelected,
-                                    thumbnail: item.kind == .image ? module.store.thumbnailImage(for: item, maxPixelSize: 80) : nil,
-                                    appIcon: module.store.appIcon(forBundleID: item.sourceBundleID)
-                                )
-                                .id(item.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture(count: 2) {
-                                    module.selectAndPaste(item, plainTextOnly: false)
-                                }
-                                .onTapGesture {
-                                    module.uiState.selectedItemID = item.id
-                                }
-                            }
-                        }
-                        .padding(6)
-                    }
-                    .onChange(of: module.uiState.selectedItemID) { _, nextID in
-                        if let nextID {
-                            withAnimation(.easeOut(duration: 0.1)) {
-                                proxy.scrollTo(nextID, anchor: .center)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var previewPane: some View {
-        Group {
-            if let item = activeItem {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Main preview body
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            switch item.kind {
-                            case .text:
-                                Text(item.text ?? "")
-                                    .font(.system(size: 12.5, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                            case .url:
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "link")
-                                            .foregroundStyle(Color.accentColor)
-                                        Text("URL")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Text(item.text ?? "")
-                                        .font(.system(size: 12.5, design: .monospaced))
-                                        .foregroundStyle(Color.accentColor)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-
-                            case .color:
-                                colorPreviewContent(hex: item.colorHex ?? item.text ?? "#000000")
-
-                            case .image:
-                                if let img = module.store.thumbnailImage(for: item, maxPixelSize: 640) {
-                                    Image(nsImage: img)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fit)
-                                        .frame(maxWidth: .infinity, maxHeight: 250)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                                        )
-                                } else {
-                                    Text("Image preview unavailable")
-                                        .foregroundStyle(.secondary)
-                                }
-
-                            case .files:
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(item.filePaths ?? [], id: \.self) { path in
-                                        HStack(spacing: 8) {
-                                            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-                                                .resizable()
-                                                .frame(width: 22, height: 22)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(URL(fileURLWithPath: path).lastPathComponent)
-                                                    .font(.system(size: 12, weight: .medium))
-                                                    .lineLimit(1)
-                                                Text((path as NSString).abbreviatingWithTildeInPath)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        .padding(6)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    }
-                                }
-                            }
-                        }
-                        .padding(12)
-                    }
-
-                    Divider()
-
-                    // Metadata & Quick Actions
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            if let icon = module.store.appIcon(forBundleID: item.sourceBundleID) {
-                                Image(nsImage: icon)
-                                    .resizable()
-                                    .frame(width: 15, height: 15)
-                            }
-                            Text(item.sourceAppName ?? "Unknown App")
-                                .font(.caption.weight(.medium))
-                            Text("·")
-                                .foregroundStyle(.tertiary)
-                            Text(item.copiedAt, style: .relative)
+        case .files:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(item.filePaths ?? [], id: \.self) { path in
+                    HStack(spacing: 8) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                            .resizable()
+                            .frame(width: 24, height: 24)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(URL(fileURLWithPath: path).lastPathComponent)
+                                .font(.callout)
+                            Text((path as NSString).abbreviatingWithTildeInPath)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(metadataSummary(for: item))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
                         }
-
-                        HStack(spacing: 6) {
-                            Button {
-                                module.selectAndPaste(item, plainTextOnly: false)
-                            } label: {
-                                Label("Paste", systemImage: "doc.on.clipboard")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-
-                            if item.plainTextRepresentation != nil {
-                                Button {
-                                    module.selectAndPaste(item, plainTextOnly: true)
-                                } label: {
-                                    Text("Plain")
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                module.store.togglePin(id: item.id)
-                            } label: {
-                                Image(systemName: item.isPinned ? "pin.slash.fill" : "pin")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)")
-
-                            Button {
-                                module.store.delete(id: item.id)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help("Delete (⌘⌫)")
-                        }
+                        .lineLimit(1)
                     }
-                    .padding(10)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
                 }
-            } else {
-                VStack(spacing: 6) {
-                    Image(systemName: "sparkles.rectangle.stack")
-                        .font(.system(size: 26))
-                        .foregroundStyle(.tertiary)
-                    Text("Select an item to preview")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -1442,32 +1341,21 @@ private struct ClipboardPopupView: View {
     @ViewBuilder
     private func colorPreviewContent(hex: String) -> some View {
         if let rgba = URLTrackingStripper.parseColor(hex) {
-            let swiftColor = Color(
-                .sRGB,
-                red: Double(rgba.r) / 255.0,
-                green: Double(rgba.g) / 255.0,
-                blue: Double(rgba.b) / 255.0,
-                opacity: Double(rgba.a) / 255.0
-            )
             VStack(alignment: .leading, spacing: 10) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(swiftColor)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(.sRGB, red: Double(rgba.r) / 255, green: Double(rgba.g) / 255, blue: Double(rgba.b) / 255, opacity: Double(rgba.a) / 255))
                     .frame(height: 110)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
-                    )
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(hex)
-                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        .font(.headline.monospaced())
                     Text("rgb(\(rgba.r), \(rgba.g), \(rgba.b))")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.callout.monospaced())
                         .foregroundStyle(.secondary)
                 }
             }
         } else {
             Text(hex)
-                .font(.system(size: 14, design: .monospaced))
+                .font(.callout.monospaced())
         }
     }
 
@@ -1488,35 +1376,6 @@ private struct ClipboardPopupView: View {
             return "\(n) file\(n == 1 ? "" : "s")"
         }
     }
-
-    private var footerHintBar: some View {
-        HStack(spacing: 12) {
-            hintChip("↑↓", "Navigate")
-            hintChip("↩", "Paste")
-            hintChip("⇧↩", "Plain")
-            hintChip("⌘P", "Pin")
-            hintChip("⌘⌫", "Delete")
-            hintChip("Tab", "Filter")
-            Spacer()
-            hintChip("Esc", "Close")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.03))
-    }
-
-    private func hintChip(_ keys: String, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(keys)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1.5)
-                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
 }
 
 private struct ClipboardListRow: View {
@@ -1526,37 +1385,32 @@ private struct ClipboardListRow: View {
     let appIcon: NSImage?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             leadingBadge
                 .frame(width: 28, height: 28)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
                     if item.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
+                            .font(.caption2)
                             .foregroundStyle(.orange)
                     }
                     Text(item.listTitle)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .font(.callout)
                         .lineLimit(1)
                 }
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     if let appName = item.sourceAppName {
                         Text(appName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                         Text("·")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
                     }
                     Text(item.copiedAt, style: .relative)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
             Spacer(minLength: 4)
@@ -1565,7 +1419,7 @@ private struct ClipboardListRow: View {
         .padding(.vertical, 6)
         .background(
             isSelected ? Color.accentColor.opacity(0.18) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            in: .rect(cornerRadius: 8, style: .continuous)
         )
     }
 
@@ -1574,12 +1428,8 @@ private struct ClipboardListRow: View {
         switch item.kind {
         case .color:
             if let hex = item.colorHex, let rgba = URLTrackingStripper.parseColor(hex) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(.sRGB, red: Double(rgba.r) / 255, green: Double(rgba.g) / 255, blue: Double(rgba.b) / 255, opacity: Double(rgba.a) / 255))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.5)
-                    )
             } else {
                 Image(systemName: "paintpalette")
             }
@@ -1590,259 +1440,91 @@ private struct ClipboardListRow: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
             } else {
                 Image(systemName: "photo")
                     .foregroundStyle(.secondary)
             }
 
         case .files:
-            Image(systemName: "doc.on.doc")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            symbolBadge("doc.on.doc")
 
-        case .url:
+        case .url, .text:
             if let appIcon {
                 Image(nsImage: appIcon)
                     .resizable()
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
             } else {
-                Image(systemName: "link")
-                    .foregroundStyle(Color.accentColor)
-            }
-
-        case .text:
-            if let appIcon {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .frame(width: 22, height: 22)
-            } else {
-                Image(systemName: "text.alignleft")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                symbolBadge(item.kind == .url ? "link" : "text.alignleft")
             }
         }
     }
-}
 
-// MARK: - Settings View
+    private func symbolBadge(_ name: String) -> some View {
+        Image(systemName: name)
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .background(.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
+    }
+}
 
 private struct ClipboardSettingsView: View {
     let module: ClipboardModule
     let context: ModuleContext
 
-    @State private var newExcludedBundleID: String = ""
-
     var body: some View {
         let cfg = module.uiState.config
 
-        VStack(alignment: .leading, spacing: 18) {
-            GroupedSection("Clipboard History") {
-                SettingsRow("History Panel", subtitle: "\(module.store.items.count) stored (\(module.store.items.filter(\.isPinned).count) pinned)") {
-                    HStack(spacing: 8) {
-                        Button("Open History") {
-                            module.showPopup()
-                        }
-                        .controlSize(.small)
-
-                        Button("Clear Unpinned") {
-                            module.store.clearUnpinned()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-                InsetDivider()
-
-                SettingsRow("Max History Items", subtitle: "Pinned items are never evicted") {
-                    Picker("", selection: Binding(
-                        get: { cfg.maxHistoryCount },
-                        set: { val in module.updateConfig { $0.maxHistoryCount = val } }
-                    )) {
-                        Text("50").tag(50)
-                        Text("100").tag(100)
-                        Text("200").tag(200)
-                        Text("500").tag(500)
-                        Text("1,000").tag(1000)
-                    }
-                    .labelsHidden()
-                    .frame(width: 100)
-                }
-                InsetDivider()
-
-                SettingsRow(
-                    "Auto-Paste on Selection",
-                    subtitle: context.permissionCenter.accessibilityGranted
-                        ? "Automatically restores the previous app and sends ⌘V"
-                        : "Requires Accessibility permission (otherwise copies to pasteboard)"
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.autoPasteEnabled },
-                        set: { val in module.updateConfig { $0.autoPasteEnabled = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
+        Section {
+            Picker("Keep history", selection: Binding(
+                get: { cfg.maxHistoryCount },
+                set: { value in module.updateConfig { $0.maxHistoryCount = value } }
+            )) {
+                ForEach([50, 100, 200, 500, 1000], id: \.self) { count in
+                    Text("\(count.formatted()) items").tag(count)
                 }
             }
 
-            GroupedSection("Pure Paste") {
-                SettingsRow("Always Strip Formatting", subtitle: "Convert copied rich text to plain text automatically while preserving images and files") {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.purePasteEnabled },
-                        set: { val in module.updateConfig { $0.purePasteEnabled = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
+            SettingsToggle("Paste after choosing an item", isOn: Binding(
+                get: { cfg.autoPasteEnabled },
+                set: { value in module.updateConfig { $0.autoPasteEnabled = value } }
+            ))
 
-                SettingsRow("Strip URL Tracking Parameters", subtitle: "Removes utm_*, fbclid, gclid, mc_cid, igshid, si, ref_src, and similar trackers") {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.stripTrackingParameters },
-                        set: { val in module.updateConfig { $0.stripTrackingParameters = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            GroupedSection("Privacy & Excluded Apps") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Concealed, transient, and auto-generated pasteboard items are always ignored. Copies from these bundle IDs are also skipped:")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    ForEach(cfg.excludedBundleIDs, id: \.self) { bundleID in
-                        HStack {
-                            Text(bundleID)
-                                .font(.system(size: 12, design: .monospaced))
-                            Spacer()
-                            Button {
-                                module.updateConfig { $0.excludedBundleIDs.removeAll { $0 == bundleID } }
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.vertical, 2)
-                    }
-
-                    HStack(spacing: 8) {
-                        TextField("Add bundle ID (e.g. com.example.vault)", text: $newExcludedBundleID)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                        Button("Add") {
-                            let trimmed = newExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            module.updateConfig {
-                                if !$0.excludedBundleIDs.contains(trimmed) {
-                                    $0.excludedBundleIDs.append(trimmed)
-                                }
-                            }
-                            newExcludedBundleID = ""
-                        }
-                        .controlSize(.small)
-                    }
-                }
-                .padding(12)
-            }
-
-            GroupedSection("Shortcuts") {
-                ForEach(Array(module.hotkeyDescriptors.enumerated()), id: \.element.id) { idx, desc in
-                    if idx > 0 {
-                        InsetDivider()
-                    }
-                    SettingsRow(desc.actionTitle) {
-                        KeycapRecorder(
-                            spec: Binding(
-                                get: { context.configStore.hotkey(for: desc.id) },
-                                set: { context.hotkeyRegistry.updateShortcut($0, for: desc.id) }
-                            ),
-                            host: context.host,
-                            conflictText: context.hotkeyRegistry.conflictDescription(for: desc.id)
-                        )
-                    }
-                }
+            if cfg.autoPasteEnabled && !context.permissionCenter.accessibilityGranted {
+                PermissionNotice(.accessibility, center: context.permissionCenter)
             }
         }
-    }
-}
 
-// MARK: - Control Center Section
+        Section("Pure Paste") {
+            SettingsToggle("Paste as plain text", isOn: Binding(
+                get: { cfg.purePasteEnabled },
+                set: { value in module.updateConfig { $0.purePasteEnabled = value } }
+            ))
 
-private struct ClipboardControlCenterSection: View {
-    let module: ClipboardModule
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    module.showPopup()
-                } label: {
-                    Label("History (\(module.store.items.count))", systemImage: "doc.on.clipboard")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    module.updateConfig { $0.purePasteEnabled.toggle() }
-                } label: {
-                    Label("Pure Paste", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(module.uiState.config.purePasteEnabled ? Color.white : Color.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            module.uiState.config.purePasteEnabled
-                                ? Color.accentColor
-                                : Color.primary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !module.store.items.isEmpty {
-                VStack(spacing: 3) {
-                    ForEach(module.store.items.prefix(3)) { item in
-                        Button {
-                            module.selectAndPaste(item, plainTextOnly: false)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: item.isPinned ? "pin.fill" : iconName(for: item.kind))
-                                    .font(.caption2)
-                                    .foregroundStyle(item.isPinned ? .orange : .secondary)
-                                    .frame(width: 14)
-                                Text(item.listTitle)
-                                    .font(.caption)
-                                    .lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            SettingsToggle("Remove tracking from links", isOn: Binding(
+                get: { cfg.stripTrackingParameters },
+                set: { value in module.updateConfig { $0.stripTrackingParameters = value } }
+            ))
         }
-    }
 
-    private func iconName(for kind: ClipboardItemKind) -> String {
-        switch kind {
-        case .text: return "text.alignleft"
-        case .url: return "link"
-        case .color: return "paintpalette"
-        case .image: return "photo"
-        case .files: return "doc"
+        Section {
+            AppListEditor(
+                cfg.excludedBundleIDs.map { AppReference(bundleID: $0) },
+                onAdd: { app in
+                    module.updateConfig {
+                        if !$0.excludedBundleIDs.contains(app.bundleID) {
+                            $0.excludedBundleIDs.append(app.bundleID)
+                        }
+                    }
+                },
+                onRemove: { app in
+                    module.updateConfig { $0.excludedBundleIDs.removeAll { $0 == app.bundleID } }
+                }
+            )
+        } header: {
+            Text("Ignore copies from")
+        } footer: {
+            Text("Passwords and other private items are always ignored.")
         }
     }
 }

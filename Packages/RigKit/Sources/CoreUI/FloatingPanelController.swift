@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Non-activating floating NSPanel that works cleanly over Full-Screen Spaces
-/// without triggering Space switches, reuses its NSHostingView, and targets the active cursor screen.
 @MainActor
 public final class FloatingPanelController<Content: View> {
     private var panel: NSPanel?
@@ -88,11 +86,10 @@ public final class FloatingPanelController<Content: View> {
         }
     }
 
-    public func update(content: Content, size: NSSize? = nil) {
-        hostingView?.rootView = content
-        if let size, let p = panel {
-            p.setContentSize(size)
-        }
+    public func resizeKeepingTopEdge(to size: NSSize) {
+        guard let p = panel, p.frame.size != size else { return }
+        let top = p.frame.maxY
+        p.setFrame(NSRect(x: p.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
     }
 
     public func hide() {

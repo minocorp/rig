@@ -21,176 +21,101 @@ final class OnboardingWindowController {
             self?.window = nil
             self?.onComplete()
         }
-        let hosting = NSHostingController(rootView: view)
-        let win = NSWindow(contentViewController: hosting)
-        win.title = "Set up Rig"
-        win.styleMask = [.titled, .closable]
-        win.setContentSize(NSSize(width: 520, height: 560))
-        win.center()
-        win.isReleasedWhenClosed = false
-        self.window = win
-        NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "Welcome to Rig"
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.window = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
     }
 }
 
 private struct OnboardingView: View {
-    enum Mode { case fresh, restore }
-
     let host: ModuleHost
     let onFinish: () -> Void
 
-    @State private var mode: Mode = .fresh
-    @State private var selectedIDs: Set<String> = [
+    @State private var selection: Set<String> = [
         RigModuleID.windowManager,
         RigModuleID.windowSwitcher,
         RigModuleID.clipboard,
         RigModuleID.audioControl,
-        RigModuleID.systemMonitor,
         RigModuleID.keepAwake,
         RigModuleID.menuBar
     ]
-    @State private var importedCount: Int?
-    @State private var errorMessage: String?
+    @State private var importError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Set up Rig")
-                    .font(.title2.weight(.semibold))
-                Text("Pick the macOS utilities you want active. Disabled modules use zero resources and request no permissions.")
-                    .font(.callout)
+        VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                Text("Welcome to Rig")
+                    .font(.largeTitle.bold())
+                Text("Choose the tools you want. You can change this anytime in Settings.")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
+            .padding(.top, 36)
+            .padding(.horizontal, 32)
 
-            Picker("", selection: $mode) {
-                Text("Start fresh").tag(Mode.fresh)
-                Text("Restore config.json").tag(Mode.restore)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            if mode == .restore {
-                GroupedSection {
-                    SettingsRow(
-                        importedCount == nil ? "Choose config.json" : "Loaded \(importedCount!) modules",
-                        subtitle: "Restores enabled modules, shortcuts, and preferences."
-                    ) {
-                        Button("Choose File") { importFile() }
-                    }
-                }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(ModuleCategory.allCases) { category in
-                            let mods = host.modules(in: category)
-                            if !mods.isEmpty {
-                                GroupedSection(category.title) {
-                                    ForEach(Array(mods.enumerated()), id: \.element.id) { idx, mod in
-                                        if idx > 0 { InsetDivider() }
-                                        SettingsRow(mod.name, subtitle: mod.summary) {
-                                            Toggle("", isOn: Binding(
-                                                get: { selectedIDs.contains(mod.id) },
-                                                set: { on in
-                                                    if on { selectedIDs.insert(mod.id) } else { selectedIDs.remove(mod.id) }
-                                                }
-                                            ))
-                                            .labelsHidden()
-                                            .toggleStyle(.switch)
-                                            .controlSize(.small)
-                                        }
-                                    }
-                                }
-                            }
+            Form {
+                Section {
+                    ForEach(host.modules, id: \.id) { module in
+                        Toggle(isOn: Binding(
+                            get: { selection.contains(module.id) },
+                            set: { if $0 { selection.insert(module.id) } else { selection.remove(module.id) } }
+                        )) {
+                            Label(module.name, systemImage: module.symbolName)
                         }
-                    }
-                }
-                .frame(maxHeight: 280)
-            }
-
-            if !neededPermissions.isEmpty {
-                GroupedSection("Required for Selected Modules") {
-                    ForEach(Array(neededPermissions.sorted { $0.displayName < $1.displayName }.enumerated()), id: \.element.id) { idx, perm in
-                        if idx > 0 { InsetDivider() }
-                        SettingsRow(perm.displayName, subtitle: perm.explanation) {
-                            if host.permissionCenter.isGranted(perm) {
-                                StatusBadge("Granted", color: .green)
-                            } else {
-                                Button("Grant") {
-                                    host.permissionCenter.request(perm)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            }
-                        }
+                        .toggleStyle(.checkbox)
                     }
                 }
             }
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            Spacer()
+            .formStyle(.grouped)
 
             HStack {
-                Button("Select All") {
-                    selectedIDs = Set(host.modules.map(\.id))
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .opacity(mode == .fresh ? 1 : 0)
-
+                Button("Import Settings…", action: importConfig)
                 Spacer()
-
-                Button("Continue") {
-                    finishSetup()
-                }
-                .buttonStyle(.borderedProminent)
+                Button("Continue", action: finish)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection.isEmpty)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
         }
-        .padding(20)
-        .frame(width: 520, height: 560)
-        .onAppear {
-            host.permissionCenter.beginActivePolling()
-        }
-        .onDisappear {
-            host.permissionCenter.endActivePolling()
+        .frame(width: 460, height: 620)
+        .alert("Couldn’t Import Settings", isPresented: Binding(
+            get: { importError != nil },
+            set: { if !$0 { importError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importError ?? "")
         }
     }
 
-    private var neededPermissions: Set<SystemPermission> {
-        var result: Set<SystemPermission> = []
-        let activeIDs = mode == .restore ? Set(host.configStore.config.enabledModules) : selectedIDs
-        for mod in host.modules where activeIDs.contains(mod.id) {
-            result.formUnion(mod.requiredPermissions)
-        }
-        return result
-    }
-
-    private func importFile() {
+    private func importConfig() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try host.configStore.importConfig(from: url)
-                importedCount = host.configStore.config.enabledModules.count
-                errorMessage = nil
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try host.configStore.importConfig(from: url)
+            complete()
+        } catch {
+            importError = error.localizedDescription
         }
     }
 
-    private func finishSetup() {
-        if mode == .fresh {
-            for mod in host.modules {
-                host.configStore.setModuleEnabled(mod.id, enabled: selectedIDs.contains(mod.id))
-            }
+    private func finish() {
+        for module in host.modules {
+            host.configStore.setModuleEnabled(module.id, enabled: selection.contains(module.id))
         }
+        complete()
+    }
+
+    private func complete() {
         host.configStore.setOnboardingCompleted(true)
         host.configStore.flushNow()
         Task {

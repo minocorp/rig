@@ -10,17 +10,15 @@ import QuartzCore
 import RigIPC
 import SwiftUI
 
-// MARK: - Display Data Models
-
 public struct AppleDisplayInfo: Identifiable, Equatable, Sendable {
     public var id: CGDirectDisplayID { cgDisplayID }
     public let cgDisplayID: CGDirectDisplayID
     public let name: String
     public let isBuiltin: Bool
-    public var brightness: Double // 0.0...1.0
+    public var brightness: Double
     public let supportsEDR: Bool
     public let maxEDRHeadroom: Double
-    public var edrBoost: Double // 1.0...2.0 (1.0 = off)
+    public var edrBoost: Double
 }
 
 public struct DisplayModeOption: Identifiable, Hashable, Sendable {
@@ -51,7 +49,6 @@ public struct ManagedDisplaySummary: Identifiable, Equatable, Sendable {
     public let maxEDRHeadroom: Double
     public let hiDPIModes: [DisplayModeOption]
     public let standardModes: [DisplayModeOption]
-    public let currentModeLabel: String
 }
 
 public struct VirtualDisplayEntry: Identifiable, Equatable, Sendable {
@@ -72,8 +69,6 @@ private struct DisplayControlConfig: Codable, Equatable, Sendable {
     var interceptExternalVolumeKeys: Bool = false
 }
 
-// MARK: - Observable State
-
 @MainActor
 @Observable
 public final class DisplayControlState {
@@ -82,19 +77,15 @@ public final class DisplayControlState {
     public var allDisplays: [ManagedDisplaySummary] = []
     public var edrBoostByDisplay: [CGDirectDisplayID: Double] = [:]
     public var virtualDisplays: [VirtualDisplayEntry] = []
-    public var mediaKeysActive: Bool = false
     public var isRefreshing: Bool = false
     public var lastVirtualDisplayError: String?
 
-    // Settings mirror
     public var brightnessStep: Int = 6
     public var volumeStep: Int = 6
     public var softwareFallback: Bool = true
     public var interceptBrightnessKeys: Bool = true
     public var interceptExternalVolumeKeys: Bool = false
 }
-
-// MARK: - XPC Client to RigDisplayWorker
 
 private final class DisplayXPCClient: @unchecked Sendable {
     private let lock = NSLock()
@@ -200,8 +191,6 @@ private final class DisplayXPCClient: @unchecked Sendable {
     }
 }
 
-// MARK: - Thread-Safe Media Key Routing Snapshot
-
 private final class MediaKeyRoutingSnapshot: @unchecked Sendable {
     private let lock = NSLock()
     private var externalDisplayByCGID: [CGDirectDisplayID: UInt32] = [:]
@@ -248,8 +237,6 @@ private final class MediaKeyRoutingSnapshot: @unchecked Sendable {
         return ddcCapableCGIDs.contains(cgID)
     }
 }
-
-// MARK: - XDR / HDR EDR Headroom Overlay Window
 
 @MainActor
 private final class EDROverlayWindow {
@@ -323,7 +310,6 @@ private final class EDROverlayWindow {
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        // Tiny alpha preserves screen visual fidelity while signaling the requested EDR linear headroom
         let clamped = max(1.0, min(2.0, boost))
         let alpha = 0.002
         pass.colorAttachments[0].clearColor = MTLClearColor(
@@ -340,24 +326,14 @@ private final class EDROverlayWindow {
     }
 }
 
-// MARK: - DisplayControlModule
-
 @MainActor
 public final class DisplayControlModule: UtilityModule {
     public let id = RigModuleID.display
-    public let name = "Display Control"
-    public let summary = "DDC/CI brightness, volume & inputs, HiDPI resolutions, XDR boost, and virtual displays"
-    public let category: ModuleCategory = .hardwareAndAudio
+    public let name = "Displays"
     public let symbolName = "display"
-    public let keywords: [String] = [
-        "display", "monitor", "brightness", "ddc", "volume", "mute", "hdmi",
-        "displayport", "usb-c", "hidpi", "resolution", "xdr", "hdr", "edr",
-        "virtual", "dummy", "studio display", "screen"
-    ]
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.accessibility]
     public let supportsControlCenter = true
-    public let defaultControlCenterPinned = true
 
     public let state = DisplayControlState()
 
@@ -370,7 +346,6 @@ public final class DisplayControlModule: UtilityModule {
     private var appActiveObserver: NSObjectProtocol?
     private var axDistributedObserver: NSObjectProtocol?
 
-    // 50ms per-display debounced I2C writers
     private enum DDCWriteKind: Hashable {
         case brightness
         case volume
@@ -382,10 +357,8 @@ public final class DisplayControlModule: UtilityModule {
     private var pendingDDCWrites: [DDCWriteKey: Task<Void, Never>] = [:]
     private var appliedSoftwareGamma = false
 
-    // XDR/EDR headroom overlay windows keyed by CGDirectDisplayID
     private var edrOverlays: [CGDirectDisplayID: EDROverlayWindow] = [:]
 
-    // Strong references to active CGVirtualDisplay instances
     private var virtualDisplayHandles: [UUID: AnyObject] = [:]
 
     public init() {}
@@ -431,7 +404,6 @@ public final class DisplayControlModule: UtilityModule {
 
     public func stop() async {
         moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", handler: nil)
-        state.mediaKeysActive = false
 
         if let o = screenObserver {
             NotificationCenter.default.removeObserver(o)
@@ -457,7 +429,6 @@ public final class DisplayControlModule: UtilityModule {
         edrOverlays.removeAll()
         state.edrBoostByDisplay.removeAll()
 
-        // Release all virtual displays cleanly
         virtualDisplayHandles.removeAll()
         state.virtualDisplays.removeAll()
 
@@ -475,11 +446,8 @@ public final class DisplayControlModule: UtilityModule {
         reconcileMediaKeyHandler()
     }
 
-    // MARK: - Config Persistence
-
     private func loadConfig(from store: ConfigStore) {
         var loaded = store.decodeModuleConfig(DisplayControlConfig.self, moduleID: id, default: DisplayControlConfig())
-        // Preserve any legacy key-level overrides if present
         if let step = store.moduleValue(moduleID: id, key: "brightnessStep")?.intValue {
             loaded.brightnessStep = max(2, min(20, step))
         }
@@ -530,8 +498,6 @@ public final class DisplayControlModule: UtilityModule {
         persistConfig()
     }
 
-    // MARK: - Display Enumeration (Apple DisplayServices + DDC XPC + HiDPI Modes)
-
     public func refreshDisplays() {
         state.isRefreshing = true
         refreshAppleDisplaysAndModes()
@@ -545,7 +511,6 @@ public final class DisplayControlModule: UtilityModule {
                 guard let self else { return }
                 self.state.isRefreshing = false
                 if let decoded, !decoded.isEmpty {
-                    // Enrich any generic names with NSScreen.localizedName matched by cgDisplayID
                     let merged = decoded.compactMap { desc -> ExternalDisplayDescriptor? in
                         if appleIDs.contains(desc.cgDisplayID) && !desc.supportsDDC {
                             return nil
@@ -599,7 +564,6 @@ public final class DisplayControlModule: UtilityModule {
             }
 
             let modes = Self.enumerateModes(for: cgID)
-            let currentLabel = modes.currentLabel
             summaries.append(ManagedDisplaySummary(
                 cgDisplayID: cgID,
                 name: name,
@@ -608,8 +572,7 @@ public final class DisplayControlModule: UtilityModule {
                 supportsEDR: supportsEDR,
                 maxEDRHeadroom: maxEDR,
                 hiDPIModes: modes.hiDPI,
-                standardModes: modes.standard,
-                currentModeLabel: currentLabel
+                standardModes: modes.standard
             ))
         }
 
@@ -639,8 +602,6 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    // MARK: - Media Key Interception (Optional Accessibility)
-
     public func reconcileMediaKeyHandler() {
         guard let context = moduleContext else { return }
         let hasAX = context.permissionCenter.accessibilityGranted
@@ -648,13 +609,11 @@ public final class DisplayControlModule: UtilityModule {
 
         guard hasAX && wantsAny else {
             context.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", handler: nil)
-            state.mediaKeysActive = false
-            return
+                return
         }
 
         let snapshot = routingSnapshot
         context.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", priority: 50) { [weak self] keyCode, isKeyDown, _ in
-            // NX_KEYTYPE_SOUND_UP = 0, SOUND_DOWN = 1, BRIGHTNESS_UP = 2, BRIGHTNESS_DOWN = 3, MUTE = 7
             guard keyCode == 0 || keyCode == 1 || keyCode == 2 || keyCode == 3 || keyCode == 7 else {
                 return .passThrough
             }
@@ -694,7 +653,6 @@ public final class DisplayControlModule: UtilityModule {
 
             return .passThrough
         }
-        state.mediaKeysActive = true
     }
 
     private func syncRoutingSnapshot() {
@@ -723,8 +681,6 @@ public final class DisplayControlModule: UtilityModule {
         return nil
     }
 
-    // MARK: - Apple Display Brightness (DisplayServices)
-
     public func setAppleDisplayBrightness(cgDisplayID: CGDirectDisplayID, value: Double) {
         let clamped = max(0.0, min(1.0, value))
         if let idx = state.appleDisplays.firstIndex(where: { $0.cgDisplayID == cgDisplayID }) {
@@ -732,8 +688,6 @@ public final class DisplayControlModule: UtilityModule {
         }
         _ = RigAppleDisplaySetBrightness(cgDisplayID, Float(clamped))
     }
-
-    // MARK: - External Display DDC/CI Controls (50ms Coalesced I2C Writes)
 
     public func adjustExternalBrightness(cgDisplayID: CGDirectDisplayID, direction: Int) {
         guard let display = state.externalDisplays.first(where: { $0.cgDisplayID == cgDisplayID }) else { return }
@@ -858,8 +812,6 @@ public final class DisplayControlModule: UtilityModule {
         appliedSoftwareGamma = true
     }
 
-    // MARK: - HiDPI Scaled Resolution Switching
-
     public func switchDisplayMode(cgDisplayID: CGDirectDisplayID, option: DisplayModeOption) {
         let opts = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         guard let allModes = CGDisplayCopyAllDisplayModes(cgDisplayID, opts) as? [CGDisplayMode] else {
@@ -892,10 +844,10 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    private static func enumerateModes(for displayID: CGDirectDisplayID) -> (hiDPI: [DisplayModeOption], standard: [DisplayModeOption], currentLabel: String) {
+    private static func enumerateModes(for displayID: CGDirectDisplayID) -> (hiDPI: [DisplayModeOption], standard: [DisplayModeOption]) {
         let opts = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         guard let rawModes = CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode] else {
-            return ([], [], "Unknown")
+            return ([], [])
         }
         let currentMode = CGDisplayCopyDisplayMode(displayID)
         let currentID = currentMode?.ioDisplayModeID
@@ -948,17 +900,8 @@ public final class DisplayControlModule: UtilityModule {
         hiDPI.sort { ($0.width, $0.height) > ($1.width, $1.height) }
         standard.sort { ($0.width, $0.height) > ($1.width, $1.height) }
 
-        let currentLabel: String
-        if let cur = currentMode {
-            let tag = cur.pixelWidth > cur.width ? " HiDPI" : ""
-            currentLabel = "\(cur.width) × \(cur.height)\(tag)"
-        } else {
-            currentLabel = "Default"
-        }
-        return (hiDPI, standard, currentLabel)
+        return (hiDPI, standard)
     }
-
-    // MARK: - XDR / HDR Brightness Boost
 
     public func setEDRBoost(cgDisplayID: CGDirectDisplayID, boost: Double) {
         let clamped = max(1.0, min(2.0, boost))
@@ -977,7 +920,6 @@ public final class DisplayControlModule: UtilityModule {
             }
         }
 
-        // Remove overlays for disconnected displays or displays set back to 1.0x
         for (did, overlay) in Array(edrOverlays) {
             let boost = state.edrBoostByDisplay[did] ?? 1.0
             if boost <= 1.01 || activeScreensByID[did] == nil {
@@ -986,7 +928,6 @@ public final class DisplayControlModule: UtilityModule {
             }
         }
 
-        // Create or update active EDR boost overlays
         for (did, boost) in state.edrBoostByDisplay where boost > 1.01 {
             guard let screen = activeScreensByID[did],
                   screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.01 else {
@@ -1000,8 +941,6 @@ public final class DisplayControlModule: UtilityModule {
             }
         }
     }
-
-    // MARK: - Virtual / Dummy Displays
 
     public func createVirtualDisplay(name: String, width: UInt32, height: UInt32, ppi: UInt32, hiDPI: Bool) {
         var displayID: UInt32 = 0
@@ -1045,8 +984,6 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    // MARK: - Screen Utilities
-
     private static func cgDisplayID(for screen: NSScreen) -> CGDirectDisplayID? {
         guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
             return nil
@@ -1079,479 +1016,261 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(DisplayControlSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        guard !state.appleDisplays.isEmpty || !state.externalDisplays.isEmpty else { return nil }
-        return AnyView(DisplayControlCenterSection(module: self, state: state))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        guard !state.appleDisplays.isEmpty || !state.externalDisplays.isEmpty else { return [] }
+        return [
+            ControlCenterItem(id: "display", width: .full) {
+                DisplayControlCard(module: self, state: state)
+            }
+        ]
+    }
+
+    public func setKeyStep(_ step: Int) {
+        setBrightnessStep(step)
+        setVolumeStep(step)
+    }
+
+    public func setEDRBoostEnabled(cgDisplayID: CGDirectDisplayID, enabled: Bool) {
+        let headroom = state.appleDisplays.first { $0.cgDisplayID == cgDisplayID }?.maxEDRHeadroom ?? 2.0
+        setEDRBoost(cgDisplayID: cgDisplayID, boost: enabled ? min(2.0, headroom) : 1.0)
     }
 }
 
-// MARK: - Control Center View
-
-private struct DisplayControlCenterSection: View {
+private struct DisplayControlCard: View {
     let module: DisplayControlModule
     let state: DisplayControlState
 
     var body: some View {
-        GroupedSection {
-            ForEach(Array(state.appleDisplays.enumerated()), id: \.element.id) { idx, display in
-                if idx > 0 { InsetDivider() }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Image(systemName: display.isBuiltin ? "laptopcomputer" : "display")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(display.name)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Spacer()
-                        if display.supportsEDR && display.edrBoost > 1.01 {
-                            StatusBadge(String(format: "XDR %.1f×", display.edrBoost), color: .orange)
-                        }
-                        Text("\(Int(round(display.brightness * 100)))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { display.brightness },
-                            set: { module.setAppleDisplayBrightness(cgDisplayID: display.cgDisplayID, value: $0) }
-                        ),
-                        in: 0...1
+        ControlCard("Display", accessory: { inputMenu }) {
+            ForEach(state.appleDisplays) { display in
+                ControlSlider(
+                    symbolName: "sun.max.fill",
+                    value: Binding(
+                        get: { display.brightness },
+                        set: { module.setAppleDisplayBrightness(cgDisplayID: display.cgDisplayID, value: $0) }
                     )
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                )
             }
-
-            ForEach(Array(state.externalDisplays.enumerated()), id: \.element.id) { idx, display in
-                if idx > 0 || !state.appleDisplays.isEmpty { InsetDivider() }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "display")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(display.name)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Spacer()
-                        if display.supportsDDC {
-                            Menu {
-                                ForEach(DisplayInputSource.common) { source in
-                                    Button(source.name) {
-                                        module.setExternalInputSource(displayIndex: display.index, source: source)
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "rectangle.connected.to.line.below")
-                                    .font(.caption)
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .help("Switch Monitor Input Source")
-                        }
-                        Text("\(display.brightness)%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-
-                    // Brightness slider
-                    HStack(spacing: 6) {
-                        Image(systemName: "sun.max")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14)
-                        Slider(
-                            value: Binding(
-                                get: { Double(display.brightness) },
-                                set: { module.setExternalBrightness(displayIndex: display.index, percent: Int($0)) }
-                            ),
-                            in: 0...100
+            ForEach(state.externalDisplays) { display in
+                ControlSlider(
+                    symbolName: "display",
+                    value: Binding(
+                        get: { Double(display.brightness) / 100 },
+                        set: { module.setExternalBrightness(displayIndex: display.index, percent: Int(($0 * 100).rounded())) }
+                    )
+                )
+                if display.supportsDDC {
+                    ControlSlider(
+                        symbolName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                        value: Binding(
+                            get: { Double(display.volume) / 100 },
+                            set: { module.setExternalVolume(displayIndex: display.index, percent: Int(($0 * 100).rounded())) }
                         )
-                        .controlSize(.small)
-                    }
-
-                    // DDC Volume + Mute slider
-                    if display.supportsDDC {
-                        HStack(spacing: 6) {
-                            Button {
-                                module.setExternalMuted(displayIndex: display.index, muted: !display.isMuted)
-                            } label: {
-                                Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
-                                    .font(.caption2)
-                                    .foregroundStyle(display.isMuted ? .red : .secondary)
-                                    .frame(width: 14)
-                            }
-                            .buttonStyle(.borderless)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(display.volume) },
-                                    set: { module.setExternalVolume(displayIndex: display.index, percent: Int($0)) }
-                                ),
-                                in: 0...100
-                            )
-                            .controlSize(.small)
-                            Text("\(display.volume)%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, alignment: .trailing)
-                        }
-                    }
+                    )
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
             }
         }
     }
-}
 
-// MARK: - Settings View
+    @ViewBuilder
+    private var inputMenu: some View {
+        let switchable = state.externalDisplays.filter(\.supportsDDC)
+        if !switchable.isEmpty {
+            Menu {
+                ForEach(switchable) { display in
+                    Menu(display.name) {
+                        ForEach(DisplayInputSource.common) { source in
+                            Button(source.name) {
+                                module.setExternalInputSource(displayIndex: display.index, source: source)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "rectangle.connected.to.line.below")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+    }
+}
 
 private struct DisplayControlSettingsView: View {
     let module: DisplayControlModule
     let state: DisplayControlState
     let context: ModuleContext
 
-    @State private var customName = "Rig Virtual Display"
-    @State private var customWidth = 2560
-    @State private var customHeight = 1440
-    @State private var customHiDPI = true
+    @State private var showsVirtualDisplays = false
+
+    private var keysNeedAccessibility: Bool {
+        (state.interceptBrightnessKeys || state.interceptExternalVolumeKeys) && !context.permissionCenter.accessibilityGranted
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Apple Displays (DisplayServices + XDR Boost)
-            if !state.appleDisplays.isEmpty {
-                GroupedSection("Apple Displays (Native DisplayServices)") {
-                    ForEach(Array(state.appleDisplays.enumerated()), id: \.element.id) { idx, display in
-                        if idx > 0 { InsetDivider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            SettingsRow(display.name, subtitle: display.isBuiltin ? "Built-in Panel" : "Apple External Display") {
-                                HStack(spacing: 8) {
-                                    Slider(
-                                        value: Binding(
-                                            get: { display.brightness },
-                                            set: { module.setAppleDisplayBrightness(cgDisplayID: display.cgDisplayID, value: $0) }
-                                        ),
-                                        in: 0...1
-                                    )
-                                    .frame(width: 130)
-                                    Text("\(Int(round(display.brightness * 100)))%")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 36, alignment: .trailing)
-                                }
-                            }
+        Group {
+            Section("Keyboard keys") {
+                SettingsToggle("Brightness keys control external displays", isOn: Binding(
+                    get: { state.interceptBrightnessKeys },
+                    set: { module.setInterceptBrightnessKeys($0) }
+                ))
+                SettingsToggle("Volume keys control external displays", isOn: Binding(
+                    get: { state.interceptExternalVolumeKeys },
+                    set: { module.setInterceptExternalVolumeKeys($0) }
+                ))
+                if keysNeedAccessibility {
+                    PermissionNotice(.accessibility, center: context.permissionCenter)
+                }
+            }
 
-                            if display.supportsEDR {
-                                HStack(spacing: 10) {
-                                    Text("XDR / HDR Brightness Boost")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Slider(
-                                        value: Binding(
-                                            get: { state.edrBoostByDisplay[display.cgDisplayID] ?? 1.0 },
-                                            set: { module.setEDRBoost(cgDisplayID: display.cgDisplayID, boost: $0) }
-                                        ),
-                                        in: 1.0...2.0,
-                                        step: 0.05
-                                    )
-                                    .frame(width: 130)
-                                    .controlSize(.small)
-                                    Text(edrLabel(state.edrBoostByDisplay[display.cgDisplayID] ?? 1.0))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 44, alignment: .trailing)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.bottom, 10)
-                            }
-                        }
+            if state.allDisplays.contains(where: { !$0.hiDPIModes.isEmpty || !$0.standardModes.isEmpty }) {
+                Section("Resolution") {
+                    ForEach(state.allDisplays) { display in
+                        ResolutionPicker(module: module, display: display)
                     }
                 }
             }
 
-            // External DDC/CI Displays
-            GroupedSection("External Monitors (DDC/CI)") {
-                if state.externalDisplays.isEmpty {
-                    SettingsRow("No external monitors detected") {
-                        Button("Refresh") { module.refreshDisplays() }
-                            .controlSize(.small)
-                    }
-                } else {
-                    ForEach(Array(state.externalDisplays.enumerated()), id: \.element.id) { idx, display in
-                        if idx > 0 { InsetDivider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(display.name)
-                                    .font(.body.weight(.medium))
-                                StatusBadge(
-                                    display.supportsDDC ? "DDC/CI" : "Software Gamma",
-                                    color: display.supportsDDC ? .green : .secondary
-                                )
-                                Spacer()
-                                if display.supportsDDC {
-                                    Menu {
-                                        ForEach(DisplayInputSource.common) { source in
-                                            Button(source.name) {
-                                                module.setExternalInputSource(displayIndex: display.index, source: source)
-                                            }
-                                        }
-                                    } label: {
-                                        Label("Input Source", systemImage: "rectangle.connected.to.line.below")
-                                            .font(.caption)
-                                    }
-                                    .controlSize(.small)
-                                }
-                            }
-
-                            HStack(spacing: 10) {
-                                Text("Brightness")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 68, alignment: .leading)
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(display.brightness) },
-                                        set: { module.setExternalBrightness(displayIndex: display.index, percent: Int($0)) }
-                                    ),
-                                    in: 0...100
-                                )
-                                .controlSize(.small)
-                                Text("\(display.brightness)%")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 36, alignment: .trailing)
-                            }
-
-                            if display.supportsDDC {
-                                HStack(spacing: 10) {
-                                    Text("Volume")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 68, alignment: .leading)
-                                    Button {
-                                        module.setExternalMuted(displayIndex: display.index, muted: !display.isMuted)
-                                    } label: {
-                                        Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                            .foregroundStyle(display.isMuted ? .red : .primary)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                    Slider(
-                                        value: Binding(
-                                            get: { Double(display.volume) },
-                                            set: { module.setExternalVolume(displayIndex: display.index, percent: Int($0)) }
-                                        ),
-                                        in: 0...100
-                                    )
-                                    .controlSize(.small)
-                                    Text("\(display.volume)%")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 36, alignment: .trailing)
-                                }
-                            }
+            Section {
+                DisclosureGroup("Advanced") {
+                    Stepper(value: Binding(
+                        get: { state.brightnessStep },
+                        set: { module.setKeyStep($0) }
+                    ), in: 2...20, step: 2) {
+                        LabeledContent("Key step") {
+                            Text("\(state.brightnessStep)%")
+                                .monospacedDigit()
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
                     }
-                }
-            }
-
-            // Keyboard Media Key Interception (Optional Accessibility)
-            GroupedSection("Keyboard Brightness & Volume Keys") {
-                SettingsRow(
-                    "Accessibility Status",
-                    subtitle: context.permissionCenter.accessibilityGranted
-                        ? "Hardware media keys target the external display under your mouse cursor."
-                        : "Optional: grant Accessibility to use keyboard brightness/volume keys on external monitors. Sliders, HiDPI, XDR, and Virtual Displays work without it."
-                ) {
-                    if context.permissionCenter.accessibilityGranted {
-                        StatusBadge(state.mediaKeysActive ? "Active" : "Ready", color: .green)
-                    } else {
-                        Button("Grant Accessibility") {
-                            context.permissionCenter.request(.accessibility)
-                        }
-                        .controlSize(.small)
+                    ForEach(state.appleDisplays.filter(\.supportsEDR)) { display in
+                        SettingsToggle(
+                            state.appleDisplays.filter(\.supportsEDR).count > 1
+                                ? "Extra brightness on \(display.name)"
+                                : "Extra brightness on XDR displays",
+                            isOn: Binding(
+                                get: { (state.edrBoostByDisplay[display.cgDisplayID] ?? 1.0) > 1.01 },
+                                set: { module.setEDRBoostEnabled(cgDisplayID: display.cgDisplayID, enabled: $0) }
+                            )
+                        )
                     }
-                }
-
-                InsetDivider()
-
-                SettingsRow("Intercept brightness keys for external monitor under cursor") {
-                    Toggle("", isOn: Binding(
-                        get: { state.interceptBrightnessKeys },
-                        set: { module.setInterceptBrightnessKeys($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                InsetDivider()
-
-                SettingsRow("Intercept volume keys for DDC monitor under cursor", subtitle: "Controls monitor speakers over DDC/CI when cursor is on a DDC-capable monitor.") {
-                    Toggle("", isOn: Binding(
-                        get: { state.interceptExternalVolumeKeys },
-                        set: { module.setInterceptExternalVolumeKeys($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                InsetDivider()
-
-                SettingsRow("Software dimming fallback", subtitle: "Use gamma dimming when a hub or monitor blocks DDC/CI.") {
-                    Toggle("", isOn: Binding(
+                    SettingsToggle("Dim in software when hardware control fails", isOn: Binding(
                         get: { state.softwareFallback },
                         set: { module.setSoftwareFallback($0) }
                     ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                InsetDivider()
-
-                SettingsRow("Key press step") {
-                    Stepper("\(state.brightnessStep)%", value: Binding(
-                        get: { state.brightnessStep },
-                        set: { module.setBrightnessStep($0) }
-                    ), in: 2...20, step: 2)
-                    .monospacedDigit()
-                }
-            }
-
-            // HiDPI Scaled Resolution Switcher
-            GroupedSection("HiDPI & Scaled Resolutions") {
-                ForEach(Array(state.allDisplays.enumerated()), id: \.element.id) { idx, display in
-                    if idx > 0 { InsetDivider() }
-                    SettingsRow(display.name, subtitle: "Current: \(display.currentModeLabel)") {
-                        Menu(display.currentModeLabel) {
-                            if !display.hiDPIModes.isEmpty {
-                                Section("HiDPI (Retina)") {
-                                    ForEach(display.hiDPIModes) { mode in
-                                        Button {
-                                            module.switchDisplayMode(cgDisplayID: display.cgDisplayID, option: mode)
-                                        } label: {
-                                            if mode.isCurrent {
-                                                Label(mode.label, systemImage: "checkmark")
-                                            } else {
-                                                Text(mode.label)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if !display.standardModes.isEmpty {
-                                Section("Standard") {
-                                    ForEach(display.standardModes) { mode in
-                                        Button {
-                                            module.switchDisplayMode(cgDisplayID: display.cgDisplayID, option: mode)
-                                        } label: {
-                                            if mode.isCurrent {
-                                                Label(mode.label, systemImage: "checkmark")
-                                            } else {
-                                                Text(mode.label)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .controlSize(.small)
-                        .frame(maxWidth: 190)
+                    LabeledContent("Virtual displays") {
+                        Button("Manage…") { showsVirtualDisplays = true }
                     }
                 }
             }
-
-            // Virtual / Dummy Displays
-            GroupedSection("Virtual / Dummy Displays") {
-                SettingsRow("Quick Add Virtual Display", subtitle: "Create headless HiDPI displays for screen sharing, Sidecar, or streaming.") {
-                    HStack(spacing: 6) {
-                        Button("1080p HiDPI") {
-                            module.createVirtualDisplay(name: "Rig 1080p HiDPI", width: 1920, height: 1080, ppi: 144, hiDPI: true)
-                        }
-                        .controlSize(.small)
-                        Button("1440p HiDPI") {
-                            module.createVirtualDisplay(name: "Rig 1440p HiDPI", width: 2560, height: 1440, ppi: 184, hiDPI: true)
-                        }
-                        .controlSize(.small)
-                        Button("4K HiDPI") {
-                            module.createVirtualDisplay(name: "Rig 4K HiDPI", width: 3840, height: 2160, ppi: 218, hiDPI: true)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                InsetDivider()
-
-                HStack(spacing: 8) {
-                    TextField("Name", text: $customName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 140)
-                    TextField("W", value: $customWidth, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 64)
-                    Text("×")
-                        .foregroundStyle(.secondary)
-                    TextField("H", value: $customHeight, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 64)
-                    Toggle("HiDPI", isOn: $customHiDPI)
-                        .toggleStyle(.checkbox)
-                    Spacer()
-                    Button("Create") {
-                        let w = UInt32(max(640, min(7680, customWidth)))
-                        let h = UInt32(max(480, min(4320, customHeight)))
-                        module.createVirtualDisplay(
-                            name: customName.isEmpty ? "Rig Virtual" : customName,
-                            width: w,
-                            height: h,
-                            ppi: customHiDPI ? 184 : 110,
-                            hiDPI: customHiDPI
-                        )
-                    }
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-                if let err = state.lastVirtualDisplayError {
-                    InsetDivider()
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-
-                ForEach(state.virtualDisplays) { v in
-                    InsetDivider()
-                    SettingsRow(
-                        v.name,
-                        subtitle: "\(v.width) × \(v.height)\(v.hiDPI ? " HiDPI" : "") · ID \(v.cgDisplayID)"
-                    ) {
-                        Button("Remove", role: .destructive) {
-                            module.removeVirtualDisplay(id: v.id)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
+        }
+        .sheet(isPresented: $showsVirtualDisplays) {
+            VirtualDisplaysSheet(module: module, state: state)
         }
         .onAppear {
             module.refreshDisplays()
             module.reconcileMediaKeyHandler()
         }
     }
+}
 
-    private func edrLabel(_ value: Double) -> String {
-        value <= 1.01 ? "Off" : String(format: "%.2f×", value)
+private struct ResolutionPicker: View {
+    let module: DisplayControlModule
+    let display: ManagedDisplaySummary
+
+    var body: some View {
+        Picker(display.name, selection: Binding(
+            get: { (display.hiDPIModes + display.standardModes).first(where: \.isCurrent)?.id ?? "" },
+            set: { id in
+                if let mode = (display.hiDPIModes + display.standardModes).first(where: { $0.id == id }) {
+                    module.switchDisplayMode(cgDisplayID: display.cgDisplayID, option: mode)
+                }
+            }
+        )) {
+            if !display.hiDPIModes.isEmpty {
+                Section("Scaled") {
+                    ForEach(display.hiDPIModes) { Text($0.label).tag($0.id) }
+                }
+            }
+            if !display.standardModes.isEmpty {
+                Section("Standard") {
+                    ForEach(display.standardModes) { Text($0.label).tag($0.id) }
+                }
+            }
+        }
+    }
+}
+
+private struct VirtualDisplaysSheet: View {
+    let module: DisplayControlModule
+    let state: DisplayControlState
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var customName = "Virtual Display"
+    @State private var customWidth = 2560
+    @State private var customHeight = 1440
+    @State private var customHiDPI = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Presets") {
+                    Button("1080p HiDPI") {
+                        module.createVirtualDisplay(name: "1080p HiDPI", width: 1920, height: 1080, ppi: 144, hiDPI: true)
+                    }
+                    Button("1440p HiDPI") {
+                        module.createVirtualDisplay(name: "1440p HiDPI", width: 2560, height: 1440, ppi: 184, hiDPI: true)
+                    }
+                    Button("4K HiDPI") {
+                        module.createVirtualDisplay(name: "4K HiDPI", width: 3840, height: 2160, ppi: 218, hiDPI: true)
+                    }
+                }
+
+                Section("Custom") {
+                    TextField("Name", text: $customName)
+                    TextField("Width", value: $customWidth, format: .number)
+                    TextField("Height", value: $customHeight, format: .number)
+                    SettingsToggle("HiDPI", isOn: $customHiDPI)
+                    Button("Create") {
+                        module.createVirtualDisplay(
+                            name: customName.isEmpty ? "Virtual Display" : customName,
+                            width: UInt32(max(640, min(7680, customWidth))),
+                            height: UInt32(max(480, min(4320, customHeight))),
+                            ppi: customHiDPI ? 184 : 110,
+                            hiDPI: customHiDPI
+                        )
+                    }
+                    if let error = state.lastVirtualDisplayError {
+                        SettingsNotice(error)
+                    }
+                }
+
+                if !state.virtualDisplays.isEmpty {
+                    Section("Active") {
+                        ForEach(state.virtualDisplays) { display in
+                            LabeledContent(display.name) {
+                                HStack {
+                                    Text("\(display.width) × \(display.height)")
+                                        .foregroundStyle(.secondary)
+                                    RemoveButton { module.removeVirtualDisplay(id: display.id) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding()
+        }
+        .frame(width: 420, height: 520)
     }
 }

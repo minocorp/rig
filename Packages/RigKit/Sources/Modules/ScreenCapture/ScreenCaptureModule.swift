@@ -10,8 +10,6 @@ import Vision
 import CoreKit
 import CoreUI
 
-// MARK: - Configuration & State
-
 public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
     public var saveDirectoryPath: String
     public var copyScreenshotToClipboard: Bool
@@ -23,7 +21,6 @@ public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
     public var gifFPS: Int
     public var recordSystemAudio: Bool
     public var colorFormat: CaptureColorFormat
-    public var recentColors: [String]
     public var scrollingMaxFrames: Int
     public var scrollingStepPixels: Int
 
@@ -38,7 +35,6 @@ public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
         gifFPS: Int = 12,
         recordSystemAudio: Bool = false,
         colorFormat: CaptureColorFormat = .hex,
-        recentColors: [String] = [],
         scrollingMaxFrames: Int = 18,
         scrollingStepPixels: Int = 380
     ) {
@@ -52,7 +48,6 @@ public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
         self.gifFPS = gifFPS
         self.recordSystemAudio = recordSystemAudio
         self.colorFormat = colorFormat
-        self.recentColors = recentColors
         self.scrollingMaxFrames = scrollingMaxFrames
         self.scrollingStepPixels = scrollingStepPixels
     }
@@ -74,23 +69,14 @@ public final class ScreenCaptureState {
     public var lastStatusMessage: String?
 }
 
-// MARK: - Module
-
 @MainActor
 public final class ScreenCaptureModule: UtilityModule {
     public let id = RigModuleID.screenCapture
-    public let name = "Screen Capture & Tools"
-    public let summary = "Area & scrolling screenshots, instant OCR, color loupe, pixel ruler, annotations, pin-on-top, and MP4/GIF recording"
-    public let category: ModuleCategory = .captureAndClipboard
+    public let name = "Screen Capture"
     public let symbolName = "camera.viewfinder"
-    public let keywords: [String] = [
-        "screenshot", "capture", "screen", "ocr", "text", "color", "picker", "eyedropper",
-        "ruler", "pixel", "annotate", "blur", "redact", "pin", "scroll", "record", "video", "gif"
-    ]
     public let requiredPermissions: Set<SystemPermission> = [.screenRecording]
     public let optionalPermissions: Set<SystemPermission> = [.accessibility]
     public let supportsControlCenter: Bool = true
-    public let defaultControlCenterPinned: Bool = false
 
     public enum ActionID {
         public static let area = "screenCapture.area"
@@ -116,13 +102,13 @@ public final class ScreenCaptureModule: UtilityModule {
 
     public var hotkeyDescriptors: [HotkeyDescriptor] {
         [
-            HotkeyDescriptor(id: ActionID.area, moduleID: id, moduleName: name, actionTitle: "Capture Area"),
-            HotkeyDescriptor(id: ActionID.fullscreen, moduleID: id, moduleName: name, actionTitle: "Capture Fullscreen"),
-            HotkeyDescriptor(id: ActionID.scrolling, moduleID: id, moduleName: name, actionTitle: "Scrolling Capture"),
-            HotkeyDescriptor(id: ActionID.ocr, moduleID: id, moduleName: name, actionTitle: "Area OCR (Copy Text)"),
-            HotkeyDescriptor(id: ActionID.colorPicker, moduleID: id, moduleName: name, actionTitle: "Color Picker Loupe"),
-            HotkeyDescriptor(id: ActionID.ruler, moduleID: id, moduleName: name, actionTitle: "Pixel Ruler"),
-            HotkeyDescriptor(id: ActionID.record, moduleID: id, moduleName: name, actionTitle: "Record Area (MP4 / GIF)")
+            HotkeyDescriptor(id: ActionID.area, moduleID: id, moduleName: name, actionTitle: "Capture area"),
+            HotkeyDescriptor(id: ActionID.fullscreen, moduleID: id, moduleName: name, actionTitle: "Capture screen"),
+            HotkeyDescriptor(id: ActionID.scrolling, moduleID: id, moduleName: name, actionTitle: "Scrolling capture"),
+            HotkeyDescriptor(id: ActionID.ocr, moduleID: id, moduleName: name, actionTitle: "Copy text from area"),
+            HotkeyDescriptor(id: ActionID.colorPicker, moduleID: id, moduleName: name, actionTitle: "Pick color"),
+            HotkeyDescriptor(id: ActionID.ruler, moduleID: id, moduleName: name, actionTitle: "Measure pixels"),
+            HotkeyDescriptor(id: ActionID.record, moduleID: id, moduleName: name, actionTitle: "Record area")
         ]
     }
 
@@ -144,7 +130,6 @@ public final class ScreenCaptureModule: UtilityModule {
 
     public init() {}
 
-    // IMPORTANT: Never touch ScreenCaptureKit at startup or idle.
     public func start(context: ModuleContext) async throws {
         self.moduleContext = context
         loadConfig(from: context.configStore)
@@ -207,8 +192,6 @@ public final class ScreenCaptureModule: UtilityModule {
         moduleContext?.configStore.encodeModuleConfig(next, moduleID: id)
     }
 
-    // MARK: - 1. Area Capture
-
     public func triggerAreaCapture() {
         cancelTransientOverlays()
         areaSelector.beginSelection(modeTitle: "Area Capture") { [weak self] selection in
@@ -225,8 +208,6 @@ public final class ScreenCaptureModule: UtilityModule {
             }
         }
     }
-
-    // MARK: - 2. Fullscreen Capture
 
     public func triggerFullscreenCapture() {
         cancelTransientOverlays()
@@ -245,8 +226,6 @@ public final class ScreenCaptureModule: UtilityModule {
             }
         }
     }
-
-    // MARK: - 3. Scrolling Capture
 
     public func triggerScrollingCapture() {
         if state.isScrollingCaptureActive {
@@ -292,7 +271,6 @@ public final class ScreenCaptureModule: UtilityModule {
             let cgRect = Self.appKitToCGRect(selection.appKitRect)
             let scrollCenter = CGPoint(x: cgRect.midX, y: cgRect.midY)
 
-            // Move cursor inside the target scroll region so macOS routes wheel events to the scrollable view.
             CGWarpMouseCursorPosition(scrollCenter)
 
             for index in 0..<maxFrames {
@@ -321,7 +299,6 @@ public final class ScreenCaptureModule: UtilityModule {
                     break
                 }
 
-                // Synthesize smooth scroll-down wheel event at center of capture region.
                 Self.postScrollDownEvent(at: scrollCenter, pixels: stepPixels)
                 try? await Task.sleep(for: .milliseconds(340))
             }
@@ -401,8 +378,6 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
-    // MARK: - 4. Instant Area OCR
-
     public func triggerAreaOCR() {
         cancelTransientOverlays()
         areaSelector.beginSelection(modeTitle: "Area OCR") { [weak self] selection in
@@ -448,7 +423,6 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
-    /// Instantiates Vision objects strictly inside a detached local scope so they unload immediately on completion.
     private nonisolated static func recognizeTextAndUnloadVision(in cgImage: CGImage) async throws -> String {
         try await Task.detached(priority: .userInitiated) {
             let request = VNRecognizeTextRequest()
@@ -462,8 +436,6 @@ public final class ScreenCaptureModule: UtilityModule {
             return lines.joined(separator: "\n")
         }.value
     }
-
-    // MARK: - 5. Color Picker Loupe
 
     public func triggerColorPicker() {
         cancelTransientOverlays()
@@ -483,12 +455,6 @@ public final class ScreenCaptureModule: UtilityModule {
 
                     self.updateConfig { cfg in
                         cfg.colorFormat = usedFormat
-                        var recent = cfg.recentColors.filter { $0.caseInsensitiveCompare(picked.hexString) != .orderedSame }
-                        recent.insert(picked.hexString, at: 0)
-                        if recent.count > 16 {
-                            recent = Array(recent.prefix(16))
-                        }
-                        cfg.recentColors = recent
                     }
 
                     HUDController.shared.show(
@@ -498,21 +464,10 @@ public final class ScreenCaptureModule: UtilityModule {
                     )
                 }
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Color Picker Failed", subtitle: error.localizedDescription)
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Color picker failed", subtitle: error.localizedDescription)
             }
         }
     }
-
-    public func copyColorHex(_ hex: String) {
-        guard let color = PickedColor.parseHex(hex) else { return }
-        let formatted = color.formatted(as: state.config.colorFormat)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(formatted, forType: .string)
-        HUDController.shared.show(symbol: "eyedropper.halffull", title: formatted, subtitle: "Copied color")
-    }
-
-    // MARK: - 6. Pixel Ruler
 
     public func triggerPixelRuler() {
         cancelTransientOverlays()
@@ -523,8 +478,6 @@ public final class ScreenCaptureModule: UtilityModule {
             HUDController.shared.show(symbol: "ruler", title: dimensions, subtitle: "Copied dimensions")
         }
     }
-
-    // MARK: - 7. Area Video / GIF Recording
 
     public func triggerOrToggleRecording() {
         if recordingEngine.state.isRecording {
@@ -579,8 +532,6 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
-    // MARK: - Capture Delivery, Copy, Save, Annotate, Pin
-
     private func presentCapturedImage(_ image: CGImage, label: String) {
         if state.config.copyScreenshotToClipboard {
             copyImageToClipboard(image, showHUD: !state.config.showQuickAccessOverlay)
@@ -628,8 +579,7 @@ public final class ScreenCaptureModule: UtilityModule {
         if showHUD {
             HUDController.shared.show(
                 symbol: "doc.on.clipboard",
-                title: "Copied Image",
-                subtitle: "\(image.width) × \(image.height) px"
+                title: "Copied"
             )
         }
     }
@@ -650,7 +600,7 @@ public final class ScreenCaptureModule: UtilityModule {
             if showHUD {
                 HUDController.shared.show(
                     symbol: "square.and.arrow.down",
-                    title: "Saved PNG",
+                    title: "Saved",
                     subtitle: filename
                 )
             }
@@ -707,8 +657,6 @@ public final class ScreenCaptureModule: UtilityModule {
         pinnedWindows.append(pin)
         pin.show()
     }
-
-    // MARK: - On-Demand ScreenCaptureKit Capture (Never Called at Startup/Idle)
 
     private func captureRegion(_ selection: AreaSelectionResult, excludingWindowIDs: Set<CGWindowID> = []) async throws -> CGImage {
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -814,14 +762,16 @@ public final class ScreenCaptureModule: UtilityModule {
         return data as Data
     }
 
-    // MARK: - Settings & Control Center Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(ScreenCaptureSettingsView(module: self, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(ScreenCaptureControlCenterSection(module: self))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [
+            ControlCenterItem(id: "screenCapture.actions", width: .full) {
+                ScreenCaptureControlCard(module: self)
+            }
+        ]
     }
 }
 
@@ -837,8 +787,6 @@ private enum ScreenCaptureError: LocalizedError {
     }
 }
 
-// MARK: - Scrolling Progress Pill
-
 private struct ScrollingProgressPillView: View {
     let state: ScreenCaptureState
     let onStop: () -> Void
@@ -848,265 +796,89 @@ private struct ScrollingProgressPillView: View {
             ProgressView()
                 .controlSize(.small)
             Text("Scrolling… \(state.scrollingFramesCaptured)")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .font(.callout.weight(.semibold).monospacedDigit())
             Spacer(minLength: 4)
-            Button("Done", action: onStop)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+            Button(action: onStop) {
+                Label("Stop", systemImage: "stop.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
-        )
+        .panelSurface()
     }
 }
-
-// MARK: - Settings View
 
 private struct ScreenCaptureSettingsView: View {
     let module: ScreenCaptureModule
     let context: ModuleContext
 
     var body: some View {
-        let cfg = module.state.config
+        let config = module.state.config
 
-        VStack(alignment: .leading, spacing: 18) {
-            // Quick Launch Bar
-            GroupedSection("Quick Tools") {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        toolLaunchButton("Area", symbol: "crop") { module.triggerAreaCapture() }
-                        toolLaunchButton("Fullscreen", symbol: "rectangle.dashed") { module.triggerFullscreenCapture() }
-                        toolLaunchButton("Scroll", symbol: "arrow.up.and.down.text.horizontal") { module.triggerScrollingCapture() }
-                        toolLaunchButton("OCR", symbol: "text.viewfinder") { module.triggerAreaOCR() }
-                    }
-                    HStack(spacing: 8) {
-                        toolLaunchButton("Color Picker", symbol: "eyedropper.halffull") { module.triggerColorPicker() }
-                        toolLaunchButton("Pixel Ruler", symbol: "ruler") { module.triggerPixelRuler() }
-                        toolLaunchButton(
-                            module.recordingEngine.state.isRecording ? "Stop Recording" : "Record \(cfg.recordingFormat.shortLabel)",
-                            symbol: module.recordingEngine.state.isRecording ? "stop.circle.fill" : "record.circle",
-                            tint: module.recordingEngine.state.isRecording ? .red : nil
-                        ) {
-                            module.triggerOrToggleRecording()
-                        }
-                    }
-                }
-                .padding(12)
-            }
-
-            // Capture Behavior
-            GroupedSection("Screenshots & Quick Access") {
-                SettingsRow("Save Folder", subtitle: cfg.saveDirectoryPath) {
-                    Button("Choose…") {
-                        chooseSaveFolder()
-                    }
-                    .controlSize(.small)
-                }
-                InsetDivider()
-
-                SettingsRow("Copy to Clipboard Automatically", subtitle: "Copy new screenshots to pasteboard immediately") {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.copyScreenshotToClipboard },
-                        set: { val in module.updateConfig { $0.copyScreenshotToClipboard = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-
-                SettingsRow("Floating Quick Access Overlay", subtitle: "Show draggable thumbnail with Copy, Save, Annotate, Pin, and OCR") {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.showQuickAccessOverlay },
-                        set: { val in module.updateConfig { $0.showQuickAccessOverlay = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-
-                SettingsRow("Quick Access Auto-Dismiss") {
-                    Picker("", selection: Binding(
-                        get: { cfg.quickAccessAutoDismissSeconds },
-                        set: { val in module.updateConfig { $0.quickAccessAutoDismissSeconds = val } }
-                    )) {
-                        Text("Never").tag(0)
-                        Text("5 seconds").tag(5)
-                        Text("8 seconds").tag(8)
-                        Text("15 seconds").tag(15)
-                        Text("30 seconds").tag(30)
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                }
-                InsetDivider()
-
-                SettingsRow("Include Mouse Cursor", subtitle: "Show cursor in area and fullscreen screenshots") {
-                    Toggle("", isOn: Binding(
-                        get: { cfg.showCursorInScreenshots },
-                        set: { val in module.updateConfig { $0.showCursorInScreenshots = val } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
+        Section("Screenshots") {
+            LabeledContent("Save to") {
+                HStack {
+                    Text(config.resolvedSaveDirectoryURL.lastPathComponent)
+                        .foregroundStyle(.secondary)
+                    Button("Choose…", action: chooseSaveFolder)
                 }
             }
+            SettingsToggle("Copy to clipboard", isOn: binding(\.copyScreenshotToClipboard))
+            SettingsToggle("Show thumbnail after capture", isOn: binding(\.showQuickAccessOverlay))
+            SettingsToggle("Include pointer", isOn: binding(\.showCursorInScreenshots))
+        }
 
-            // Recording
-            GroupedSection("Area Video & GIF Recording") {
-                SettingsRow("Output Format") {
-                    Picker("", selection: Binding(
-                        get: { cfg.recordingFormat },
-                        set: { val in module.updateConfig { $0.recordingFormat = val } }
-                    )) {
-                        ForEach(RecordingFormat.allCases) { fmt in
-                            Text(fmt.displayName).tag(fmt)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 145)
-                }
-                InsetDivider()
-
-                if cfg.recordingFormat == .mp4 {
-                    SettingsRow("Video Frame Rate") {
-                        Picker("", selection: Binding(
-                            get: { cfg.recordingFPS },
-                            set: { val in module.updateConfig { $0.recordingFPS = val } }
-                        )) {
-                            Text("30 fps").tag(30)
-                            Text("60 fps").tag(60)
-                        }
-                        .labelsHidden()
-                        .frame(width: 100)
-                    }
-                    InsetDivider()
-
-                    SettingsRow("Record System Audio", subtitle: "Capture desktop audio alongside MP4 screen recordings") {
-                        Toggle("", isOn: Binding(
-                            get: { cfg.recordSystemAudio },
-                            set: { val in module.updateConfig { $0.recordSystemAudio = val } }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                } else {
-                    SettingsRow("GIF Frame Rate", subtitle: "Lower FPS produces smaller GIF files") {
-                        Picker("", selection: Binding(
-                            get: { cfg.gifFPS },
-                            set: { val in module.updateConfig { $0.gifFPS = val } }
-                        )) {
-                            Text("10 fps").tag(10)
-                            Text("12 fps").tag(12)
-                            Text("15 fps").tag(15)
-                        }
-                        .labelsHidden()
-                        .frame(width: 100)
-                    }
+        Section("Recording") {
+            Picker("Format", selection: binding(\.recordingFormat)) {
+                ForEach(RecordingFormat.allCases) { format in
+                    Text(format.shortLabel).tag(format)
                 }
             }
-
-            // Color Picker & Swatches
-            GroupedSection("Color Picker") {
-                SettingsRow("Default Copy Format", subtitle: "Press Tab during picking to cycle formats") {
-                    Picker("", selection: Binding(
-                        get: { cfg.colorFormat },
-                        set: { val in module.updateConfig { $0.colorFormat = val } }
-                    )) {
-                        ForEach(CaptureColorFormat.allCases) { fmt in
-                            Text(fmt.displayName).tag(fmt)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 155)
+            if config.recordingFormat == .mp4 {
+                SettingsToggle("Record system audio", isOn: binding(\.recordSystemAudio))
+                if config.recordSystemAudio && !context.permissionCenter.isGranted(.audioCapture) {
+                    PermissionNotice(.audioCapture, center: context.permissionCenter)
                 }
-
-                if !cfg.recentColors.isEmpty {
-                    InsetDivider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Recent Swatches")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Clear") {
-                                module.updateConfig { $0.recentColors = [] }
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
-                            ForEach(cfg.recentColors, id: \.self) { hex in
-                                if let parsed = PickedColor.parseHex(hex) {
-                                    Button {
-                                        module.copyColorHex(hex)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .fill(parsed.swiftUIColor)
-                                                .frame(width: 16, height: 16)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.5)
-                                                )
-                                            Text(parsed.hexString)
-                                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        }
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 5)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Click to copy \(parsed.formatted(as: cfg.colorFormat))")
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+            } else {
+                Picker("Frame rate", selection: binding(\.gifFPS)) {
+                    Text("10 fps").tag(10)
+                    Text("12 fps").tag(12)
+                    Text("15 fps").tag(15)
                 }
             }
+        }
 
-            // Shortcuts
-            GroupedSection("Shortcuts") {
-                ForEach(Array(module.hotkeyDescriptors.enumerated()), id: \.element.id) { idx, desc in
-                    if idx > 0 {
-                        InsetDivider()
+        Section {
+            DisclosureGroup("Advanced") {
+                Picker("Color format", selection: binding(\.colorFormat)) {
+                    ForEach(CaptureColorFormat.allCases) { format in
+                        Text(format.displayName).tag(format)
                     }
-                    SettingsRow(desc.actionTitle) {
-                        KeycapRecorder(
-                            spec: Binding(
-                                get: { context.configStore.hotkey(for: desc.id) },
-                                set: { context.hotkeyRegistry.updateShortcut($0, for: desc.id) }
-                            ),
-                            host: context.host,
-                            conflictText: context.hotkeyRegistry.conflictDescription(for: desc.id)
-                        )
+                }
+                Picker("Thumbnail stays for", selection: binding(\.quickAccessAutoDismissSeconds)) {
+                    Text("Until dismissed").tag(0)
+                    Text("5 seconds").tag(5)
+                    Text("8 seconds").tag(8)
+                    Text("15 seconds").tag(15)
+                    Text("30 seconds").tag(30)
+                }
+                if config.recordingFormat == .mp4 {
+                    Picker("Video frame rate", selection: binding(\.recordingFPS)) {
+                        Text("30 fps").tag(30)
+                        Text("60 fps").tag(60)
                     }
                 }
             }
         }
     }
 
-    private func toolLaunchButton(_ title: String, symbol: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint ?? .accentColor)
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
+    private func binding<Value>(_ keyPath: WritableKeyPath<ScreenCaptureConfig, Value>) -> Binding<Value> {
+        Binding(
+            get: { module.state.config[keyPath: keyPath] },
+            set: { value in module.updateConfig { $0[keyPath: keyPath] = value } }
+        )
     }
 
     private func chooseSaveFolder() {
@@ -1122,104 +894,22 @@ private struct ScreenCaptureSettingsView: View {
     }
 }
 
-// MARK: - Control Center Section
-
-private struct ScreenCaptureControlCenterSection: View {
+private struct ScreenCaptureControlCard: View {
     let module: ScreenCaptureModule
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if module.recordingEngine.state.isRecording {
-                HStack(spacing: 8) {
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
-                    Text("Recording \(module.recordingEngine.state.activeFormat.shortLabel) · \(module.recordingEngine.state.formattedElapsed)")
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    Spacer()
-                    Button("Stop") {
-                        Task { @MainActor in
-                            await module.recordingEngine.stopRecording()
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.mini)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
+        let isRecording = module.recordingEngine.state.isRecording
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
-                ccTile("Area", symbol: "crop") { module.triggerAreaCapture() }
-                ccTile("Full", symbol: "rectangle.dashed") { module.triggerFullscreenCapture() }
-                ccTile("Scroll", symbol: "arrow.up.and.down.text.horizontal") { module.triggerScrollingCapture() }
-                ccTile("OCR", symbol: "text.viewfinder") { module.triggerAreaOCR() }
-                ccTile("Color", symbol: "eyedropper.halffull") { module.triggerColorPicker() }
-                ccTile("Ruler", symbol: "ruler") { module.triggerPixelRuler() }
-            }
-
-            HStack(spacing: 6) {
-                Button {
-                    module.triggerOrToggleRecording()
-                } label: {
-                    Label(
-                        module.recordingEngine.state.isRecording ? "Stop Recording" : "Record \(module.state.config.recordingFormat.shortLabel)",
-                        systemImage: module.recordingEngine.state.isRecording ? "stop.fill" : "record.circle"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Picker("", selection: Binding(
-                    get: { module.state.config.recordingFormat },
-                    set: { val in module.updateConfig { $0.recordingFormat = val } }
-                )) {
-                    Text("MP4").tag(RecordingFormat.mp4)
-                    Text("GIF").tag(RecordingFormat.gif)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 84)
-            }
-
-            if !module.state.config.recentColors.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(module.state.config.recentColors.prefix(8), id: \.self) { hex in
-                        if let parsed = PickedColor.parseHex(hex) {
-                            Button {
-                                module.copyColorHex(hex)
-                            } label: {
-                                Circle()
-                                    .fill(parsed.swiftUIColor)
-                                    .frame(width: 16, height: 16)
-                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5))
-                            }
-                            .buttonStyle(.plain)
-                            .help(parsed.hexString)
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(.top, 2)
+        ControlCard("Screen Capture") {
+            HStack {
+                ControlActionButton("Area", symbolName: "crop") { module.triggerAreaCapture() }
+                ControlActionButton("Screen", symbolName: "rectangle.dashed") { module.triggerFullscreenCapture() }
+                ControlActionButton(
+                    isRecording ? "Stop" : "Record",
+                    symbolName: isRecording ? "stop.fill" : "record.circle"
+                ) { module.triggerOrToggleRecording() }
+                ControlActionButton("Color", symbolName: "eyedropper") { module.triggerColorPicker() }
             }
         }
-    }
-
-    private func ccTile(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 }

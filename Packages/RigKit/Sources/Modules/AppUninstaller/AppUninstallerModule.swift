@@ -3,9 +3,6 @@ import CoreKit
 import CoreUI
 import Observation
 import SwiftUI
-import UniformTypeIdentifiers
-
-// MARK: - Models (100% Sendable)
 
 public struct InstalledAppItem: Identifiable, Hashable, Sendable {
     public var id: String { url.path }
@@ -63,7 +60,6 @@ public struct SmartDeleteSession: Identifiable, Sendable {
     public let id = UUID()
     public let appName: String
     public let appPath: String
-    public let bundleIdentifier: String?
     public let leftovers: [LeftoverItem]
 }
 
@@ -72,8 +68,6 @@ public struct TrashOperationSummary: Sendable {
     public let freedBytes: UInt64
     public let failedPaths: [String]
 }
-
-// MARK: - Background Scanner Engine
 
 private enum AppLeftoverScanner {
     struct ScanLocation: Sendable {
@@ -178,7 +172,6 @@ private enum AppLeftoverScanner {
                 let std = item.standardizedFileURL
                 guard seenPaths.insert(std.path).inserted else { continue }
                 let meta = readAppMetadata(at: std, computeSize: false)
-                // Do not list Rig itself as an uninstall target to prevent self-deletion mistakes
                 if meta.bundleIdentifier == RigXPCServiceName.appBundleID { continue }
                 apps.append(meta)
             }
@@ -193,7 +186,6 @@ private enum AppLeftoverScanner {
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let normalizedBundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        // Guard against scanning Apple system bundles or Rig itself
         if let bid = normalizedBundleID {
             if bid.hasPrefix("com.apple.") || bid == RigXPCServiceName.appBundleID.lowercased() {
                 return []
@@ -204,7 +196,6 @@ private enum AppLeftoverScanner {
         let lowerAppName = cleanAppName.lowercased()
         let allowNameMatch = cleanAppName.count >= 4 && !genericAppNames.contains(lowerAppName)
 
-        // Also match bundle filename stem if different from CFBundleName
         let fileStem = appURL?.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerStem = fileStem?.lowercased()
         let allowStemMatch = (fileStem?.count ?? 0) >= 4
@@ -226,7 +217,6 @@ private enum AppLeftoverScanner {
                 let entryName = entry.lastPathComponent
                 let lowerEntry = entryName.lowercased()
 
-                // Never touch Apple or Rig files
                 if lowerEntry.hasPrefix("com.apple.") || lowerEntry.contains(RigXPCServiceName.appBundleID.lowercased()) {
                     continue
                 }
@@ -316,7 +306,6 @@ private enum AppLeftoverScanner {
                 guard !protectedReverseDNSPrefixes.contains(where: { lower.hasPrefix($0) }) else { continue }
 
                 let candidateID = stripKnownSuffixes(lower)
-                // Require at least 3 reverse-DNS segments (e.g. com.vendor.app) to avoid touching broad vendor folders
                 let segments = candidateID.split(separator: ".")
                 guard segments.count >= 3 else { continue }
 
@@ -434,8 +423,6 @@ private enum AppLeftoverScanner {
     }
 }
 
-// MARK: - Observable State
-
 @MainActor
 @Observable
 public final class AppUninstallerState {
@@ -454,35 +441,36 @@ public final class AppUninstallerState {
     public var isScanningOrphans: Bool = false
     public var hasScannedOrphans: Bool = false
 
-    public var lastStatusMessage: String?
+    public var showsOrphans: Bool = false
 
     public var filteredApps: [InstalledAppItem] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return installedApps }
-        return installedApps.filter {
-            $0.name.localizedCaseInsensitiveContains(q)
-                || ($0.bundleIdentifier?.localizedCaseInsensitiveContains(q) ?? false)
-        }
+        return installedApps.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
 }
-
-// MARK: - Module
 
 @MainActor
 public final class AppUninstallerModule: UtilityModule {
     public let id = RigModuleID.appUninstaller
     public let name = "App Uninstaller"
-    public let summary = "SmartDelete Trash watcher, deep interactive app uninstaller, and orphaned Library debris scanner"
-    public let category: ModuleCategory = .systemAndBar
-    public let symbolName = "trash.slash"
-    public let keywords = [
-        "uninstall", "appcleaner", "pearcleaner", "trash", "smartdelete",
-        "leftovers", "clean", "orphans", "library", "apps"
-    ]
+    public let symbolName = "trash"
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.fullDiskAccess]
-    public let supportsControlCenter = false
-    public let defaultControlCenterPinned = false
+    public let supportsControlCenter = true
+
+    public static let openActionID = "appUninstaller.open"
+
+    public var hotkeyDescriptors: [HotkeyDescriptor] {
+        [
+            HotkeyDescriptor(
+                id: Self.openActionID,
+                moduleID: id,
+                moduleName: name,
+                actionTitle: "Open App Uninstaller"
+            )
+        ]
+    }
 
     public let state = AppUninstallerState()
 
@@ -495,11 +483,17 @@ public final class AppUninstallerModule: UtilityModule {
 
     private let smartDeletePanel = FloatingPanelController<SmartDeleteDialogView>()
     private var sizeCalculationTask: Task<Void, Never>?
+    private var window: NSWindow?
+    private weak var context: ModuleContext?
 
     public init() {}
 
     public func start(context: ModuleContext) async throws {
+        self.context = context
         loadSettings(from: context.configStore)
+        context.hotkeyRegistry.bindCarbonAction(id: Self.openActionID) { [weak self] in
+            self?.showWindow()
+        }
         if smartDeleteEnabled {
             startTrashWatcher()
         }
@@ -510,6 +504,9 @@ public final class AppUninstallerModule: UtilityModule {
         sizeCalculationTask?.cancel()
         sizeCalculationTask = nil
         smartDeletePanel.hide()
+        context?.hotkeyRegistry.unbindCarbonAction(id: Self.openActionID)
+        window?.close()
+        window = nil
     }
 
     public func reloadConfig(context: ModuleContext) async {
@@ -527,8 +524,6 @@ public final class AppUninstallerModule: UtilityModule {
     private func loadSettings(from store: ConfigStore) {
         smartDeleteEnabled = store.moduleValue(moduleID: id, key: "smartDeleteEnabled")?.boolValue ?? true
     }
-
-    // MARK: - SmartDelete ~/.Trash Watcher
 
     private var trashDirectoryURL: URL {
         URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(".Trash", isDirectory: true)
@@ -620,7 +615,6 @@ public final class AppUninstallerModule: UtilityModule {
                 let session = SmartDeleteSession(
                     appName: meta.name,
                     appPath: trashedAppURL.path,
-                    bundleIdentifier: meta.bundleIdentifier,
                     leftovers: leftovers
                 )
                 self.presentSmartDeleteDialog(session: session)
@@ -644,18 +638,16 @@ public final class AppUninstallerModule: UtilityModule {
                     let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
                     HUDController.shared.show(
                         symbol: "trash",
-                        title: "Moved \(summary.trashedCount) Leftover\(summary.trashedCount == 1 ? "" : "s") to Trash",
+                        title: "Moved \(summary.trashedCount) Item\(summary.trashedCount == 1 ? "" : "s") to Trash",
                         subtitle: bytesStr,
                         duration: 2.0
                     )
                 }
             }
         )
-        let size = NSSize(width: 480, height: 420)
+        let size = NSSize(width: 460, height: 400)
         smartDeletePanel.showCentered(content: view, size: size, autoDismiss: false, becomeKey: true)
     }
-
-    // MARK: - Interactive Uninstaller Actions
 
     public func refreshInstalledApps() {
         state.isLoadingApps = true
@@ -668,7 +660,6 @@ public final class AppUninstallerModule: UtilityModule {
             self.state.installedApps = apps
             self.state.isLoadingApps = false
 
-            // Compute bundle sizes asynchronously in the background so the list renders immediately
             self.sizeCalculationTask = Task { @MainActor [weak self] in
                 for app in apps {
                     if Task.isCancelled { return }
@@ -690,8 +681,6 @@ public final class AppUninstallerModule: UtilityModule {
         state.isScanningSelectedApp = true
         state.selectedAppItems = []
         state.checkedItemIDs = []
-        state.lastStatusMessage = nil
-
         if let bid = app.bundleIdentifier {
             state.selectedAppIsRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty
         } else {
@@ -732,7 +721,7 @@ public final class AppUninstallerModule: UtilityModule {
 
     public func inspectDroppedApp(at url: URL) {
         guard url.pathExtension.lowercased() == "app" else {
-            state.lastStatusMessage = "Drop an .app bundle to inspect its leftover files."
+            HUDController.shared.show(symbol: "questionmark.app", title: "Drop an App")
             return
         }
         Task { @MainActor [weak self] in
@@ -741,7 +730,7 @@ public final class AppUninstallerModule: UtilityModule {
                 AppLeftoverScanner.readAppMetadata(at: url, computeSize: true)
             }.value
             if meta.bundleIdentifier == RigXPCServiceName.appBundleID {
-                self.state.lastStatusMessage = "Rig cannot uninstall itself while running."
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Rig Can't Remove Itself")
                 return
             }
             self.selectAppForInspection(meta)
@@ -764,7 +753,6 @@ public final class AppUninstallerModule: UtilityModule {
         let targets = state.selectedAppItems.filter { state.checkedItemIDs.contains($0.id) }
         guard !targets.isEmpty else { return }
 
-        // Prevent SmartDelete from double-prompting when Rig itself trashes the .app bundle
         let trashedAppFileNames = targets.filter(\.isAppBundle).map { $0.url.lastPathComponent }
         for name in trashedAppFileNames {
             recentlyUninstalledAppNames.insert(name)
@@ -777,16 +765,10 @@ public final class AppUninstallerModule: UtilityModule {
             }.value
 
             let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
-            if summary.failedPaths.isEmpty {
-                self.state.lastStatusMessage = "Moved \(summary.trashedCount) item\(summary.trashedCount == 1 ? "" : "s") (\(bytesStr)) to Trash."
-            } else {
-                self.state.lastStatusMessage = "Moved \(summary.trashedCount) items (\(bytesStr)) to Trash. \(summary.failedPaths.count) item(s) could not be moved (grant Full Disk Access if protected)."
-            }
-
             HUDController.shared.show(
                 symbol: "trash",
                 title: "Moved \(summary.trashedCount) Items to Trash",
-                subtitle: bytesStr,
+                subtitle: summary.failedPaths.isEmpty ? bytesStr : "\(summary.failedPaths.count) could not be moved",
                 duration: 2.0
             )
 
@@ -795,7 +777,6 @@ public final class AppUninstallerModule: UtilityModule {
             self.state.checkedItemIDs = []
             self.refreshInstalledApps()
 
-            // Clear SmartDelete suppression guard after debounce window passes
             try? await Task.sleep(for: .seconds(3))
             for name in trashedAppFileNames {
                 self.recentlyUninstalledAppNames.remove(name)
@@ -803,11 +784,8 @@ public final class AppUninstallerModule: UtilityModule {
         }
     }
 
-    // MARK: - Orphaned Leftovers Actions
-
     public func scanOrphanedLeftovers() {
         state.isScanningOrphans = true
-        state.lastStatusMessage = nil
         let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
 
         Task { @MainActor [weak self] in
@@ -838,22 +816,50 @@ public final class AppUninstallerModule: UtilityModule {
             self.state.checkedOrphanIDs.subtract(trashedSet)
 
             let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
-            self.state.lastStatusMessage = "Moved \(summary.trashedCount) orphaned item\(summary.trashedCount == 1 ? "" : "s") (\(bytesStr)) to Trash."
             HUDController.shared.show(
                 symbol: "trash",
-                title: "Cleaned \(summary.trashedCount) Orphans",
+                title: "Moved \(summary.trashedCount) Items to Trash",
                 subtitle: bytesStr,
                 duration: 2.0
             )
         }
     }
 
+    public func showWindow() {
+        if window == nil {
+            let controller = NSHostingController(rootView: AppUninstallerWindowView(module: self, state: state))
+            let newWindow = NSWindow(contentViewController: controller)
+            newWindow.title = "App Uninstaller"
+            newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            newWindow.setContentSize(NSSize(width: 760, height: 520))
+            newWindow.minSize = NSSize(width: 620, height: 400)
+            newWindow.isReleasedWhenClosed = false
+            newWindow.center()
+            window = newWindow
+        }
+        if state.installedApps.isEmpty && !state.isLoadingApps {
+            refreshInstalledApps()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     public func makeSettingsView(context: ModuleContext) -> AnyView {
-        AnyView(AppUninstallerSettingsView(module: self, state: state, context: context))
+        AnyView(AppUninstallerSettingsView(context: context))
+    }
+
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [ControlCenterItem(id: "appUninstaller") {
+            ControlTile(
+                "Uninstaller",
+                status: "Remove apps",
+                symbolName: "trash",
+                isOn: false,
+                action: { [weak self] in self?.showWindow() }
+            )
+        }]
     }
 }
-
-// MARK: - SmartDelete Floating Confirmation Dialog
 
 private struct SmartDeleteDialogView: View {
     let session: SmartDeleteSession
@@ -883,7 +889,6 @@ private struct SmartDeleteDialogView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header
             HStack(spacing: 12) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: session.appPath))
                     .resizable()
@@ -892,22 +897,15 @@ private struct SmartDeleteDialogView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(session.appName) was moved to Trash")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.headline)
                         .lineLimit(1)
-                    Text("Found \(session.leftovers.count) leftover item\(session.leftovers.count == 1 ? "" : "s")\(session.bundleIdentifier.map { " • \($0)" } ?? "")")
-                        .font(.caption)
+                    Text("\(session.leftovers.count) leftover item\(session.leftovers.count == 1 ? "" : "s") found")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
 
                 Spacer()
-            }
-            .padding(16)
 
-            Divider()
-
-            // Selection Bar
-            HStack {
                 Button(checkedIDs.count == session.leftovers.count ? "Deselect All" : "Select All") {
                     if checkedIDs.count == session.leftovers.count {
                         checkedIDs.removeAll()
@@ -916,21 +914,11 @@ private struct SmartDeleteDialogView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .font(.caption)
-
-                Spacer()
-
-                Text("Selected: \(ByteCountFormatter.string(fromByteCount: Int64(selectedBytes), countStyle: .file))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.03))
+            .padding(16)
 
             Divider()
 
-            // Leftovers Checklist
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(session.leftovers) { item in
@@ -950,527 +938,314 @@ private struct SmartDeleteDialogView: View {
 
             Divider()
 
-            // Footer Buttons
             HStack {
-                Text("Files are safely moved to Trash.")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                Text(ByteCountFormatter.string(fromByteCount: Int64(selectedBytes), countStyle: .file))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Keep Files") {
                     onDismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("Move Selected to Trash") {
+                Button("Move to Trash") {
                     onTrashSelected(selectedItems)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.red)
                 .disabled(selectedItems.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
-        )
+        .panelSurface()
     }
 }
 
-// MARK: - Settings View
-
 private struct AppUninstallerSettingsView: View {
-    let module: AppUninstallerModule
-    @Bindable var state: AppUninstallerState
     let context: ModuleContext
-
-    @State private var activeTab: UninstallerTab = .installed
-    @State private var isDropTargeted: Bool = false
-
-    enum UninstallerTab: String, CaseIterable, Identifiable {
-        case installed = "Installed Apps"
-        case orphans = "Orphaned Leftovers"
-        var id: String { rawValue }
-    }
 
     private var smartDeleteEnabled: Bool {
         context.configStore.moduleValue(moduleID: RigModuleID.appUninstaller, key: "smartDeleteEnabled")?.boolValue ?? true
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // SmartDelete & FDA Permissions
-            GroupedSection("SmartDelete") {
-                SettingsRow(
-                    "Watch ~/.Trash for deleted apps",
-                    subtitle: "Automatically detects when you drag an app to Trash and offers to remove its Library leftovers."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { smartDeleteEnabled },
-                        set: { context.configStore.setModuleValue(moduleID: RigModuleID.appUninstaller, key: "smartDeleteEnabled", value: .bool($0)) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Full Disk Access (Optional)",
-                    subtitle: "Allows scanning protected Library containers for deeper leftover cleanup."
-                ) {
-                    if context.permissionCenter.fullDiskAccessGranted {
-                        StatusBadge("Granted", color: .green)
-                    } else {
-                        Button("Open Settings") {
-                            context.permissionCenter.request(.fullDiskAccess)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
-
-            if let message = state.lastStatusMessage {
-                GroupedSection {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text(message)
-                            .font(.caption)
-                        Spacer()
-                        Button {
-                            state.lastStatusMessage = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(10)
-                }
-            }
-
-            // Mode Picker
-            Picker("", selection: $activeTab) {
-                ForEach(UninstallerTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            if activeTab == .installed {
-                installedAppsSection
-            } else {
-                orphanedLeftoversSection
+        Section {
+            SettingsToggle("Offer to remove leftovers when apps are trashed", isOn: Binding(
+                get: { smartDeleteEnabled },
+                set: { context.configStore.setModuleValue(moduleID: RigModuleID.appUninstaller, key: "smartDeleteEnabled", value: .bool($0)) }
+            ))
+            if smartDeleteEnabled && !context.permissionCenter.fullDiskAccessGranted {
+                PermissionNotice(.fullDiskAccess, center: context.permissionCenter)
             }
         }
-        .onAppear {
-            if state.installedApps.isEmpty && !state.isLoadingApps {
-                module.refreshInstalledApps()
+    }
+}
+
+private enum UninstallerSelection: Hashable {
+    case orphans
+    case app(String)
+}
+
+private struct AppUninstallerWindowView: View {
+    let module: AppUninstallerModule
+    @Bindable var state: AppUninstallerState
+
+    @State private var isDropTargeted = false
+
+    private var selection: Binding<UninstallerSelection?> {
+        Binding(
+            get: {
+                if state.showsOrphans { return .orphans }
+                return state.selectedApp.map { .app($0.id) }
+            },
+            set: { newValue in
+                switch newValue {
+                case .orphans:
+                    state.selectedApp = nil
+                    state.showsOrphans = true
+                    if !state.hasScannedOrphans && !state.isScanningOrphans {
+                        module.scanOrphanedLeftovers()
+                    }
+                case .app(let id):
+                    state.showsOrphans = false
+                    if let app = state.installedApps.first(where: { $0.id == id }) {
+                        module.selectAppForInspection(app)
+                    }
+                case nil:
+                    state.showsOrphans = false
+                    state.selectedApp = nil
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
+        } detail: {
+            detail
+        }
+        .searchable(text: $state.searchQuery, placement: .sidebar, prompt: "Search")
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            module.inspectDroppedApp(at: url)
+            return true
+        } isTargeted: { isDropTargeted = $0 }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(4)
+                    .allowsHitTesting(false)
             }
         }
     }
 
-    // MARK: Installed Apps & Drag-Drop Inspector
+    private var sidebar: some View {
+        List(selection: selection) {
+            Section("Applications") {
+                if state.isLoadingApps && state.installedApps.isEmpty {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    ForEach(state.filteredApps) { app in
+                        HStack(spacing: 8) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                                .resizable()
+                                .frame(width: 20, height: 20)
+                            Text(app.name)
+                                .lineLimit(1)
+                            Spacer()
+                            if let bytes = app.sizeBytes {
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tag(UninstallerSelection.app(app.id))
+                    }
+                }
+            }
+            Section {
+                Label("Leftovers from Removed Apps", systemImage: "shippingbox")
+                    .tag(UninstallerSelection.orphans)
+            }
+        }
+    }
 
     @ViewBuilder
-    private var installedAppsSection: some View {
-        // Drag-and-Drop .app Zone
-        HStack(spacing: 10) {
-            Image(systemName: "square.and.arrow.down.on.square")
-                .font(.title3)
-                .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Drop any .app bundle here to inspect leftovers")
-                    .font(.callout.weight(.medium))
-                Text("Or pick an installed app below. Everything is moved safely to Trash.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isDropTargeted ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.7),
-                    style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 3])
-                )
-        )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-                return false
-            }
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
-                guard let data else { return }
-                let resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
-                    ?? String(data: data, encoding: .utf8)
-                        .flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                guard let url = resolvedURL else { return }
-                Task { @MainActor in
-                    module.inspectDroppedApp(at: url)
-                }
-            }
-            return true
-        }
-
-        // Selected App Inspector (when an app is selected)
-        if let app = state.selectedApp {
-            selectedAppInspector(app: app)
-        }
-
-        // Installed Applications List
-        GroupedSection("Installed Applications") {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Filter installed apps...", text: $state.searchQuery)
-                    .textFieldStyle(.plain)
-                if !state.searchQuery.isEmpty {
-                    Button {
-                        state.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    module.refreshInstalledApps()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .help("Refresh Applications")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            Divider()
-
-            if state.isLoadingApps {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Scanning /Applications and ~/Applications…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else if state.filteredApps.isEmpty {
-                Text("No matching applications found.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 20)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(state.filteredApps) { app in
-                            let isSelected = state.selectedApp?.id == app.id
-                            HStack(spacing: 10) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: 26, height: 26)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 6) {
-                                        Text(app.name)
-                                            .font(.callout.weight(.medium))
-                                            .lineLimit(1)
-                                        if !app.version.isEmpty {
-                                            Text("v\(app.version)")
-                                                .font(.caption2)
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                    }
-                                    if let bid = app.bundleIdentifier {
-                                        Text(bid)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                Spacer()
-
-                                if let bytes = app.sizeBytes {
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text("…")
-                                        .font(.caption)
-                                        .foregroundStyle(.tertiary)
-                                }
-
-                                Button("Inspect") {
-                                    module.selectAppForInspection(app)
-                                }
-                                .controlSize(.small)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(isSelected ? Color.accentColor.opacity(0.1) : Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                module.selectAppForInspection(app)
-                            }
-                            InsetDivider()
-                        }
-                    }
-                }
-                .frame(height: 260)
-            }
+    private var detail: some View {
+        if state.showsOrphans {
+            OrphansDetailView(module: module, state: state)
+        } else if let app = state.selectedApp {
+            AppDetailView(module: module, state: state, app: app)
+        } else {
+            ContentUnavailableView(
+                "Select an App",
+                systemImage: "trash",
+                description: Text("Choose an app from the list or drop one here.")
+            )
         }
     }
+}
 
-    private func selectedAppInspector(app: InstalledAppItem) -> some View {
-        let checkedItems = state.selectedAppItems.filter { state.checkedItemIDs.contains($0.id) }
-        let checkedBytes = checkedItems.reduce(UInt64(0)) { $0 + $1.sizeBytes }
+private struct AppDetailView: View {
+    let module: AppUninstallerModule
+    @Bindable var state: AppUninstallerState
+    let app: InstalledAppItem
 
-        return GroupedSection("Uninstall \(app.name)") {
-            HStack(spacing: 10) {
+    private var checkedItems: [LeftoverItem] {
+        state.selectedAppItems.filter { state.checkedItemIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 30, height: 30)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(app.name)
-                        .font(.callout.weight(.semibold))
-                    Text(app.bundleIdentifier ?? app.url.path)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
+                    .frame(width: 40, height: 40)
+                Text(app.name)
+                    .font(.title3.weight(.semibold))
                 Spacer()
-
                 if state.selectedAppIsRunning {
-                    StatusBadge("Running", color: .orange)
                     Button("Quit App") {
                         module.quitSelectedApp()
                     }
-                    .controlSize(.small)
                 }
-
-                Button("Close") {
-                    state.selectedApp = nil
-                    state.selectedAppItems = []
-                    state.checkedItemIDs = []
-                }
-                .controlSize(.small)
             }
-            .padding(12)
-
-            Divider()
+            .padding(16)
 
             if state.isScanningSelectedApp {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Scanning Library locations for associated files…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(state.selectedAppItems) { item in
-                            LeftoverChecklistRow(
-                                item: item,
-                                isChecked: Binding(
-                                    get: { state.checkedItemIDs.contains(item.id) },
-                                    set: { isOn in
-                                        if isOn { state.checkedItemIDs.insert(item.id) } else { state.checkedItemIDs.remove(item.id) }
-                                    }
-                                )
-                            )
-                        }
-                    }
-                    .padding(8)
+                List(state.selectedAppItems) { item in
+                    LeftoverChecklistRow(
+                        item: item,
+                        isChecked: Binding(
+                            get: { state.checkedItemIDs.contains(item.id) },
+                            set: { isOn in
+                                if isOn { state.checkedItemIDs.insert(item.id) } else { state.checkedItemIDs.remove(item.id) }
+                            }
+                        )
+                    )
                 }
-                .frame(maxHeight: 200)
+            }
 
-                Divider()
-
-                HStack {
-                    Text("\(checkedItems.count) of \(state.selectedAppItems.count) selected • \(ByteCountFormatter.string(fromByteCount: Int64(checkedBytes), countStyle: .file))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Move Selected to Trash") {
-                        module.trashCheckedSelectedAppItems()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.small)
-                    .disabled(checkedItems.isEmpty)
-                }
-                .padding(10)
+            TrashBar(
+                bytes: checkedItems.reduce(0) { $0 + $1.sizeBytes },
+                isDisabled: checkedItems.isEmpty || state.isScanningSelectedApp
+            ) {
+                module.trashCheckedSelectedAppItems()
             }
         }
     }
+}
 
-    // MARK: Orphaned Leftovers Scanner
+private struct OrphansDetailView: View {
+    let module: AppUninstallerModule
+    @Bindable var state: AppUninstallerState
 
-    @ViewBuilder
-    private var orphanedLeftoversSection: some View {
-        let checkedOrphans = state.orphanedItems.filter { state.checkedOrphanIDs.contains($0.id) }
-        let checkedBytes = checkedOrphans.reduce(UInt64(0)) { $0 + $1.sizeBytes }
-        let totalBytes = state.orphanedItems.reduce(UInt64(0)) { $0 + $1.sizeBytes }
+    private var checkedOrphans: [LeftoverItem] {
+        state.orphanedItems.filter { state.checkedOrphanIDs.contains($0.id) }
+    }
 
-        GroupedSection("Orphaned App Leftovers") {
-            SettingsRow(
-                "Scan ~/Library for old app debris",
-                subtitle: "Finds reverse-DNS folders (com.*, org.*, io.*, ai.*) whose parent app is no longer installed, excluding com.apple.*."
-            ) {
-                Button(state.isScanningOrphans ? "Scanning…" : (state.hasScannedOrphans ? "Rescan" : "Scan Now")) {
-                    module.scanOrphanedLeftovers()
+    var body: some View {
+        if state.isScanningOrphans {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.orphanedItems.isEmpty {
+            ContentUnavailableView("No Leftovers Found", systemImage: "checkmark.circle")
+        } else {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Leftovers from Removed Apps")
+                        .font(.title3.weight(.semibold))
+                    Spacer()
+                    Button(state.checkedOrphanIDs.count == state.orphanedItems.count ? "Deselect All" : "Select All") {
+                        if state.checkedOrphanIDs.count == state.orphanedItems.count {
+                            state.checkedOrphanIDs.removeAll()
+                        } else {
+                            state.checkedOrphanIDs = Set(state.orphanedItems.map(\.id))
+                        }
+                    }
+                    Button("Rescan") {
+                        module.scanOrphanedLeftovers()
+                    }
                 }
-                .controlSize(.small)
-                .disabled(state.isScanningOrphans)
-            }
+                .padding(16)
 
-            if state.isScanningOrphans {
-                Divider()
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Comparing ~/Library entries against installed applications…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                List(state.orphanedItems) { item in
+                    LeftoverChecklistRow(
+                        item: item,
+                        isChecked: Binding(
+                            get: { state.checkedOrphanIDs.contains(item.id) },
+                            set: { isOn in
+                                if isOn { state.checkedOrphanIDs.insert(item.id) } else { state.checkedOrphanIDs.remove(item.id) }
+                            }
+                        )
+                    )
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else if state.hasScannedOrphans {
-                Divider()
 
-                if state.orphanedItems.isEmpty {
-                    Text("No orphaned app leftovers detected.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
-                } else {
-                    HStack {
-                        Button(state.checkedOrphanIDs.count == state.orphanedItems.count ? "Deselect All" : "Select All") {
-                            if state.checkedOrphanIDs.count == state.orphanedItems.count {
-                                state.checkedOrphanIDs.removeAll()
-                            } else {
-                                state.checkedOrphanIDs = Set(state.orphanedItems.map(\.id))
-                            }
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-
-                        Spacer()
-
-                        Text("\(state.orphanedItems.count) items • Total \(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.03))
-
-                    Divider()
-
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(state.orphanedItems) { item in
-                                LeftoverChecklistRow(
-                                    item: item,
-                                    isChecked: Binding(
-                                        get: { state.checkedOrphanIDs.contains(item.id) },
-                                        set: { isOn in
-                                            if isOn { state.checkedOrphanIDs.insert(item.id) } else { state.checkedOrphanIDs.remove(item.id) }
-                                        }
-                                    )
-                                )
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .frame(height: 240)
-
-                    Divider()
-
-                    HStack {
-                        Text("Selected: \(checkedOrphans.count) (\(ByteCountFormatter.string(fromByteCount: Int64(checkedBytes), countStyle: .file)))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Move Selected to Trash") {
-                            module.trashCheckedOrphans()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .controlSize(.small)
-                        .disabled(checkedOrphans.isEmpty)
-                    }
-                    .padding(10)
+                TrashBar(
+                    bytes: checkedOrphans.reduce(0) { $0 + $1.sizeBytes },
+                    isDisabled: checkedOrphans.isEmpty
+                ) {
+                    module.trashCheckedOrphans()
                 }
             }
         }
     }
 }
 
-// MARK: - Shared Checklist Row
+private struct TrashBar: View {
+    let bytes: UInt64
+    let isDisabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Move to Trash", action: action)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isDisabled)
+        }
+        .padding(16)
+    }
+}
 
 private struct LeftoverChecklistRow: View {
     let item: LeftoverItem
     @Binding var isChecked: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Toggle("", isOn: $isChecked)
-                .labelsHidden()
-                .toggleStyle(.checkbox)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+        Toggle(isOn: $isChecked) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(item.displayName)
-                        .font(.caption.weight(item.isAppBundle ? .semibold : .medium))
                         .lineLimit(1)
-                    StatusBadge(item.category, color: item.isAppBundle ? .red : .secondary)
+                    Text(item.category)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text(item.relativePath)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer()
-
-            Text(ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-
-            Button {
-                NSWorkspace.shared.activateFileViewerSelecting([item.url])
-            } label: {
-                Image(systemName: "arrow.up.right.square")
-                    .font(.caption)
+                Spacer()
+                Text(ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file))
+                    .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help("Reveal in Finder")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isChecked ? Color.primary.opacity(0.035) : Color.clear)
-        )
+        .toggleStyle(.checkbox)
+        .contextMenu {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+            }
+        }
     }
 }
