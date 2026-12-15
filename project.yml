@@ -15,6 +15,7 @@ packages:
 
 settings:
   base:
+    ARCHS: arm64
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "26.0"
     ENABLE_HARDENED_RUNTIME: YES
