@@ -82,17 +82,6 @@ public struct AnnotationRGBA: Equatable, Sendable {
     }
 
     public static let red = AnnotationRGBA(r: 0.96, g: 0.24, b: 0.24)
-    public static let orange = AnnotationRGBA(r: 0.98, g: 0.55, b: 0.12)
-    public static let yellow = AnnotationRGBA(r: 0.98, g: 0.82, b: 0.10)
-    public static let green = AnnotationRGBA(r: 0.18, g: 0.78, b: 0.38)
-    public static let blue = AnnotationRGBA(r: 0.14, g: 0.52, b: 0.98)
-    public static let purple = AnnotationRGBA(r: 0.65, g: 0.34, b: 0.96)
-    public static let white = AnnotationRGBA(r: 1.0, g: 1.0, b: 1.0)
-    public static let black = AnnotationRGBA(r: 0.10, g: 0.10, b: 0.12)
-
-    public static let presets: [AnnotationRGBA] = [
-        .red, .orange, .yellow, .green, .blue, .purple, .white, .black
-    ]
 
     public static func from(_ color: Color) -> AnnotationRGBA {
         let ns = NSColor(color).usingColorSpace(.sRGB) ?? .systemRed
@@ -105,7 +94,6 @@ public struct AnnotationRGBA: Equatable, Sendable {
     }
 }
 
-/// All coordinates are normalized in [0, 1] relative to the image bounds with top-left origin.
 public struct AnnotationItem: Identifiable, Equatable, Sendable {
     public let id: UUID
     public var tool: AnnotationTool
@@ -271,7 +259,6 @@ public enum AnnotationRenderer {
         for item in redactions where item.tool == .redact {
             let norm = item.normalizedRect
             guard norm.width > 0.002, norm.height > 0.002 else { continue }
-            // Convert top-left normalized rect to CoreImage bottom-left pixel rect
             let rect = CGRect(
                 x: norm.minX * extent.width,
                 y: (1.0 - norm.maxY) * extent.height,
@@ -326,7 +313,6 @@ public enum AnnotationRenderer {
         let fullRect = CGRect(x: 0, y: 0, width: width, height: height)
         ctx.draw(redactedBase, in: fullRect)
 
-        // Flip into top-left coordinate space so vector math matches SwiftUI Canvas 1:1.
         ctx.saveGState()
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
@@ -551,7 +537,7 @@ public final class CaptureAnnotationWindowController: NSObject, NSWindowDelegate
             backing: .buffered,
             defer: false
         )
-        win.title = "Annotate Capture — \(document.baseImage.width) × \(document.baseImage.height)"
+        win.title = "Annotate"
         win.minSize = NSSize(width: 700, height: 480)
         win.isReleasedWhenClosed = false
         win.delegate = self
@@ -580,7 +566,6 @@ private struct CaptureAnnotationView: View {
     let onPin: () -> Void
     let onOCR: () -> Void
 
-    @State private var customColor: Color = .red
     @FocusState private var textFieldFocused: Bool
 
     var body: some View {
@@ -595,136 +580,97 @@ private struct CaptureAnnotationView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            // Tool picker
-            HStack(spacing: 3) {
+        HStack(spacing: 12) {
+            Picker("Tool", selection: toolSelection) {
                 ForEach(AnnotationTool.allCases) { tool in
-                    Button {
-                        document.commitPendingText()
-                        document.selectedTool = tool
-                    } label: {
-                        Image(systemName: tool.symbolName)
-                            .font(.system(size: 13, weight: .medium))
-                            .frame(width: 28, height: 26)
-                            .background(
-                                document.selectedTool == tool
-                                    ? Color.accentColor.opacity(0.20)
-                                    : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .foregroundStyle(document.selectedTool == tool ? Color.accentColor : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(tool.title)
+                    Label(tool.title, systemImage: tool.symbolName)
+                        .labelStyle(.iconOnly)
+                        .help(tool.title)
+                        .tag(tool)
                 }
             }
-            .padding(3)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
 
-            Divider().frame(height: 20)
-
-            // Context-specific options
             if document.selectedTool == .redact {
-                Picker("", selection: $document.redactionStyle) {
+                Picker("Style", selection: $document.redactionStyle) {
                     ForEach(RedactionStyle.allCases) { style in
                         Text(style.title).tag(style)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 140)
+                .fixedSize()
             } else {
-                // Color swatches
-                HStack(spacing: 4) {
-                    ForEach(Array(AnnotationRGBA.presets.enumerated()), id: \.offset) { _, swatch in
-                        Button {
-                            document.selectedColor = swatch
-                            customColor = swatch.swiftUIColor
-                        } label: {
-                            Circle()
-                                .fill(swatch.swiftUIColor)
-                                .frame(width: 16, height: 16)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(
-                                            document.selectedColor == swatch ? Color.accentColor : Color.primary.opacity(0.25),
-                                            lineWidth: document.selectedColor == swatch ? 2 : 0.75
-                                        )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ColorPicker("", selection: $customColor, supportsOpacity: false)
-                        .labelsHidden()
-                        .frame(width: 22)
-                        .onChange(of: customColor) { _, newValue in
-                            document.selectedColor = AnnotationRGBA.from(newValue)
-                        }
-                }
+                ColorPicker("Color", selection: colorSelection, supportsOpacity: false)
+                    .labelsHidden()
 
-                Divider().frame(height: 20)
-
-                // Stroke widths
-                HStack(spacing: 4) {
-                    ForEach([CGFloat(2), CGFloat(4), CGFloat(7)], id: \.self) { width in
-                        Button {
-                            document.strokeWidth = width
-                        } label: {
-                            Circle()
-                                .fill(document.strokeWidth == width ? Color.accentColor : Color.primary.opacity(0.65))
-                                .frame(width: width + 4, height: width + 4)
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    document.strokeWidth == width
-                                        ? Color.accentColor.opacity(0.15)
-                                        : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Stroke \(Int(width))pt")
+                Menu {
+                    Picker("Stroke", selection: $document.strokeWidth) {
+                        Text("Thin").tag(CGFloat(2))
+                        Text("Medium").tag(CGFloat(4))
+                        Text("Thick").tag(CGFloat(7))
                     }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Stroke", systemImage: "lineweight")
                 }
+                .menuIndicator(.visible)
+                .fixedSize()
 
                 if document.selectedTool == .stepCounter {
                     Button("Next: \(document.nextStepNumber)") {
                         document.resetStepCounter()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Click to reset step counter to 1")
+                    .help("Reset to 1")
                 }
             }
 
             Spacer(minLength: 8)
 
-            // Undo / Redo / Clear
-            HStack(spacing: 4) {
+            ControlGroup {
                 Button(action: document.undo) {
-                    Image(systemName: "arrow.uturn.backward")
+                    Label("Undo", systemImage: "arrow.uturn.backward")
                 }
                 .disabled(!document.canUndo)
                 .keyboardShortcut("z", modifiers: .command)
-                .help("Undo (⌘Z)")
 
                 Button(action: document.redo) {
-                    Image(systemName: "arrow.uturn.forward")
+                    Label("Redo", systemImage: "arrow.uturn.forward")
                 }
                 .disabled(!document.canRedo)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .help("Redo (⇧⌘Z)")
-
-                Button(action: document.clearAll) {
-                    Image(systemName: "trash")
-                }
-                .disabled(document.items.isEmpty)
-                .help("Clear All Annotations")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .labelStyle(.iconOnly)
+            .fixedSize()
+
+            Button(action: document.clearAll) {
+                Label("Clear All", systemImage: "trash")
+                    .labelStyle(.iconOnly)
+            }
+            .disabled(document.items.isEmpty)
+            .help("Clear All")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    private var toolSelection: Binding<AnnotationTool> {
+        Binding(
+            get: { document.selectedTool },
+            set: { tool in
+                document.commitPendingText()
+                document.selectedTool = tool
+            }
+        )
+    }
+
+    private var colorSelection: Binding<Color> {
+        Binding(
+            get: { document.selectedColor.swiftUIColor },
+            set: { document.selectedColor = AnnotationRGBA.from($0) }
+        )
     }
 
     private var canvasArea: some View {
@@ -776,12 +722,11 @@ private struct CaptureAnnotationView: View {
                             }
                     )
 
-                    // Inline text editor overlay
                     if let origin = document.pendingTextOrigin {
                         HStack(spacing: 4) {
                             TextField("Label…", text: $document.pendingTextValue)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.callout.weight(.semibold))
                                 .foregroundStyle(document.selectedColor.swiftUIColor)
                                 .frame(minWidth: 120, maxWidth: 260)
                                 .focused($textFieldFocused)
@@ -796,7 +741,7 @@ private struct CaptureAnnotationView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(.black.opacity(0.78), in: .rect(cornerRadius: 8, style: .continuous))
                         .position(
                             x: max(90, min(fitted.width - 90, origin.x * fitted.width)),
                             y: max(20, min(fitted.height - 20, origin.y * fitted.height))
@@ -815,37 +760,30 @@ private struct CaptureAnnotationView: View {
 
     private var footerBar: some View {
         HStack(spacing: 10) {
-            Text("\(document.baseImage.width) × \(document.baseImage.height) px · \(document.items.count) annotation\(document.items.count == 1 ? "" : "s")")
-                .font(.caption)
+            Text("\(document.baseImage.width) × \(document.baseImage.height) px")
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 
             Spacer()
 
             Button(action: onOCR) {
-                Label("OCR", systemImage: "text.viewfinder")
+                Label("Copy Text", systemImage: "text.viewfinder")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
 
             Button(action: onPin) {
                 Label("Pin", systemImage: "pin")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
             .keyboardShortcut("p", modifiers: .command)
 
             Button(action: onSave) {
-                Label("Save PNG", systemImage: "square.and.arrow.down")
+                Label("Save…", systemImage: "square.and.arrow.down")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
             .keyboardShortcut("s", modifiers: .command)
 
             Button(action: onCopy) {
                 Label("Copy", systemImage: "doc.on.doc")
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
             .keyboardShortcut("c", modifiers: .command)
         }
         .padding(.horizontal, 14)

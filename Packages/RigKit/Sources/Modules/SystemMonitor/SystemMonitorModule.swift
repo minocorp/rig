@@ -50,7 +50,6 @@ public struct MonitorWidgetSelection: Equatable, Sendable {
     }
 }
 
-/// Fixed-capacity ring buffer for 60-sample sparkline histories.
 public struct MetricRingBuffer: Equatable, Sendable {
     public let capacity: Int
     private var storage: [Double] = []
@@ -102,8 +101,6 @@ public final class SystemMonitorState {
         diskWriteHistory.append(Double(payload.diskWriteBytesPerSec))
     }
 }
-
-// MARK: - Formatting Helpers
 
 private enum MonitorFormat {
     static func rateCompact(_ bytesPerSec: UInt64) -> String {
@@ -160,17 +157,16 @@ private enum MonitorFormat {
     }
 }
 
-// MARK: - Crisp Dynamic-Width Pure AppKit Menu Bar View
-
 private final class MonitorMenuBarView: NSView {
     private var metrics = SystemMetricsPayload()
     private var widgets = MonitorWidgetSelection()
     private var runnerPhase: Int = 0
     private var cachedScale: CGFloat = 2.0
 
-    private static let labelFont = NSFont.systemFont(ofSize: 7.5, weight: .semibold)
-    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
-    private static let dualLineFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
+    private static let baseSize = NSFont.systemFontSize(for: .small)
+    private static let labelFont = NSFont.systemFont(ofSize: baseSize * 0.7, weight: .semibold)
+    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: baseSize * 0.86, weight: .medium)
+    private static let dualLineFont = NSFont.monospacedDigitSystemFont(ofSize: baseSize * 0.77, weight: .medium)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -181,7 +177,6 @@ private final class MonitorMenuBarView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // Let NSStatusBarButton handle clicks and highlight state natively.
         nil
     }
 
@@ -208,7 +203,7 @@ private final class MonitorMenuBarView: NSView {
     }
 
     func requiredWidth(for widgets: MonitorWidgetSelection, metrics: SystemMetricsPayload) -> CGFloat {
-        var width: CGFloat = 8 // left + right padding
+        var width: CGFloat = 8
         var blocks = 0
 
         func addBlock(_ w: CGFloat) {
@@ -383,8 +378,6 @@ private final class MonitorMenuBarView: NSView {
     }
 }
 
-// MARK: - XPC Client & Background Local Fallback Sampler
-
 private final class MonitorXPCClient: @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NSXPCConnection?
@@ -553,22 +546,13 @@ private final class LocalMetricsFallbackSampler: @unchecked Sendable {
     }
 }
 
-// MARK: - Module
-
 @MainActor
 public final class SystemMonitorModule: UtilityModule {
     public let id = RigModuleID.systemMonitor
     public let name = "System Monitor"
-    public let summary = "Live CPU, GPU, memory, disk, network, sensors, battery health, and top processes"
-    public let category: ModuleCategory = .systemAndBar
-    public let symbolName = "gauge.with.dots.needle.67percent"
-    public let keywords = [
-        "cpu", "gpu", "ram", "memory", "disk", "network", "temperature",
-        "fan", "battery", "power", "watts", "processes", "istat", "stats", "monitor"
-    ]
+    public let symbolName = "gauge.with.dots.needle.33percent"
     public let requiredPermissions: Set<SystemPermission> = []
     public let supportsControlCenter = true
-    public let defaultControlCenterPinned = true
 
     public let state = SystemMonitorState()
 
@@ -649,8 +633,6 @@ public final class SystemMonitorModule: UtilityModule {
         customMetricsPath = store.moduleValue(moduleID: id, key: "customMetricsPath")?.stringValue ?? "~/.config/rig/metrics.json"
     }
 
-    // MARK: - Polling & Runner Timers
-
     private func startPollTimer() {
         pollTimer?.invalidate()
         pollTimer = nil
@@ -682,7 +664,7 @@ public final class SystemMonitorModule: UtilityModule {
         }
     }
 
-    public func sampleOnce() {
+    private func sampleOnce() {
         guard !isAsleep else { return }
         let fallback = self.localSampler
         xpcClient.sample { [weak self] payload in
@@ -706,8 +688,6 @@ public final class SystemMonitorModule: UtilityModule {
         updateMenuBarView()
         rescheduleRunnerTimer()
     }
-
-    // MARK: - Status Item & Interactive Telemetry Popover
 
     private func updateStatusItemVisibility() {
         if showInMenuBar {
@@ -753,28 +733,26 @@ public final class SystemMonitorModule: UtilityModule {
         toggleTelemetryPopover()
     }
 
+    private var telemetryPopoverSize: NSSize {
+        NSSize(width: 392, height: state.metrics.hasBattery ? 560 : 480)
+    }
+
     public func toggleTelemetryPopover() {
-        let view = SystemTelemetryPopoverView(module: self, state: state)
-        let height: CGFloat = state.metrics.hasBattery ? 580 : 495
         telemetryPopover.toggle(
             relativeTo: statusItem?.button,
-            content: view,
-            size: NSSize(width: 392, height: height)
+            content: SystemTelemetryPopoverView(state: state),
+            size: telemetryPopoverSize
         )
     }
 
     public func showTelemetryPopover() {
-        let view = SystemTelemetryPopoverView(module: self, state: state)
-        let height: CGFloat = state.metrics.hasBattery ? 580 : 495
         telemetryPopover.show(
             relativeTo: statusItem?.button,
-            content: view,
-            size: NSSize(width: 392, height: height),
+            content: SystemTelemetryPopoverView(state: state),
+            size: telemetryPopoverSize,
             autoDismiss: true
         )
     }
-
-    // MARK: - Sleep / Wake Management
 
     private func installSleepObservers() {
         removeSleepObservers()
@@ -813,15 +791,12 @@ public final class SystemMonitorModule: UtilityModule {
         sleepObservers.removeAll()
     }
 
-    // MARK: - Parent-Directory Custom Metrics Watcher (Survives Atomic Renames & Creation)
-
     private func watchCustomMetricsDirectory() {
         stopWatchingCustomMetrics()
         let expandedFile = (customMetricsPath as NSString).expandingTildeInPath
         let fileURL = URL(fileURLWithPath: expandedFile)
         let parentURL = fileURL.deletingLastPathComponent()
 
-        // Ensure default ~/.config/rig directory exists so new metrics.json files are caught immediately.
         if customMetricsPath == "~/.config/rig/metrics.json" && !FileManager.default.fileExists(atPath: parentURL.path) {
             try? FileManager.default.createDirectory(at: parentURL, withIntermediateDirectories: true)
         }
@@ -887,18 +862,28 @@ public final class SystemMonitorModule: UtilityModule {
         }
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
-        AnyView(SystemMonitorSettingsView(module: self, state: state, configStore: context.configStore))
+        AnyView(SystemMonitorSettingsView(configStore: context.configStore))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(SystemMonitorControlSection(module: self, state: state))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [
+            ControlCenterItem(id: "system", width: .full) {
+                SystemMonitorCard(module: self, state: state)
+            }
+        ]
     }
 }
 
-// MARK: - Sparkline View
+private enum MonitorPalette {
+    static let cpu = Color.blue
+    static let gpu = Color.purple
+    static let memory = Color.green
+    static let diskRead = Color.teal
+    static let diskWrite = Color.orange
+    static let netRx = Color.cyan
+    static let netTx = Color.pink
+}
 
 private struct SparklineView: View {
     let values: [Double]
@@ -911,7 +896,7 @@ private struct SparklineView: View {
         values: [Double],
         secondaryValues: [Double]? = nil,
         color: Color,
-        secondaryColor: Color = .purple,
+        secondaryColor: Color = MonitorPalette.diskWrite,
         maxValue: Double? = nil
     ) {
         self.values = values
@@ -983,16 +968,13 @@ private struct SparklineView: View {
     }
 }
 
-// MARK: - Interactive Telemetry Popover
-
 private struct SystemTelemetryPopoverView: View {
-    let module: SystemMonitorModule
     let state: SystemMonitorState
     @State private var processTab: ProcessTab = .cpu
 
     enum ProcessTab: String, CaseIterable, Identifiable {
-        case cpu = "Top CPU"
-        case memory = "Top Memory"
+        case cpu = "CPU"
+        case memory = "Memory"
         var id: String { rawValue }
     }
 
@@ -1000,182 +982,131 @@ private struct SystemTelemetryPopoverView: View {
         let m = state.metrics
 
         VStack(spacing: 0) {
-            // Header
-            HStack(spacing: 8) {
-                Image(systemName: "gauge.with.dots.needle.67percent")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                Text("System Telemetry")
-                    .font(.system(size: 13, weight: .semibold))
-
+            HStack {
+                Label("System", systemImage: "gauge.with.dots.needle.33percent")
+                    .font(.headline)
                 Spacer()
-
-                if m.systemPowerWatts > 0.1 {
-                    StatusBadge(String(format: "%.1f W", m.systemPowerWatts), color: .orange)
-                }
-                if m.fanRPM > 0 {
-                    StatusBadge("\(m.fanRPM) RPM", color: .cyan)
-                }
-
-                Button {
-                    module.sampleOnce()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .help("Sample Now")
-
                 Button {
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") {
                         NSWorkspace.shared.open(url)
                     }
                 } label: {
                     Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.borderless)
                 .help("Open Activity Monitor")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            Divider()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             ScrollView {
-                VStack(spacing: 10) {
-                    // 2x2 Primary Sparkline Grid
+                VStack(spacing: 8) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         sparkCard(
                             title: "CPU",
                             value: String(format: "%.0f%%", min(100, max(0, m.cpuUsagePercent))),
-                            detail: m.cpuTemperatureC > 0 ? String(format: "%.0f°C", m.cpuTemperatureC) : "Load",
+                            detail: m.cpuTemperatureC > 0 ? String(format: "%.0f°C", m.cpuTemperatureC) : nil,
                             values: state.cpuHistory.values,
-                            color: .blue,
+                            color: MonitorPalette.cpu,
                             maxValue: 100
                         )
                         sparkCard(
                             title: "GPU",
                             value: String(format: "%.0f%%", min(100, max(0, m.gpuUsagePercent))),
-                            detail: m.gpuTemperatureC > 0 ? String(format: "%.0f°C", m.gpuTemperatureC) : "Active",
+                            detail: m.gpuTemperatureC > 0 ? String(format: "%.0f°C", m.gpuTemperatureC) : nil,
                             values: state.gpuHistory.values,
-                            color: .purple,
+                            color: MonitorPalette.gpu,
                             maxValue: 100
                         )
                         sparkCard(
                             title: "Memory",
                             value: String(format: "%.0f%%", m.memoryUsagePercent),
                             detail: m.swapUsedBytes > 0
-                                ? "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) • Swap \(MonitorFormat.bytesGB(m.swapUsedBytes))"
-                                : "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) / \(MonitorFormat.bytesGB(m.memoryTotalBytes))",
+                                ? "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) · Swap \(MonitorFormat.bytesGB(m.swapUsedBytes))"
+                                : "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) of \(MonitorFormat.bytesGB(m.memoryTotalBytes))",
                             values: state.memoryHistory.values,
-                            color: .green,
+                            color: MonitorPalette.memory,
                             maxValue: 100
                         )
                         sparkCard(
                             title: "Disk",
                             value: "\(MonitorFormat.bytesGB(m.diskFreeBytes)) free",
-                            detail: "R \(MonitorFormat.rateCompact(m.diskReadBytesPerSec)) • W \(MonitorFormat.rateCompact(m.diskWriteBytesPerSec))",
+                            detail: "Read \(MonitorFormat.rateCompact(m.diskReadBytesPerSec)) · Write \(MonitorFormat.rateCompact(m.diskWriteBytesPerSec))",
                             values: state.diskReadHistory.values,
                             secondaryValues: state.diskWriteHistory.values,
-                            color: .teal,
-                            secondaryColor: .orange,
+                            color: MonitorPalette.diskRead,
+                            secondaryColor: MonitorPalette.diskWrite,
                             maxValue: nil
                         )
                     }
 
-                    // Network Throughput Card
-                    telemetryCard {
+                    card {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Label("Network", systemImage: "network")
-                                    .font(.caption.weight(.semibold))
+                                Text("Network")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                HStack(spacing: 10) {
-                                    Text("↓ \(MonitorFormat.rateDetailed(m.netRxBytesPerSec))")
-                                        .font(.caption.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(.cyan)
-                                    Text("↑ \(MonitorFormat.rateDetailed(m.netTxBytesPerSec))")
-                                        .font(.caption.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(.pink)
-                                }
+                                Text("↓ \(MonitorFormat.rateDetailed(m.netRxBytesPerSec))")
+                                    .foregroundStyle(MonitorPalette.netRx)
+                                Text("↑ \(MonitorFormat.rateDetailed(m.netTxBytesPerSec))")
+                                    .foregroundStyle(MonitorPalette.netTx)
                             }
+                            .font(.caption.monospacedDigit())
                             SparklineView(
                                 values: state.netRxHistory.values,
                                 secondaryValues: state.netTxHistory.values,
-                                color: .cyan,
-                                secondaryColor: .pink
+                                color: MonitorPalette.netRx,
+                                secondaryColor: MonitorPalette.netTx
                             )
                             .frame(height: 30)
                         }
                     }
 
-                    // Hardware Sensors Strip
-                    if m.cpuTemperatureC > 0 || m.gpuTemperatureC > 0 || m.fanRPM > 0 || m.systemPowerWatts > 0 {
-                        telemetryCard {
-                            HStack(spacing: 0) {
-                                sensorCell(label: "CPU Temp", value: m.cpuTemperatureC > 0 ? String(format: "%.1f°C", m.cpuTemperatureC) : "—")
-                                Divider().frame(height: 24)
-                                sensorCell(label: "GPU Temp", value: m.gpuTemperatureC > 0 ? String(format: "%.1f°C", m.gpuTemperatureC) : "—")
-                                Divider().frame(height: 24)
-                                sensorCell(label: "Fan", value: m.fanRPM > 0 ? "\(m.fanRPM) RPM" : "0 RPM")
-                                Divider().frame(height: 24)
-                                sensorCell(label: "Power", value: m.systemPowerWatts > 0 ? String(format: "%.1f W", m.systemPowerWatts) : "—")
+                    if m.fanRPM > 0 || m.systemPowerWatts > 0 {
+                        card {
+                            HStack {
+                                if m.systemPowerWatts > 0 {
+                                    sensorCell(label: "Power", value: String(format: "%.1f W", m.systemPowerWatts))
+                                }
+                                if m.fanRPM > 0 {
+                                    sensorCell(label: "Fan", value: "\(m.fanRPM) RPM")
+                                }
                             }
                         }
                     }
 
-                    // Battery Health Card
                     if m.hasBattery {
-                        telemetryCard {
+                        card {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Label(
-                                        "Battery — \(m.batteryPercent)%",
+                                        "Battery · \(m.batteryPercent)%",
                                         systemImage: m.isCharging ? "battery.100.bolt" : "battery.75"
                                     )
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption)
                                     Spacer()
-                                    StatusBadge(
-                                        m.isCharging ? "Charging" : (m.isPluggedIn ? "Plugged In" : "On Battery"),
-                                        color: m.isCharging ? .green : (m.isPluggedIn ? .blue : .orange)
-                                    )
+                                    Text(m.isCharging ? "Charging" : (m.isPluggedIn ? "Plugged in" : "On battery"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
-
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule().fill(Color.primary.opacity(0.1))
-                                        Capsule()
-                                            .fill(m.batteryPercent <= 20 ? Color.red : (m.isCharging ? Color.green : Color.accentColor))
-                                            .frame(width: max(4, geo.size.width * CGFloat(min(100, max(0, m.batteryPercent))) / 100.0))
-                                    }
-                                }
-                                .frame(height: 5)
-
-                                HStack(spacing: 0) {
+                                ProgressView(value: Double(min(100, max(0, m.batteryPercent))), total: 100)
+                                    .tint(m.batteryPercent <= 20 ? .red : (m.isCharging ? .green : .accentColor))
+                                HStack {
                                     sensorCell(
                                         label: "Health",
                                         value: m.batteryHealthPercent > 0 ? String(format: "%.0f%%", m.batteryHealthPercent) : "—"
                                     )
-                                    Divider().frame(height: 22)
                                     sensorCell(
                                         label: "Cycles",
                                         value: m.batteryCycleCount > 0 ? "\(m.batteryCycleCount)" : "—"
                                     )
-                                    Divider().frame(height: 22)
                                     sensorCell(
-                                        label: "Power",
-                                        value: abs(m.batteryWatts) > 0.05 ? String(format: "%+.1f W", m.batteryWatts) : "0.0 W"
+                                        label: "Temperature",
+                                        value: m.batteryTemperatureC > 0 ? String(format: "%.0f°C", m.batteryTemperatureC) : "—"
                                     )
-                                    Divider().frame(height: 22)
                                     sensorCell(
-                                        label: "Temp",
-                                        value: m.batteryTemperatureC > 0 ? String(format: "%.1f°C", m.batteryTemperatureC) : "—"
-                                    )
-                                    Divider().frame(height: 22)
-                                    sensorCell(
-                                        label: "Time",
+                                        label: "Time left",
                                         value: m.batteryTimeRemainingMinutes > 0 ? MonitorFormat.timeRemaining(m.batteryTimeRemainingMinutes) : (m.isPluggedIn ? "AC" : "—")
                                     )
                                 }
@@ -1183,112 +1114,99 @@ private struct SystemTelemetryPopoverView: View {
                         }
                     }
 
-                    // Top Processes Card
-                    telemetryCard {
+                    card {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("Top Processes")
-                                    .font(.caption.weight(.semibold))
+                                Text("Top processes")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Picker("", selection: $processTab) {
+                                Picker("Sort by", selection: $processTab) {
                                     ForEach(ProcessTab.allCases) { tab in
                                         Text(tab.rawValue).tag(tab)
                                     }
                                 }
                                 .pickerStyle(.segmented)
                                 .labelsHidden()
-                                .frame(width: 170)
+                                .frame(width: 140)
                             }
 
                             let list = processTab == .cpu ? m.topCPUProcesses : m.topMemoryProcesses
                             if list.isEmpty {
-                                Text("Collecting process samples…")
+                                Text("Collecting samples…")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
-                                    .frame(maxWidth: .infinity, alignment: .center)
+                                    .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
                             } else {
-                                VStack(spacing: 4) {
-                                    ForEach(list) { proc in
-                                        HStack(spacing: 8) {
-                                            Text(proc.name)
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(1)
-                                            Text("#\(proc.pid)")
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(.tertiary)
-                                            Spacer()
-                                            Text(String(format: "%.1f%%", proc.cpuPercent))
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(processTab == .cpu ? .primary : .secondary)
-                                                .frame(width: 48, alignment: .trailing)
-                                            Text(MonitorFormat.processMemory(proc.memoryBytes))
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(processTab == .memory ? .primary : .secondary)
-                                                .frame(width: 58, alignment: .trailing)
-                                        }
+                                ForEach(list) { proc in
+                                    HStack {
+                                        Text(proc.name)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(String(format: "%.1f%%", proc.cpuPercent))
+                                            .foregroundStyle(processTab == .cpu ? .primary : .secondary)
+                                            .frame(width: 52, alignment: .trailing)
+                                        Text(MonitorFormat.processMemory(proc.memoryBytes))
+                                            .foregroundStyle(processTab == .memory ? .primary : .secondary)
+                                            .frame(width: 64, alignment: .trailing)
                                     }
+                                    .font(.caption.monospacedDigit())
                                 }
                             }
                         }
                     }
 
-                    // Custom JSON Metrics Card
                     if !state.customCards.isEmpty {
-                        telemetryCard {
+                        card {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Custom Metrics")
-                                    .font(.caption.weight(.semibold))
+                                Text("Custom metrics")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
-                                ForEach(state.customCards) { card in
+                                ForEach(state.customCards) { custom in
                                     HStack {
-                                        Text(card.label)
-                                            .font(.caption)
+                                        Text(custom.label)
                                         Spacer()
-                                        Text(card.value)
-                                            .font(.caption.weight(.medium).monospacedDigit())
+                                        Text(custom.value)
                                             .foregroundStyle(.secondary)
                                     }
+                                    .font(.caption.monospacedDigit())
                                 }
                             }
                         }
                     }
                 }
-                .padding(12)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
-        )
+        .panelSurface()
     }
 
     private func sparkCard(
         title: String,
         value: String,
-        detail: String,
+        detail: String?,
         values: [Double],
         secondaryValues: [Double]? = nil,
         color: Color,
-        secondaryColor: Color = .orange,
+        secondaryColor: Color = MonitorPalette.diskWrite,
         maxValue: Double?
     ) -> some View {
-        telemetryCard {
+        card {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(value)
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .font(.callout.weight(.semibold).monospacedDigit())
                 }
-                Text(detail)
+                Text(detail ?? " ")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 SparklineView(
                     values: values,
@@ -1302,161 +1220,86 @@ private struct SystemTelemetryPopoverView: View {
         }
     }
 
-    private func telemetryCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.75))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-            )
+            .background(.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
     }
 
     private func sensorCell(label: String, value: String) -> some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 2) {
             Text(label)
-                .font(.system(size: 9))
+                .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.caption2.weight(.medium).monospacedDigit())
+                .font(.caption.monospacedDigit())
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-// MARK: - Control Center Section
-
-private struct SystemMonitorControlSection: View {
+private struct SystemMonitorCard: View {
     let module: SystemMonitorModule
     let state: SystemMonitorState
 
     var body: some View {
         let m = state.metrics
-        GroupedSection {
-            HStack(spacing: 0) {
-                metricCell(label: "CPU", value: String(format: "%.0f%%", min(100, max(0, m.cpuUsagePercent))))
-                Divider().frame(height: 28)
-                metricCell(label: "GPU", value: String(format: "%.0f%%", min(100, max(0, m.gpuUsagePercent))))
-                Divider().frame(height: 28)
-                metricCell(label: "RAM", value: String(format: "%.0f%%", m.memoryUsagePercent))
-                if m.hasBattery {
-                    Divider().frame(height: 28)
-                    metricCell(label: m.isCharging ? "Chg" : "Bat", value: "\(m.batteryPercent)%")
-                }
-            }
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-            .onTapGesture {
+        let cpu = String(format: "%.0f%%", min(100, max(0, m.cpuUsagePercent)))
+        let memory = String(format: "%.0f%%", min(100, max(0, m.memoryUsagePercent)))
+        let network = "↓\(MonitorFormat.rateCompact(m.netRxBytesPerSec)) ↑\(MonitorFormat.rateCompact(m.netTxBytesPerSec))"
+
+        ControlCard("System") {
+            Button {
                 module.showTelemetryPopover()
+            } label: {
+                Text("CPU \(cpu) · Memory \(memory) · \(network)")
+                    .font(.callout.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
             }
-
-            if !state.customCards.isEmpty {
-                InsetDivider()
-                ForEach(state.customCards) { card in
-                    SettingsRow(card.label) {
-                        Text(card.value)
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
+            .buttonStyle(.plain)
         }
-    }
-
-    private func metricCell(label: String, value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.callout.weight(.medium).monospacedDigit())
-        }
-        .frame(maxWidth: .infinity)
     }
 }
 
-// MARK: - Settings View
-
 private struct SystemMonitorSettingsView: View {
-    let module: SystemMonitorModule
-    let state: SystemMonitorState
     let configStore: ConfigStore
 
-    private func boolValue(_ key: String, default def: Bool) -> Bool {
-        configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: key)?.boolValue ?? def
-    }
-
-    private func boolBinding(_ key: String, default def: Bool) -> Binding<Bool> {
+    private func binding(_ key: String, default def: Bool) -> Binding<Bool> {
         Binding(
-            get: { boolValue(key, default: def) },
+            get: { configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: key)?.boolValue ?? def },
             set: { configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: key, value: .bool($0)) }
         )
     }
 
-    private var pollInterval: Int {
-        Int(configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds")?.doubleValue ?? 2.0)
-    }
-
-    private var customPath: String {
-        configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "customMetricsPath")?.stringValue ?? "~/.config/rig/metrics.json"
+    private var showsInMenuBar: Bool {
+        configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "showInMenuBar")?.boolValue ?? true
     }
 
     var body: some View {
-        let m = state.metrics
-
-        VStack(alignment: .leading, spacing: 14) {
-            GroupedSection("Menu Bar Widgets") {
-                SettingsRow("Show System Monitor in menu bar", subtitle: "Click the menu bar item anytime to open live sparklines, sensors, battery health, and top processes.") {
-                    Toggle("", isOn: boolBinding("showInMenuBar", default: true))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                if boolValue("showInMenuBar", default: true) {
-                    InsetDivider()
-                    SettingsRow("CPU Percentage") {
-                        Toggle("", isOn: boolBinding("widgetCPU", default: true))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("GPU Percentage") {
-                        Toggle("", isOn: boolBinding("widgetGPU", default: false))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Memory Usage") {
-                        Toggle("", isOn: boolBinding("widgetRAM", default: true))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Network Throughput (↓ / ↑)") {
-                        Toggle("", isOn: boolBinding("widgetNetwork", default: false))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("CPU / GPU Temperature") {
-                        Toggle("", isOn: boolBinding("widgetTemp", default: false))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Battery & Power Watts") {
-                        Toggle("", isOn: boolBinding("widgetBattery", default: false))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Animated CPU Runner Dot", subtitle: "Bounces faster under higher CPU load; pauses automatically during sleep.") {
-                        Toggle("", isOn: boolBinding("showRunner", default: true))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                }
+        Group {
+            Section {
+                SettingsToggle("Show in menu bar", isOn: binding("showInMenuBar", default: true))
             }
 
-            GroupedSection("Sampling & Custom Metrics") {
-                SettingsRow("Polling Interval", subtitle: "Automatically pauses during display and system sleep.") {
-                    Picker("", selection: Binding(
-                        get: { pollInterval },
+            Section("Menu bar shows") {
+                SettingsToggle("CPU", isOn: binding("widgetCPU", default: true))
+                SettingsToggle("GPU", isOn: binding("widgetGPU", default: false))
+                SettingsToggle("Memory", isOn: binding("widgetRAM", default: true))
+                SettingsToggle("Network", isOn: binding("widgetNetwork", default: false))
+                SettingsToggle("Temperature", isOn: binding("widgetTemp", default: false))
+                SettingsToggle("Battery", isOn: binding("widgetBattery", default: false))
+            }
+            .disabled(!showsInMenuBar)
+
+            Section {
+                DisclosureGroup("Advanced") {
+                    Picker("Update interval", selection: Binding(
+                        get: { Int(configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds")?.doubleValue ?? 2.0) },
                         set: { configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds", value: .number(Double($0))) }
                     )) {
                         Text("1 second").tag(1)
@@ -1464,83 +1307,18 @@ private struct SystemMonitorSettingsView: View {
                         Text("3 seconds").tag(3)
                         Text("5 seconds").tag(5)
                     }
-                    .labelsHidden()
-                    .frame(width: 120)
-                }
-                InsetDivider()
-                SettingsRow("Custom metrics JSON", subtitle: customPath) {
-                    Button("Choose") {
-                        let panel = NSOpenPanel()
-                        panel.allowedContentTypes = [.json]
-                        panel.canChooseDirectories = false
-                        if panel.runModal() == .OK, let url = panel.url {
-                            configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "customMetricsPath", value: .string(url.path))
-                        }
-                    }
-                    .controlSize(.small)
-                }
-            }
-
-            GroupedSection("Live Telemetry") {
-                SettingsRow("CPU & GPU") {
-                    Text(String(format: "CPU %.1f%%  •  GPU %.1f%%", m.cpuUsagePercent, m.gpuUsagePercent))
-                        .monospacedDigit()
-                }
-                InsetDivider()
-                SettingsRow("Memory & Swap") {
-                    Text("\(MonitorFormat.bytesGB(m.memoryUsedBytes)) / \(MonitorFormat.bytesGB(m.memoryTotalBytes))  (Swap \(MonitorFormat.bytesGB(m.swapUsedBytes)))")
-                        .font(.callout.monospacedDigit())
-                }
-                InsetDivider()
-                SettingsRow("Disk Storage & I/O") {
-                    Text("\(MonitorFormat.bytesGB(m.diskFreeBytes)) free  •  R \(MonitorFormat.rateCompact(m.diskReadBytesPerSec)) / W \(MonitorFormat.rateCompact(m.diskWriteBytesPerSec))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                InsetDivider()
-                SettingsRow("Network") {
-                    Text("↓ \(MonitorFormat.rateDetailed(m.netRxBytesPerSec))   ↑ \(MonitorFormat.rateDetailed(m.netTxBytesPerSec))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                if m.cpuTemperatureC > 0 || m.fanRPM > 0 || m.systemPowerWatts > 0 {
-                    InsetDivider()
-                    SettingsRow("Hardware Sensors") {
-                        HStack(spacing: 8) {
-                            if m.cpuTemperatureC > 0 {
-                                Text(String(format: "CPU %.0f°C", m.cpuTemperatureC))
-                            }
-                            if m.gpuTemperatureC > 0 {
-                                Text(String(format: "GPU %.0f°C", m.gpuTemperatureC))
-                            }
-                            if m.fanRPM > 0 {
-                                Text("\(m.fanRPM) RPM")
-                            }
-                            if m.systemPowerWatts > 0 {
-                                Text(String(format: "%.1f W", m.systemPowerWatts))
+                    SettingsToggle("CPU runner animation", isOn: binding("showRunner", default: true))
+                        .disabled(!showsInMenuBar)
+                    LabeledContent("Metrics file") {
+                        Button("Choose…") {
+                            let panel = NSOpenPanel()
+                            panel.allowedContentTypes = [.json]
+                            panel.canChooseDirectories = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "customMetricsPath", value: .string(url.path))
                             }
                         }
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
                     }
-                }
-                if m.hasBattery {
-                    InsetDivider()
-                    SettingsRow(
-                        "Battery Health",
-                        subtitle: "Cycles: \(m.batteryCycleCount) • Temp: \(String(format: "%.1f°C", m.batteryTemperatureC))"
-                    ) {
-                        Text(String(format: "%d%%  •  Health %.0f%%  •  %+.1f W", m.batteryPercent, m.batteryHealthPercent, m.batteryWatts))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                InsetDivider()
-                SettingsRow("Telemetry Popover") {
-                    Button("Open Popover") {
-                        module.showTelemetryPopover()
-                    }
-                    .controlSize(.small)
                 }
             }
         }

@@ -84,10 +84,7 @@ public final class WindowSwitcherModule: UtilityModule {
 
     public let id = RigModuleID.windowSwitcher
     public let name = "Window Switcher"
-    public let summary = "AltTab-style window switcher with MRU ordering, search, and quick window actions"
-    public let category: ModuleCategory = .windows
-    public let symbolName = "square.stack.3d.forward.dottedline"
-    public let keywords = ["alttab", "switcher", "windows", "tab", "mru", "thumbnails", "focus"]
+    public let symbolName = "rectangle.stack"
     public let requiredPermissions: Set<SystemPermission> = [.accessibility]
     public let optionalPermissions: Set<SystemPermission> = [.screenRecording]
 
@@ -103,7 +100,7 @@ public final class WindowSwitcherModule: UtilityModule {
                 id: Self.cycleActionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Switch Windows",
+                actionTitle: "Switch windows",
                 usesCarbonEngine: false
             )
         ]
@@ -167,8 +164,6 @@ public final class WindowSwitcherModule: UtilityModule {
         config = store.decodeModuleConfig(WindowSwitcherConfig.self, moduleID: id, default: .defaultValue)
     }
 
-    // MARK: - Live MRU Tracking
-
     private func installWorkspaceObservers() {
         removeWorkspaceObservers()
         let nc = NSWorkspace.shared.notificationCenter
@@ -208,8 +203,6 @@ public final class WindowSwitcherModule: UtilityModule {
         if let obs = terminateObserver { nc.removeObserver(obs); terminateObserver = nil }
     }
 
-    // MARK: - Event Tap Handler (Nonisolated, Zero AppKit)
-
     private nonisolated func handleTapEvent(
         type: CGEventType,
         keyCode: UInt32,
@@ -248,7 +241,6 @@ public final class WindowSwitcherModule: UtilityModule {
 
         guard type == .keyDown else { return .passThrough }
 
-        // Check if this key matches the user-configured cycle shortcut (forward or Shift-reversed).
         enum CycleAction {
             case none
             case begin(sessionID: UInt64, reverse: Bool)
@@ -302,7 +294,6 @@ public final class WindowSwitcherModule: UtilityModule {
         let snapshot = tapState.withLock { $0 }
         guard snapshot.isActive else { return .passThrough }
 
-        // Inside-HUD navigation & actions
         switch keyCode {
         case UInt32(kVK_Escape):
             if snapshot.hasSearchQuery {
@@ -356,7 +347,6 @@ public final class WindowSwitcherModule: UtilityModule {
             return .swallow
 
         default:
-            // Type-to-search filter (swallow all regular keys while HUD is active so nothing leaks)
             if let char = Self.translateSearchChar(keyCode: keyCode) {
                 tapState.withLock { $0.hasSearchQuery = true }
                 Task { @MainActor [weak self] in self?.appendSearchChar(char) }
@@ -378,8 +368,6 @@ public final class WindowSwitcherModule: UtilityModule {
         }
         return String(first)
     }
-
-    // MARK: - Window Discovery & Fast-Tap Safe Presentation
 
     private var filteredWindows: [SwitchableWindow] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -438,7 +426,6 @@ public final class WindowSwitcherModule: UtilityModule {
                     return st
                 }
 
-                // Discard stale async completion if another session started.
                 guard state.sessionID == sessionID else { return }
 
                 let now = CFAbsoluteTimeGetCurrent()
@@ -477,8 +464,6 @@ public final class WindowSwitcherModule: UtilityModule {
                     ? ((steps % count) + count) % count
                     : 0
 
-                // Fast-tap fix: if modifier was ALREADY released before AX finished,
-                // commit immediately without ever presenting the HUD.
                 if !state.isActive {
                     if state.pendingCommitOnLoad {
                         self.tapState.withLock {
@@ -506,7 +491,6 @@ public final class WindowSwitcherModule: UtilityModule {
             return state.isLoaded
         }
         guard wasLoaded, activeSessionID == sessionID else {
-            // Not loaded yet; beginCycle's completion will see pendingCommitOnLoad == true and focus directly.
             return
         }
         dismiss(commit: true)
@@ -547,8 +531,6 @@ public final class WindowSwitcherModule: UtilityModule {
     private var shouldShowThumbnails: Bool {
         config.liveThumbnails && (moduleContext?.permissionCenter.screenRecordingGranted ?? false)
     }
-
-    // MARK: - In-HUD Actions (Close, Quit, Minimize)
 
     private func closeSelectedWindow() {
         let visible = filteredWindows
@@ -670,7 +652,7 @@ public final class WindowSwitcherModule: UtilityModule {
             }
         )
 
-        let headerHeight: CGFloat = searchQuery.isEmpty ? 0 : 38
+        let headerHeight: CGFloat = 38
         let footerHeight: CGFloat = 28
         let width: CGFloat
         let height: CGFloat
@@ -686,8 +668,6 @@ public final class WindowSwitcherModule: UtilityModule {
         panelController.showCentered(content: view, size: NSSize(width: width, height: height))
     }
 
-    // MARK: - Single-Window Focus (No .activateAllWindows)
-
     private func focusWindow(_ item: SwitchableWindow) {
         let now = CFAbsoluteTimeGetCurrent()
         appMRUTimestamps[item.pid] = now
@@ -696,7 +676,6 @@ public final class WindowSwitcherModule: UtilityModule {
         }
 
         if let app = NSRunningApplication(processIdentifier: item.pid) {
-            // Single-window focus: activate without bringing all windows forward.
             app.activate()
         }
 
@@ -716,8 +695,6 @@ public final class WindowSwitcherModule: UtilityModule {
         }
     }
 
-    // MARK: - True MRU Z-Order Enumeration
-
     private nonisolated static func collectWindowsInMRUOrder(
         apps: [(pid: pid_t, name: String)],
         currentSpaceOnly: Bool,
@@ -725,7 +702,6 @@ public final class WindowSwitcherModule: UtilityModule {
         appMRU: [pid_t: CFAbsoluteTime],
         windowMRU: [CGWindowID: CFAbsoluteTime]
     ) -> [RawWindowRecord] {
-        // 1. Live on-screen Z-order from WindowServer (frontmost = rank 0).
         var zOrderByWindowID: [CGWindowID: Int] = [:]
         if let infoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
@@ -844,8 +820,6 @@ public final class WindowSwitcherModule: UtilityModule {
         }
     }
 
-    // MARK: - Optional Live Thumbnails (ScreenCaptureKit, Strictly Gated)
-
     private func startThumbnailCapture(sessionID: UInt64) {
         guard config.liveThumbnails,
               moduleContext?.permissionCenter.screenRecordingGranted == true else {
@@ -909,8 +883,6 @@ public final class WindowSwitcherModule: UtilityModule {
         return result
     }
 
-    // MARK: - Settings View
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(WindowSwitcherSettingsView(context: context))
     }
@@ -929,180 +901,173 @@ private struct WindowSwitcherHUDView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !searchQuery.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(searchQuery)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(windows.count) match\(windows.count == 1 ? "" : "es")")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                Divider()
-            }
-
+            searchField
+            Divider()
             if windows.isEmpty {
                 Text("No matching windows")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(20)
-            } else if showThumbnails {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(Array(windows.enumerated()), id: \.element.id) { idx, win in
-                                Button { onSelect(idx) } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ZStack(alignment: .bottomTrailing) {
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(Color.primary.opacity(0.08))
-                                            if let thumb = win.thumbnail {
-                                                Image(nsImage: thumb)
-                                                    .resizable()
-                                                    .aspectRatio(contentMode: .fill)
-                                                    .clipped()
-                                            } else if let icon = win.appIcon {
-                                                Image(nsImage: icon)
-                                                    .resizable()
-                                                    .frame(width: 40, height: 40)
-                                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            }
-                                            if win.isMinimized {
-                                                Text("Min")
-                                                    .font(.system(size: 9, weight: .semibold))
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 2)
-                                                    .background(.ultraThinMaterial, in: Capsule())
-                                                    .padding(5)
-                                            }
-                                        }
-                                        .frame(width: 156, height: 96)
-                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                                        HStack(spacing: 5) {
-                                            if let icon = win.appIcon {
-                                                Image(nsImage: icon)
-                                                    .resizable()
-                                                    .frame(width: 14, height: 14)
-                                            }
-                                            Text(win.appName)
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(1)
-                                        }
-                                        Text(win.title)
-                                            .font(.caption2)
-                                            .foregroundStyle(idx == selectedIndex ? Color.white.opacity(0.85) : .secondary)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(8)
-                                    .frame(width: 172)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(idx == selectedIndex ? Color.accentColor : Color.clear)
-                                    )
-                                    .foregroundStyle(idx == selectedIndex ? Color.white : Color.primary)
-                                }
-                                .buttonStyle(.plain)
-                                .id(win.id)
-                            }
-                        }
-                        .padding(10)
-                    }
-                    .onAppear {
-                        if let id = selectedID {
-                            proxy.scrollTo(id, anchor: .center)
-                        }
-                    }
-                    .onChange(of: selectedID) { _, newID in
-                        if let newID {
-                            proxy.scrollTo(newID, anchor: .center)
-                        }
-                    }
-                }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(Array(windows.enumerated()), id: \.element.id) { idx, win in
-                                Button { onSelect(idx) } label: {
-                                    HStack(spacing: 10) {
-                                        if let icon = win.appIcon {
-                                            Image(nsImage: icon)
-                                                .resizable()
-                                                .frame(width: 22, height: 22)
-                                                .opacity(win.isMinimized ? 0.55 : 1.0)
-                                        }
-                                        Text(win.title)
-                                            .font(.body)
-                                            .lineLimit(1)
-                                        if win.isMinimized {
-                                            Text("Minimized")
-                                                .font(.caption2)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(
-                                                    (idx == selectedIndex ? Color.white.opacity(0.2) : Color.secondary.opacity(0.15)),
-                                                    in: Capsule()
-                                                )
-                                        }
-                                        Spacer(minLength: 8)
-                                        Text(win.appName)
-                                            .font(.caption)
-                                            .foregroundStyle(idx == selectedIndex ? Color.white.opacity(0.85) : .secondary)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(idx == selectedIndex ? Color.accentColor : Color.clear)
-                                    )
-                                    .foregroundStyle(idx == selectedIndex ? Color.white : Color.primary)
-                                }
-                                .buttonStyle(.plain)
-                                .id(win.id)
-                            }
-                        }
+                windowList
+            }
+            Divider()
+            KeyHintBar([
+                KeyHint("↩", "Switch"),
+                KeyHint("W", "Close"),
+                KeyHint("M", "Minimize"),
+                KeyHint("Q", "Quit")
+            ])
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+        }
+        .panelSurface()
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            if searchQuery.isEmpty {
+                Text("Type to filter windows")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(searchQuery)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .frame(height: 38)
+    }
+
+    private var windowList: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showThumbnails ? .horizontal : .vertical, showsIndicators: false) {
+                if showThumbnails {
+                    LazyHStack(spacing: 10) { rows }
+                        .padding(10)
+                } else {
+                    LazyVStack(spacing: 2) { rows }
                         .padding(8)
-                    }
-                    .onAppear {
-                        if let id = selectedID {
-                            proxy.scrollTo(id, anchor: .center)
-                        }
-                    }
-                    .onChange(of: selectedID) { _, newID in
-                        if let newID {
-                            proxy.scrollTo(newID, anchor: .center)
-                        }
-                    }
                 }
             }
-
-            Divider()
-            HStack(spacing: 12) {
-                Text("↩ Switch")
-                Text("W Close")
-                Text("M Minimize")
-                Text("Q Quit")
-                Spacer()
-                Text("Type to filter • Esc Cancel")
-            }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(height: 27)
+            .onAppear { scroll(proxy) }
+            .onChange(of: selectedID) { _, _ in scroll(proxy) }
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 0.5)
-        )
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        if let selectedID {
+            proxy.scrollTo(selectedID, anchor: .center)
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
+            let isSelected = index == selectedIndex
+            Button { onSelect(index) } label: {
+                Group {
+                    if showThumbnails {
+                        WindowCard(window: window, isSelected: isSelected)
+                    } else {
+                        WindowRow(window: window, isSelected: isSelected)
+                    }
+                }
+                .background(isSelected ? Color.accentColor : Color.clear, in: .rect(cornerRadius: 8, style: .continuous))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+            }
+            .buttonStyle(.plain)
+            .id(window.id)
+        }
+    }
+}
+
+private struct MinimizedIndicator: View {
+    var body: some View {
+        Image(systemName: "arrow.down.right.and.arrow.up.left")
+            .font(.caption2)
+            .accessibilityLabel("Minimized")
+    }
+}
+
+private struct WindowCard: View {
+    let window: SwitchableWindow
+    let isSelected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                Rectangle().fill(.quaternary)
+                if let thumbnail = window.thumbnail {
+                    Image(nsImage: thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .clipped()
+                } else if let icon = window.appIcon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 40, height: 40)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if window.isMinimized {
+                    MinimizedIndicator()
+                        .padding(4)
+                        .background(.regularMaterial, in: .circle)
+                        .padding(5)
+                }
+            }
+            .frame(width: 156, height: 96)
+            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+
+            HStack(spacing: 5) {
+                if let icon = window.appIcon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 14, height: 14)
+                }
+                Text(window.appName)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+            }
+            Text(window.title)
+                .font(.caption2)
+                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                .lineLimit(1)
+        }
+        .padding(8)
+        .frame(width: 172)
+    }
+}
+
+private struct WindowRow: View {
+    let window: SwitchableWindow
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let icon = window.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 22, height: 22)
+            }
+            Text(window.title)
+                .font(.body)
+                .lineLimit(1)
+            if window.isMinimized {
+                MinimizedIndicator()
+            }
+            Spacer(minLength: 8)
+            Text(window.appName)
+                .font(.caption)
+                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
 
@@ -1124,76 +1089,26 @@ private struct WindowSwitcherSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupedSection("Shortcut") {
-                SettingsRow("Switch Windows", subtitle: "Hold modifier to browse; add Shift to cycle backward.") {
-                    KeycapRecorder(
-                        spec: Binding(
-                            get: { context.configStore.hotkey(for: WindowSwitcherModule.cycleActionID) },
-                            set: { context.hotkeyRegistry.updateShortcut($0, for: WindowSwitcherModule.cycleActionID) }
-                        ),
-                        host: context.host,
-                        conflictText: context.hotkeyRegistry.conflictDescription(for: WindowSwitcherModule.cycleActionID)
-                    )
-                }
-            }
-
-            GroupedSection("Window Filtering") {
-                SettingsRow(
-                    "Current Space only",
-                    subtitle: "Limit the switcher to windows visible on the active Space."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.currentSpaceOnly },
-                        set: { enabled in updateConfig { $0.currentSpaceOnly = enabled } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Show minimized windows",
-                    subtitle: "Include minimized windows at the end of the list and unminimize on focus."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.showMinimized },
-                        set: { enabled in updateConfig { $0.showMinimized = enabled } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            GroupedSection("Previews") {
-                SettingsRow(
-                    "Live window thumbnails",
-                    subtitle: "Uses Screen Recording (optional) to render live window previews."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.liveThumbnails },
-                        set: { enabled in
-                            updateConfig { $0.liveThumbnails = enabled }
-                            if enabled && !context.permissionCenter.screenRecordingGranted {
-                                context.permissionCenter.request(.screenRecording)
-                            }
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                if config.liveThumbnails && !context.permissionCenter.screenRecordingGranted {
-                    InsetDivider()
-                    SettingsRow("Screen Recording is required for live thumbnails") {
-                        HStack(spacing: 8) {
-                            Button("Grant Permission") {
-                                context.permissionCenter.request(.screenRecording)
-                            }
-                            Button("Relaunch Rig") {
-                                context.permissionCenter.relaunchApplication()
-                            }
-                        }
+        Section {
+            SettingsToggle("Show windows from current Space only", isOn: Binding(
+                get: { config.currentSpaceOnly },
+                set: { enabled in updateConfig { $0.currentSpaceOnly = enabled } }
+            ))
+            SettingsToggle("Include minimized windows", isOn: Binding(
+                get: { config.showMinimized },
+                set: { enabled in updateConfig { $0.showMinimized = enabled } }
+            ))
+            SettingsToggle("Show window previews", isOn: Binding(
+                get: { config.liveThumbnails },
+                set: { enabled in
+                    updateConfig { $0.liveThumbnails = enabled }
+                    if enabled && !context.permissionCenter.screenRecordingGranted {
+                        context.permissionCenter.request(.screenRecording)
                     }
                 }
+            ))
+            if config.liveThumbnails && !context.permissionCenter.screenRecordingGranted {
+                PermissionNotice(.screenRecording, center: context.permissionCenter)
             }
         }
     }

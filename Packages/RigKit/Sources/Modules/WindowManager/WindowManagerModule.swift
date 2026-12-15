@@ -39,31 +39,31 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .topLeftQuarter: return "Top-Left Quarter"
-        case .topRightQuarter: return "Top-Right Quarter"
-        case .bottomLeftQuarter: return "Bottom-Left Quarter"
-        case .bottomRightQuarter: return "Bottom-Right Quarter"
-        case .leftThird: return "Left Third"
-        case .centerThird: return "Center Third"
-        case .rightThird: return "Right Third"
-        case .leftTwoThirds: return "Left Two-Thirds"
-        case .rightTwoThirds: return "Right Two-Thirds"
-        case .topLeftSixth: return "Top-Left Sixth"
-        case .topCenterSixth: return "Top-Center Sixth"
-        case .topRightSixth: return "Top-Right Sixth"
-        case .bottomLeftSixth: return "Bottom-Left Sixth"
-        case .bottomCenterSixth: return "Bottom-Center Sixth"
-        case .bottomRightSixth: return "Bottom-Right Sixth"
+        case .leftHalf: return "Left half"
+        case .rightHalf: return "Right half"
+        case .topHalf: return "Top half"
+        case .bottomHalf: return "Bottom half"
+        case .topLeftQuarter: return "Top-left quarter"
+        case .topRightQuarter: return "Top-right quarter"
+        case .bottomLeftQuarter: return "Bottom-left quarter"
+        case .bottomRightQuarter: return "Bottom-right quarter"
+        case .leftThird: return "Left third"
+        case .centerThird: return "Center third"
+        case .rightThird: return "Right third"
+        case .leftTwoThirds: return "Left two-thirds"
+        case .rightTwoThirds: return "Right two-thirds"
+        case .topLeftSixth: return "Top-left sixth"
+        case .topCenterSixth: return "Top-center sixth"
+        case .topRightSixth: return "Top-right sixth"
+        case .bottomLeftSixth: return "Bottom-left sixth"
+        case .bottomCenterSixth: return "Bottom-center sixth"
+        case .bottomRightSixth: return "Bottom-right sixth"
         case .maximize: return "Maximize"
-        case .almostMaximize: return "Almost Maximize"
+        case .almostMaximize: return "Almost maximize"
         case .center: return "Center"
         case .restore: return "Restore"
-        case .nextDisplay: return "Next Display"
-        case .previousDisplay: return "Previous Display"
+        case .nextDisplay: return "Next display"
+        case .previousDisplay: return "Previous display"
         }
     }
 
@@ -221,11 +221,8 @@ private struct DragCaptureSnapshot: Sendable {
 @Observable
 public final class WindowManagerModule: UtilityModule {
     public let id = RigModuleID.windowManager
-    public let name = "Window Manager"
-    public let summary = "Snap windows to halves, thirds, quarters, sixths, and saved workspace layouts"
-    public let category: ModuleCategory = .windows
-    public let symbolName = "macwindow.on.rectangle"
-    public let keywords = ["snap", "tile", "rectangle", "halves", "thirds", "quarters", "sixths", "layout", "workspace", "display"]
+    public let name = "Window Snapping"
+    public let symbolName = "rectangle.split.2x1"
     public let requiredPermissions: Set<SystemPermission> = [.accessibility]
 
     private static let layoutHotkeyIDs = [
@@ -260,7 +257,7 @@ public final class WindowManagerModule: UtilityModule {
                 id: actionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Restore Workspace Layout \(idx + 1)",
+                actionTitle: "Restore layout \(idx + 1)",
                 usesCarbonEngine: true
             ))
         }
@@ -336,8 +333,6 @@ public final class WindowManagerModule: UtilityModule {
         store.encodeModuleConfig(updated, moduleID: id)
     }
 
-    // MARK: - Termination Pruning
-
     private func installTerminationObserver() {
         removeTerminationObserver()
         appTerminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -379,8 +374,6 @@ public final class WindowManagerModule: UtilityModule {
         }
     }
 
-    // MARK: - Window Snapping
-
     public func perform(_ action: WindowSnapAction, targetScreen: NSScreen? = nil) {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return }
@@ -398,7 +391,6 @@ public final class WindowManagerModule: UtilityModule {
             screens.firstIndex(where: { $0 == target })
         }
 
-        // Never call AXUIElement off main thread for Rig's own process.
         if frontApp.processIdentifier == getpid() {
             snapOwnWindow(
                 action: action,
@@ -719,8 +711,6 @@ public final class WindowManagerModule: UtilityModule {
         }
     }
 
-    // MARK: - AX Helpers (with AXEnhancedUserInterface Workaround)
-
     private nonisolated static func withEnhancedUISuspended(appElement: AXUIElement, body: () -> Void) {
         let attr = "AXEnhancedUserInterface" as CFString
         var enhancedRef: CFTypeRef?
@@ -765,7 +755,6 @@ public final class WindowManagerModule: UtilityModule {
         if let sizeVal = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeVal)
         }
-        // Second position pass resolves apps that clamp position until resized.
         if let posVal = AXValueCreate(.cgPoint, &origin) {
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
         }
@@ -820,8 +809,6 @@ public final class WindowManagerModule: UtilityModule {
         }
         return bestIndex
     }
-
-    // MARK: - Saved Workspace Layouts
 
     public func captureWorkspaceLayout(named rawName: String, store: ConfigStore) {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1002,8 +989,6 @@ public final class WindowManagerModule: UtilityModule {
         saveConfig(updated, to: store)
     }
 
-    // MARK: - Throttled Drag-to-Edge Snap (9 Zones, Titlebar-Verified)
-
     private func installDragMonitors() {
         guard dragMonitor == nil else { return }
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
@@ -1067,8 +1052,6 @@ public final class WindowManagerModule: UtilityModule {
             var wid: CGWindowID = kCGNullWindowID
             let key: UInt32 = RigAXGetWindowID(winEl, &wid) ? wid : UInt32(bitPattern: pid)
 
-            // Verify the click originated in the titlebar/chrome region (or Ctrl+Cmd window drag)
-            // and NOT inside a text editor / web content selection area.
             let inHorizontal = mouseAX.x >= frame.minX && mouseAX.x <= frame.maxX
             let titlebarBand = min(72, max(44, frame.height * 0.14))
             let inTopChrome = inHorizontal && mouseAX.y >= frame.minY - 2 && mouseAX.y <= frame.minY + titlebarBand
@@ -1108,7 +1091,7 @@ public final class WindowManagerModule: UtilityModule {
 
     private func handleMouseDrag() {
         let now = CFAbsoluteTimeGetCurrent()
-        guard now - lastDragCheckTime >= 0.06 else { return } // >= 60ms throttle
+        guard now - lastDragCheckTime >= 0.06 else { return }
         lastDragCheckTime = now
 
         let loc = NSEvent.mouseLocation
@@ -1144,7 +1127,6 @@ public final class WindowManagerModule: UtilityModule {
                     let sizeDeltaW = abs(current.width - snapshot.startFrame.width)
                     let sizeDeltaH = abs(current.height - snapshot.startFrame.height)
 
-                    // Window must actually be moving (not resizing and not text-selecting).
                     if moved > 6 && sizeDeltaW < 2 && sizeDeltaH < 2 {
                         Task { @MainActor [weak self] in
                             self?.isDraggingWindow = true
@@ -1188,7 +1170,6 @@ public final class WindowManagerModule: UtilityModule {
         }
     }
 
-    /// 9+ drag zones: 4 corners (quarters), left/right half, top maximize, and bottom thirds (left/center/right).
     private static func detectEdgeSnapZone(cursorAppKit loc: NSPoint, screenVisibleFrame frame: NSRect) -> WindowSnapAction? {
         let edgeThreshold: CGFloat = 14
         let cornerZone: CGFloat = 76
@@ -1198,7 +1179,6 @@ public final class WindowManagerModule: UtilityModule {
         let nearTop = loc.y >= frame.maxY - edgeThreshold
         let nearBottom = loc.y <= frame.minY + edgeThreshold
 
-        // 4 corners
         if (nearLeft && loc.y >= frame.maxY - cornerZone) || (nearTop && loc.x <= frame.minX + cornerZone) {
             return .topLeftQuarter
         }
@@ -1212,14 +1192,11 @@ public final class WindowManagerModule: UtilityModule {
             return .bottomRightQuarter
         }
 
-        // Left / Right Halves
         if nearLeft { return .leftHalf }
         if nearRight { return .rightHalf }
 
-        // Top Maximize
         if nearTop { return .maximize }
 
-        // Bottom edge: Left Third / Center Third / Right Third
         if nearBottom {
             let relX = (loc.x - frame.minX) / max(1, frame.width)
             if relX < 1.0 / 3.0 {
@@ -1264,7 +1241,7 @@ public final class WindowManagerModule: UtilityModule {
             box.layer?.borderWidth = 2
 
             let label = NSTextField(labelWithString: action.title)
-            label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            label.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
             label.textColor = .white
             label.alignment = .center
             label.wantsLayer = true
@@ -1296,8 +1273,6 @@ public final class WindowManagerModule: UtilityModule {
         previewWindow?.orderOut(nil)
     }
 
-    // MARK: - Settings View
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(WindowManagerSettingsView(module: self, context: context))
     }
@@ -1307,7 +1282,8 @@ private struct WindowManagerSettingsView: View {
     let module: WindowManagerModule
     let context: ModuleContext
 
-    @State private var newLayoutName: String = ""
+    @State private var isNamingLayout = false
+    @State private var newLayoutName = ""
 
     private var config: WindowManagerConfig {
         context.configStore.decodeModuleConfig(
@@ -1323,177 +1299,67 @@ private struct WindowManagerSettingsView: View {
         context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.windowManager)
     }
 
-    private var runningApps: [(bundleID: String, name: String)] {
-        let excluded = Set(config.excludedBundleIDs)
-        var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular,
-                  let bid = app.bundleIdentifier,
-                  bid != Bundle.main.bundleIdentifier,
-                  !excluded.contains(bid),
-                  seen.insert(bid).inserted else {
-                return nil
-            }
-            return (bid, app.localizedName ?? bid)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupedSection("Behavior") {
-                SettingsRow(
-                    "Snap when dragging windows to screen edges",
-                    subtitle: "9 zones across corners, sides, top maximize, and bottom thirds."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.snapOnDrag },
-                        set: { enabled in updateConfig { $0.snapOnDrag = enabled } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Repeated hotkey cycling",
-                    subtitle: "Press Left or Right Half again to cycle 1/2 → 2/3 → 1/3."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.repeatedHotkeyCycling },
-                        set: { enabled in updateConfig { $0.repeatedHotkeyCycling = enabled } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow("Window gap") {
-                    HStack(spacing: 10) {
-                        Slider(
-                            value: Binding(
-                                get: { config.gap },
-                                set: { val in updateConfig { $0.gap = val.rounded() } }
-                            ),
-                            in: 0...24,
-                            step: 2
-                        )
-                        .frame(width: 120)
-                        Text("\(Int(config.gap)) px")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 38, alignment: .trailing)
-                    }
-                }
-            }
-
-            GroupedSection("Workspace Layouts") {
-                SettingsRow("Save current arrangement", subtitle: "Captures visible windows as relative screen ratios.") {
-                    HStack(spacing: 8) {
-                        TextField("Layout name", text: $newLayoutName)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 140)
-                        Button("Capture") {
-                            module.captureWorkspaceLayout(named: newLayoutName, store: context.configStore)
-                            newLayoutName = ""
-                        }
-                    }
-                }
-
-                ForEach(Array(config.savedLayouts.enumerated()), id: \.element.id) { idx, preset in
-                    InsetDivider()
-                    SettingsRow(
-                        preset.name,
-                        subtitle: "\(preset.windows.count) window\(preset.windows.count == 1 ? "" : "s")"
-                            + (idx < 3 ? " • Hotkey Slot \(idx + 1)" : "")
-                    ) {
-                        HStack(spacing: 8) {
-                            if idx < 3 {
-                                let actionID = "windowManager.layout\(idx + 1)"
-                                KeycapRecorder(
-                                    spec: Binding(
-                                        get: { context.configStore.hotkey(for: actionID) },
-                                        set: { context.hotkeyRegistry.updateShortcut($0, for: actionID) }
-                                    ),
-                                    host: context.host,
-                                    conflictText: context.hotkeyRegistry.conflictDescription(for: actionID)
-                                )
-                            }
-                            Button("Restore") {
-                                module.restoreWorkspaceLayout(preset)
-                            }
-                            Button(role: .destructive) {
-                                module.deleteWorkspaceLayout(id: preset.id, store: context.configStore)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
-
-            GroupedSection("Excluded Apps") {
-                SettingsRow("Ignore snapping for selected apps") {
-                    HStack(spacing: 8) {
-                        Menu("Add Running App") {
-                            if runningApps.isEmpty {
-                                Text("No eligible apps")
-                            } else {
-                                ForEach(runningApps, id: \.bundleID) { app in
-                                    Button(app.name) {
-                                        module.addExcludedBundleID(app.bundleID, store: context.configStore)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(width: 140)
-                    }
-                }
-
-                ForEach(config.excludedBundleIDs, id: \.self) { bundleID in
-                    InsetDivider()
-                    SettingsRow(bundleID) {
-                        Button("Remove") {
-                            module.removeExcludedBundleID(bundleID, store: context.configStore)
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            shortcutGroup("Halves, Maximize & Displays", actions: [
-                .leftHalf, .rightHalf, .topHalf, .bottomHalf,
-                .maximize, .almostMaximize, .center, .restore,
-                .nextDisplay, .previousDisplay
-            ])
-
-            shortcutGroup("Quarters & Thirds", actions: [
-                .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
-                .leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds
-            ])
-
-            shortcutGroup("Sixths", actions: [
-                .topLeftSixth, .topCenterSixth, .topRightSixth,
-                .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth
-            ])
-        }
-    }
-
-    private func shortcutGroup(_ title: String, actions: [WindowSnapAction]) -> some View {
-        GroupedSection(title) {
-            ForEach(Array(actions.enumerated()), id: \.element.rawValue) { idx, action in
-                if idx > 0 { InsetDivider() }
-                SettingsRow(action.title) {
-                    KeycapRecorder(
-                        spec: Binding(
-                            get: { context.configStore.hotkey(for: action.rawValue) },
-                            set: { context.hotkeyRegistry.updateShortcut($0, for: action.rawValue) }
+        Section {
+            SettingsToggle("Snap when dragging to screen edges", isOn: Binding(
+                get: { config.snapOnDrag },
+                set: { enabled in updateConfig { $0.snapOnDrag = enabled } }
+            ))
+            SettingsToggle("Repeat half shortcut to cycle sizes", isOn: Binding(
+                get: { config.repeatedHotkeyCycling },
+                set: { enabled in updateConfig { $0.repeatedHotkeyCycling = enabled } }
+            ))
+            LabeledContent("Gap between windows") {
+                HStack(spacing: 10) {
+                    Slider(
+                        value: Binding(
+                            get: { config.gap },
+                            set: { value in updateConfig { $0.gap = value.rounded() } }
                         ),
-                        host: context.host,
-                        conflictText: context.hotkeyRegistry.conflictDescription(for: action.rawValue)
+                        in: 0...24,
+                        step: 2
                     )
+                    .frame(width: 140)
+                    Text("\(Int(config.gap)) pt")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
                 }
             }
+        }
+
+        Section("Layouts") {
+            ForEach(config.savedLayouts) { preset in
+                HStack {
+                    Text(preset.name)
+                    Spacer()
+                    Button("Restore") {
+                        module.restoreWorkspaceLayout(preset)
+                    }
+                    RemoveButton {
+                        module.deleteWorkspaceLayout(id: preset.id, store: context.configStore)
+                    }
+                }
+            }
+            Button("Save Current Layout…") {
+                newLayoutName = ""
+                isNamingLayout = true
+            }
+            .alert("Save Layout", isPresented: $isNamingLayout) {
+                TextField("Name", text: $newLayoutName)
+                Button("Save") {
+                    module.captureWorkspaceLayout(named: newLayoutName, store: context.configStore)
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+
+        Section("Don't snap") {
+            AppListEditor(
+                config.excludedBundleIDs.map { AppReference(bundleID: $0) },
+                onAdd: { module.addExcludedBundleID($0.bundleID, store: context.configStore) },
+                onRemove: { module.removeExcludedBundleID($0.bundleID, store: context.configStore) }
+            )
         }
     }
 }

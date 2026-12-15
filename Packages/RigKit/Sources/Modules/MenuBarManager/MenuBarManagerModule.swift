@@ -19,14 +19,6 @@ public struct MenuBarExtraItem: Identifiable, Hashable, Sendable {
     public let isHidden: Bool
     public let isBehindNotch: Bool
 
-    public var displayTitle: String {
-        let trimmed = windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.caseInsensitiveCompare(ownerName) == .orderedSame || trimmed.hasPrefix("Item-") {
-            return ownerName
-        }
-        return "\(ownerName) — \(trimmed)"
-    }
-
     public var subtitle: String? {
         let trimmed = windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.caseInsensitiveCompare(ownerName) == .orderedSame || trimmed.hasPrefix("Item-") {
@@ -40,13 +32,11 @@ public struct MenuBarExtraItem: Identifiable, Hashable, Sendable {
 @Observable
 public final class MenuBarState {
     public var isCollapsed: Bool = false
-    public var dividerOrderWarning: String?
     public var isDividerPositionedCorrectly: Bool = true
     public var isSearchBarOpen: Bool = false
     public var items: [MenuBarExtraItem] = []
     public var searchQuery: String = ""
     public var selectedIndex: Int = 0
-    public var lastActivationMessage: String?
 
     public var filteredItems: [MenuBarExtraItem] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -65,15 +55,11 @@ public final class MenuBarManagerModule: UtilityModule {
     public static let searchActionID = "menuBar.search"
 
     public let id = RigModuleID.menuBar
-    public let name = "Menu Bar Manager"
-    public let summary = "Hide icons around the MacBook notch, reveal on hover or scroll, and search every menu bar extra"
-    public let category: ModuleCategory = .systemAndBar
+    public let name = "Menu Bar"
     public let symbolName = "menubar.rectangle"
-    public let keywords = ["menu bar", "notch", "ice", "thaw", "hide", "icons", "search", "divider"]
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.accessibility, .screenRecording]
     public let supportsControlCenter = true
-    public let defaultControlCenterPinned = true
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -88,14 +74,14 @@ public final class MenuBarManagerModule: UtilityModule {
                 id: Self.toggleActionID,
                 moduleID: RigModuleID.menuBar,
                 moduleName: name,
-                actionTitle: "Toggle Hidden Icons",
+                actionTitle: "Hide or show icons",
                 usesCarbonEngine: true
             ),
             HotkeyDescriptor(
                 id: Self.searchActionID,
                 moduleID: RigModuleID.menuBar,
                 moduleName: name,
-                actionTitle: "Open Menu Bar Search",
+                actionTitle: "Search menu bar",
                 usesCarbonEngine: true
             )
         ]
@@ -142,7 +128,7 @@ public final class MenuBarManagerModule: UtilityModule {
             button.target = self
             button.action = #selector(toggleStatusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "Left-click: Hide/Show icons • Right-click: Menu Bar Search"
+            button.toolTip = "Hide or show icons"
         }
         self.toggleItem = toggle
 
@@ -150,9 +136,9 @@ public final class MenuBarManagerModule: UtilityModule {
         divider.autosaveName = "ai.minocorp.rig.menubar.divider"
         if let button = divider.button {
             button.title = "│"
-            button.font = NSFont.systemFont(ofSize: 13, weight: .light)
+            button.font = NSFont.menuBarFont(ofSize: 0)
             button.isEnabled = false
-            button.toolTip = "⌘-drag to the left of the chevron to choose hidden icons"
+            button.toolTip = "Drag icons left of here to hide them"
         }
         self.dividerItem = divider
 
@@ -168,8 +154,6 @@ public final class MenuBarManagerModule: UtilityModule {
 
         reconfigurePointerMonitors()
 
-        // Allow WindowServer one brief beat to lay out the new NSStatusItem windows
-        // before running the Divider Position Guard and restoring persisted collapsed state.
         let desiredCollapsed = persistedCollapsed
         startupRestoreTask?.cancel()
         startupRestoreTask = Task { @MainActor [weak self] in
@@ -222,7 +206,6 @@ public final class MenuBarManagerModule: UtilityModule {
         }
 
         if previousAutoCollapse != autoCollapseSeconds {
-            // Reschedule or cancel auto-collapse timer cleanly whenever interval changes.
             autoCollapseTimer?.invalidate()
             autoCollapseTimer = nil
             if !state.isCollapsed && !state.isSearchBarOpen && autoCollapseSeconds > 0 {
@@ -247,8 +230,6 @@ public final class MenuBarManagerModule: UtilityModule {
         setCollapsed(!state.isCollapsed, scheduleAutoCollapse: true, interactive: true)
     }
 
-    // MARK: - Divider Position Guard & Collapse State
-
     @discardableResult
     public func recheckDividerOrder() -> Bool {
         guard let toggleWindow = toggleItem?.button?.window,
@@ -259,20 +240,12 @@ public final class MenuBarManagerModule: UtilityModule {
         let toggleFrame = toggleWindow.frame
         let dividerFrame = dividerWindow.frame
 
-        // Wait if WindowServer hasn't placed them yet
         guard toggleFrame.width > 0, dividerFrame.width > 0 else {
             return true
         }
 
-        // Only compare X coordinates when they sit on the same display;
-        // when collapsed, divider expands leftwards so dividerFrame.minX is still < toggleFrame.minX.
         let isValid = dividerFrame.minX < toggleFrame.minX
         state.isDividerPositionedCorrectly = isValid
-        if isValid {
-            state.dividerOrderWarning = nil
-        } else {
-            state.dividerOrderWarning = "The │ divider is to the right of the chevron. Hold ⌘ and drag │ to the left of the chevron so Rig never hides its own controls."
-        }
         return isValid
     }
 
@@ -286,7 +259,6 @@ public final class MenuBarManagerModule: UtilityModule {
         autoCollapseTimer = nil
 
         if collapsed {
-            // Divider Position Guard: verify divider sits strictly left of toggle before expanding to 10_000pt.
             if !recheckDividerOrder() {
                 state.isCollapsed = false
                 dividerItem?.length = Self.expandedDividerLength
@@ -294,8 +266,7 @@ public final class MenuBarManagerModule: UtilityModule {
                 if interactive {
                     HUDController.shared.show(
                         symbol: "exclamationmark.triangle.fill",
-                        title: "Move │ Divider Left",
-                        subtitle: "⌘-drag │ left of the chevron",
+                        title: "Move the divider left",
                         duration: 2.2
                     )
                 }
@@ -337,8 +308,6 @@ public final class MenuBarManagerModule: UtilityModule {
             }
         }
     }
-
-    // MARK: - Hover & Scroll Reveal Monitors
 
     private func reconfigurePointerMonitors() {
         removePointerMonitors()
@@ -431,8 +400,6 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    // MARK: - Secondary Dropdown Bar (Ice Bar) & Menu Bar Item Search
-
     public func toggleSearchBar() {
         if searchPanelController.isVisible {
             hideSearchBar()
@@ -447,7 +414,6 @@ public final class MenuBarManagerModule: UtilityModule {
 
         state.searchQuery = ""
         state.selectedIndex = 0
-        state.lastActivationMessage = nil
         refreshMenuBarItems()
         state.isSearchBarOpen = true
 
@@ -490,7 +456,6 @@ public final class MenuBarManagerModule: UtilityModule {
         let primaryScreen = NSScreen.screens.first
         let primaryHeight = primaryScreen?.frame.height ?? 900
 
-        // Compute notch horizontal range in CG coordinates if present on the active/main screen
         var notchMinX: CGFloat?
         var notchMaxX: CGFloat?
         if let screen = NSScreen.main,
@@ -525,7 +490,6 @@ public final class MenuBarManagerModule: UtilityModule {
                 continue
             }
 
-            // Exclude oversized spacers or zero-sized helper windows
             guard bounds.width >= 6, bounds.width <= 420, bounds.height >= 8, bounds.height <= 48 else {
                 continue
             }
@@ -538,18 +502,15 @@ public final class MenuBarManagerModule: UtilityModule {
             let ownerName = ownerNameRaw.isEmpty ? (app?.localizedName ?? "Unknown") : ownerNameRaw
             let windowTitle = (info[kCGWindowName as String] as? String) ?? ""
 
-            // Exclude non-interactive system chrome windows in status layer
             if ownerName == "Window Server" || ownerName == "Dock" {
                 continue
             }
-            // Exclude Rig's own invisible spacer if windowNumber lookup missed it
             if pid == myPID && bounds.width > 500 {
                 continue
             }
 
             let isOnScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
 
-            // Determine whether item is currently hidden (collapsed off-screen / left of divider) or covered by notch
             let isBehindNotch: Bool = {
                 guard let nMin = notchMinX, let nMax = notchMaxX else { return false }
                 let itemMidX = bounds.midX
@@ -563,7 +524,6 @@ public final class MenuBarManagerModule: UtilityModule {
                 return false
             }()
 
-            // Check top-of-screen plausibility (CG y=0 is top of primary screen)
             let isPlausibleMenuBarY = bounds.origin.y >= -48 && bounds.origin.y <= primaryHeight
             guard isPlausibleMenuBarY else { continue }
 
@@ -580,7 +540,6 @@ public final class MenuBarManagerModule: UtilityModule {
             ))
         }
 
-        // Sort visually: hidden/notch items first or strictly by screen X left-to-right
         results.sort { lhs, rhs in
             if abs(lhs.bounds.origin.x - rhs.bounds.origin.x) > 1 {
                 return lhs.bounds.origin.x < rhs.bounds.origin.x
@@ -608,12 +567,10 @@ public final class MenuBarManagerModule: UtilityModule {
     public func activateItem(_ item: MenuBarExtraItem) {
         hideSearchBar()
 
-        // 1. Primary path: Accessibility AXPress on owning app's AXExtrasMenuBar children
         if AXIsProcessTrusted(), performAXPress(for: item) {
             return
         }
 
-        // 2. Fallback: temporarily reveal if collapsed, re-query live window bounds, and synthesize click
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.state.isCollapsed || item.isHidden {
@@ -634,7 +591,6 @@ public final class MenuBarManagerModule: UtilityModule {
                     duration: 2.2
                 )
             } else {
-                // Retry AXPress once after revealing
                 if !self.performAXPress(for: item) {
                     HUDController.shared.show(
                         symbol: "menubar.rectangle",
@@ -677,7 +633,6 @@ public final class MenuBarManagerModule: UtilityModule {
     private func bestMatchingAXChild(from children: [AXUIElement], for item: MenuBarExtraItem) -> AXUIElement? {
         let wantedTitle = item.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // First try title / description match if the window has a meaningful title
         if !wantedTitle.isEmpty && !wantedTitle.hasPrefix("Item-") {
             for child in children {
                 let title = axStringAttribute(child, kAXTitleAttribute)
@@ -691,7 +646,6 @@ public final class MenuBarManagerModule: UtilityModule {
             }
         }
 
-        // Next match by closest screen X position
         var best: AXUIElement?
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for child in children {
@@ -752,51 +706,35 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(MenuBarSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(MenuBarControlSection(module: self, state: state))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [ControlCenterItem(id: "menuBar") {
+            MenuBarControlTile(module: self, state: state)
+        }]
     }
 }
 
-// MARK: - Control Center Section
-
-private struct MenuBarControlSection: View {
+private struct MenuBarControlTile: View {
     let module: MenuBarManagerModule
     let state: MenuBarState
 
     var body: some View {
-        GroupedSection {
-            SettingsRow(
-                "Menu Bar Icons",
-                subtitle: state.dividerOrderWarning != nil
-                    ? "Move │ divider left of chevron"
-                    : (state.isCollapsed ? "Hidden" : "Visible")
-            ) {
-                HStack(spacing: 6) {
-                    Button {
-                        module.openSearchBar()
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .controlSize(.small)
-                    .help("Search Menu Bar Items")
-
-                    Button(state.isCollapsed ? "Show" : "Hide") {
-                        module.setCollapsed(!state.isCollapsed, scheduleAutoCollapse: true, interactive: true)
-                    }
-                    .controlSize(.small)
-                }
+        ControlTile(
+            "Menu Bar",
+            status: state.isCollapsed ? "Hidden" : "Shown",
+            symbolName: "menubar.rectangle",
+            isOn: state.isCollapsed,
+            action: { module.setCollapsed(!state.isCollapsed, scheduleAutoCollapse: true, interactive: true) }
+        ) {
+            Button("Search Menu Bar…") {
+                module.openSearchBar()
             }
         }
     }
 }
-
-// MARK: - Settings View
 
 private struct MenuBarSettingsView: View {
     let module: MenuBarManagerModule
@@ -818,150 +756,41 @@ private struct MenuBarSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let warning = state.dividerOrderWarning {
-                GroupedSection {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Divider Position Guard Active")
-                                .font(.callout.weight(.semibold))
-                            Text(warning)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Recheck") {
-                            module.recheckDividerOrder()
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(12)
+        Section {
+            if !state.isDividerPositionedCorrectly {
+                SettingsNotice("Move the divider to the left of the arrow", actionTitle: "Check Again") {
+                    module.recheckDividerOrder()
                 }
             }
-
-            GroupedSection("Menu Bar Organization") {
-                SettingsRow(
-                    "Hidden Icons",
-                    subtitle: "Hold ⌘ and drag the │ divider to the left of the chevron to choose which icons hide."
-                ) {
-                    HStack(spacing: 8) {
-                        StatusBadge(
-                            state.isDividerPositionedCorrectly ? (state.isCollapsed ? "Hidden" : "Visible") : "Misordered",
-                            color: state.isDividerPositionedCorrectly ? (state.isCollapsed ? .blue : .green) : .orange
-                        )
-                        Button(state.isCollapsed ? "Show Icons" : "Hide Icons") {
-                            module.setCollapsed(!state.isCollapsed, scheduleAutoCollapse: false, interactive: true)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Secondary Bar & Search",
-                    subtitle: "Browse and click hidden or notch-covered menu bar icons from a floating glass bar."
-                ) {
-                    Button("Open Search Bar") {
-                        module.openSearchBar()
-                    }
-                    .controlSize(.small)
-                }
-                InsetDivider()
-                SettingsRow("Auto-collapse after revealing") {
-                    Picker("", selection: Binding(
-                        get: { autoCollapse },
-                        set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds", value: .number(Double($0))) }
-                    )) {
-                        Text("Manual").tag(0)
-                        Text("5 seconds").tag(5)
-                        Text("10 seconds").tag(10)
-                        Text("20 seconds").tag(20)
-                        Text("30 seconds").tag(30)
-                    }
-                    .labelsHidden()
-                    .frame(width: 130)
-                }
+            Picker("Hide icons", selection: Binding(
+                get: { autoCollapse },
+                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds", value: .number(Double($0))) }
+            )) {
+                Text("Manually").tag(0)
+                Text("After 5 seconds").tag(5)
+                Text("After 10 seconds").tag(10)
+                Text("After 20 seconds").tag(20)
+                Text("After 30 seconds").tag(30)
             }
-
-            GroupedSection("Reveal Triggers") {
-                SettingsRow(
-                    "Hover over menu bar to reveal",
-                    subtitle: "Automatically shows hidden icons when your cursor rests on the menu bar."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { hoverReveal },
-                        set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "hoverReveal", value: .bool($0)) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Scroll on menu bar to toggle",
-                    subtitle: "Scroll over the menu bar strip to reveal or hide icons."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { scrollReveal },
-                        set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
+            SettingsToggle("Show when pointer is over the menu bar", isOn: Binding(
+                get: { hoverReveal },
+                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "hoverReveal", value: .bool($0)) }
+            ))
+            SettingsToggle("Show when scrolling over the menu bar", isOn: Binding(
+                get: { scrollReveal },
+                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
+            ))
+            if !context.permissionCenter.accessibilityGranted {
+                PermissionNotice(.accessibility, center: context.permissionCenter)
             }
-
-            GroupedSection("Shortcuts") {
-                hotkeyRow(title: "Toggle Hidden Icons", actionID: MenuBarManagerModule.toggleActionID)
-                InsetDivider()
-                hotkeyRow(title: "Open Menu Bar Search", actionID: MenuBarManagerModule.searchActionID)
-            }
-
-            GroupedSection("System & Permissions") {
-                SettingsRow(
-                    "Accessibility (Optional)",
-                    subtitle: "Allows clicking hidden or MacBook notch-covered icons directly via Menu Bar Search."
-                ) {
-                    if context.permissionCenter.accessibilityGranted {
-                        StatusBadge("Granted", color: .green)
-                    } else {
-                        Button("Grant") {
-                            context.permissionCenter.request(.accessibility)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-                InsetDivider()
-                SettingsRow("macOS Menu Bar Settings", subtitle: "Permanently disable unused system icons in System Settings.") {
-                    Button("Open") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .controlSize(.small)
-                }
-            }
+        } footer: {
+            Text("Hold ⌘ and drag icons to the left of the divider to hide them.")
         }
         .onAppear {
             module.recheckDividerOrder()
         }
     }
-
-    private func hotkeyRow(title: String, actionID: String) -> some View {
-        SettingsRow(title) {
-            KeycapRecorder(
-                spec: Binding(
-                    get: { configStore.hotkey(for: actionID) },
-                    set: { context.hotkeyRegistry.updateShortcut($0, for: actionID) }
-                ),
-                host: context.host,
-                conflictText: context.hotkeyRegistry.conflictDescription(for: actionID)
-            )
-        }
-    }
 }
-
-// MARK: - Secondary Dropdown Bar (Ice Bar) & Menu Bar Search View
 
 private struct MenuBarSearchBarView: View {
     let module: MenuBarManagerModule
@@ -972,15 +801,13 @@ private struct MenuBarSearchBarView: View {
         let filtered = state.filteredItems
 
         VStack(spacing: 0) {
-            // Search & Quick Action Header
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                TextField("Search menu bar items...", text: $state.searchQuery)
+                TextField("Search Menu Bar", text: $state.searchQuery)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
+                    .font(.body)
                     .focused($searchFocused)
                     .onSubmit {
                         activateSelected(from: filtered)
@@ -998,57 +825,18 @@ private struct MenuBarSearchBarView: View {
                     }
                     .buttonStyle(.plain)
                 }
-
-                Divider()
-                    .frame(height: 16)
-
-                Button {
-                    module.refreshMenuBarItems()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .help("Refresh Menu Bar Items")
-
-                Button(state.isCollapsed ? "Show Bar" : "Hide Bar") {
-                    module.setCollapsed(!state.isCollapsed, scheduleAutoCollapse: true, interactive: true)
-                    module.refreshMenuBarItems()
-                }
-                .controlSize(.small)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             Divider()
 
-            // Ice Bar Visual Icon Strip (Hidden & Notch items highlighted)
-            if !filtered.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
-                            iceBarChip(item: item, isSelected: index == state.selectedIndex)
-                                .onTapGesture {
-                                    state.selectedIndex = index
-                                    module.activateItem(item)
-                                }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
-                .background(Color.primary.opacity(0.03))
-
-                Divider()
-            }
-
-            // Detailed Searchable List
             if filtered.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "menubar.rectangle")
-                        .font(.system(size: 24))
+                        .font(.title)
                         .foregroundStyle(.tertiary)
-                    Text(state.items.isEmpty ? "No active menu bar extras detected" : "No matching menu bar items")
+                    Text(state.items.isEmpty ? "No menu bar items" : "No matches")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -1079,32 +867,16 @@ private struct MenuBarSearchBarView: View {
                 }
             }
 
-            Divider()
-
-            // Footer
-            HStack {
-                Text("\(filtered.count) item\(filtered.count == 1 ? "" : "s")")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                if !AXIsProcessTrusted() {
-                    Text("• Enable Accessibility to click hidden/notch items")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                Spacer()
-                Text("↑↓ Navigate   ↩ Click   Esc Close")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            KeyHintBar([
+                KeyHint("↑↓", "Navigate"),
+                KeyHint("↩", "Click"),
+                KeyHint("Esc", "Close")
+            ])
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
-        )
+        .panelSurface()
         .onAppear {
             searchFocused = true
         }
@@ -1128,37 +900,6 @@ private struct MenuBarSearchBarView: View {
         }
     }
 
-    private func iceBarChip(item: MenuBarExtraItem, isSelected: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(nsImage: module.icon(for: item))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
-            Text(item.ownerName)
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-            if item.isBehindNotch {
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 5, height: 5)
-            } else if item.isHidden {
-                Circle()
-                    .fill(Color.blue)
-                    .frame(width: 5, height: 5)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor.opacity(0.7) : Color.clear, lineWidth: 1)
-        )
-    }
-
     private func itemRow(item: MenuBarExtraItem, isSelected: Bool) -> some View {
         HStack(spacing: 10) {
             Image(nsImage: module.icon(for: item))
@@ -1168,11 +909,11 @@ private struct MenuBarSearchBarView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.ownerName)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body)
                     .lineLimit(1)
                 if let sub = item.subtitle {
                     Text(sub)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -1181,21 +922,18 @@ private struct MenuBarSearchBarView: View {
             Spacer()
 
             if item.isBehindNotch {
-                StatusBadge("Notch", color: .orange)
+                Text("Notch")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if item.isHidden {
-                StatusBadge("Hidden", color: .blue)
+                Text("Hidden")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
-            Text("x:\(Int(item.bounds.origin.x))")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
-        )
+        .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear, in: .rect(cornerRadius: 8))
     }
 
     private func activateSelected(from filtered: [MenuBarExtraItem]) {

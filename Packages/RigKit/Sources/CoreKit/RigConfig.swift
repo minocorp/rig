@@ -71,7 +71,7 @@ public enum JSONValue: Codable, Equatable, Sendable {
 
 public struct HotkeySpec: Codable, Hashable, Sendable {
     public var keyCode: UInt32
-    public var modifiers: [String] // "control", "option", "shift", "command"
+    public var modifiers: [String]
 
     public init(keyCode: UInt32, modifiers: [String]) {
         self.keyCode = keyCode
