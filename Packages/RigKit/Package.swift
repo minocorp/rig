@@ -66,6 +66,14 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "CoreKitTests",
+            dependencies: ["CoreKit"],
+            path: "Tests/CoreKitTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
             name: "ModulesTests",
             dependencies: ["Modules"],
             path: "Tests/ModulesTests",

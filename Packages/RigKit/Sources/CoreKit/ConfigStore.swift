@@ -283,7 +283,7 @@ public final class ConfigStore {
         return migrateIfNeeded(decoded)
     }
 
-    private static func migrateIfNeeded(_ input: RigConfig) -> RigConfig {
+    nonisolated static func migrateIfNeeded(_ input: RigConfig) -> RigConfig {
         var cfg = input
         if cfg.schemaVersion < 2 {
             if let idx = cfg.enabledModules.firstIndex(of: "quickToggles") {
@@ -292,8 +292,22 @@ public final class ConfigStore {
             if let legacyToggles = cfg.modules.removeValue(forKey: "quickToggles") {
                 cfg.modules[RigModuleID.macosTweaks] = legacyToggles
             }
-            cfg.schemaVersion = RigConfig.currentSchemaVersion
         }
+        if cfg.schemaVersion < 3 {
+            // 2.2.0 turned these off for new installs because macOS has its own versions:
+            // drag-to-tile, and ⌥⌘C "Copy as Pathname" (⇧⌘C opens the Computer window).
+            // Keep the old defaults for everyone who installed Rig before that.
+            pinIfMissing(&cfg, moduleID: RigModuleID.windowManager, key: "snapOnDrag", value: .bool(true))
+            pinIfMissing(&cfg, moduleID: RigModuleID.macosTweaks, key: "finderCopyPathEnabled", value: .bool(true))
+        }
+        cfg.schemaVersion = max(cfg.schemaVersion, RigConfig.currentSchemaVersion)
         return cfg
+    }
+
+    private nonisolated static func pinIfMissing(_ cfg: inout RigConfig, moduleID: String, key: String, value: JSONValue) {
+        var dict = cfg.modules[moduleID] ?? [:]
+        guard dict[key] == nil else { return }
+        dict[key] = value
+        cfg.modules[moduleID] = dict
     }
 }

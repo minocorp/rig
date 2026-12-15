@@ -41,7 +41,7 @@ private struct MacOSTweaksConfig: Codable, Equatable, Sendable {
         finderCutMoveEnabled: true,
         finderReturnOpensEnabled: false,
         finderDeleteToTrashEnabled: false,
-        finderCopyPathEnabled: true,
+        finderCopyPathEnabled: false,
         quitOnLastWindowBundleIDs: [],
         hideDesktopIcons: false
     )
@@ -53,7 +53,7 @@ private struct MacOSTweaksConfig: Codable, Equatable, Sendable {
         finderCutMoveEnabled: Bool = true,
         finderReturnOpensEnabled: Bool = false,
         finderDeleteToTrashEnabled: Bool = false,
-        finderCopyPathEnabled: Bool = true,
+        finderCopyPathEnabled: Bool = false,
         quitOnLastWindowBundleIDs: [String] = [],
         hideDesktopIcons: Bool = false
     ) {
@@ -76,7 +76,7 @@ private struct MacOSTweaksConfig: Codable, Equatable, Sendable {
         self.finderCutMoveEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderCutMoveEnabled) ?? true
         self.finderReturnOpensEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderReturnOpensEnabled) ?? false
         self.finderDeleteToTrashEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderDeleteToTrashEnabled) ?? false
-        self.finderCopyPathEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderCopyPathEnabled) ?? true
+        self.finderCopyPathEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderCopyPathEnabled) ?? false
         self.quitOnLastWindowBundleIDs = try c.decodeIfPresent([String].self, forKey: .quitOnLastWindowBundleIDs) ?? []
         self.hideDesktopIcons = try c.decodeIfPresent(Bool.self, forKey: .hideDesktopIcons) ?? false
     }
@@ -99,7 +99,7 @@ private struct TweaksTapState: Sendable {
     var finderCutMove: Bool = true
     var finderReturnOpens: Bool = false
     var finderDeleteToTrash: Bool = false
-    var finderCopyPath: Bool = true
+    var finderCopyPath: Bool = false
     var pendingFinderCut: Bool = false
 
     var cleanLockActive: Bool = false
