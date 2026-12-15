@@ -3,7 +3,7 @@
 Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래서 판정 기준을 점검한 맥 한 대가 아니라 **Rig를 설치할 수 있는 모든 사용자**에 둡니다.
 
 - **설치 가능 범위**
-  - cask 조건은 `depends_on macos: ">= :tahoe"`이고 아키텍처 제한이 없습니다.
+  - cask 조건은 `depends_on macos: ">= :tahoe"`입니다. 2.1.0까지는 아키텍처 제한이 없었고, 2.2.0부터 `depends_on arch: :arm64`를 붙입니다.
   - 2.1.0까지는 universal(x86_64 + arm64)로 배포했습니다. **다음 릴리스부터는 Apple Silicon 전용입니다(§6, 결정됨).** 이 보고서의 지원 대상은 Apple Silicon + macOS 26.0 이상입니다.
 - **점검 환경이 대표하지 못하는 것**
   - 점검한 맥은 macOS 27.3, Apple Silicon 노트북, 외장 모니터 없음, 계정 1개입니다. 또 기존 권한을 이미 받은 상태입니다.
@@ -23,6 +23,25 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
   - [외부]: 리서치 에이전트 보고, 다시 확인하지 않음
   - [판단]: 제 판단
 
+## 2.2.0 반영 현황 (2026-12-15)
+
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| P0-0 MenuBarManager 26·27 수정 | 반영 (PR #5) | V15–V33, 릴리스 시험 빌드 V36·V38 |
+| P0-1 27.3 "모든 앱" 권한 확인 | 반영 (PR #6). 일부 앱만 허용한 상태의 안내 화면은 VM에서 재현하지 못함 | V39–V41 |
+| 27.3 "다른 앱을 제어 중" 표시기 안내 | 반영. 접힌 동안 이 표시도 숨는다는 문구를 앱 표시 설정 아래에 붙임 | V28, V38 |
+| P1-7 `snapOnDrag`, `finderCopyPathEnabled` 기본값 off | 반영. 기존 설정 파일은 schemaVersion 3으로 올리면서 이전 값 true를 적어 둠 | V35, `ConfigMigrationTests` |
+| P1-7 `interceptBrightnessKeys` | 보류. 외장 모니터 밝기 키가 DisplayControl의 주 기능이고, 27.3에서 이 탭 때문에 표시기가 뜨는지 확인하지 못함(외장 모니터 없음) | — |
+| Intel 지원 종료 (§6) | 반영. arm64 전용 빌드, 릴리스 전에 `lipo`와 appcast `hardwareRequirements`를 검사 | §6 |
+| P1-2 클립보드 권한 | 할 일 없음. 27.3 VM에서 새로 설치한 Rig가 요청 없이 기록함 | V37 |
+| P1-3 `expandedInterfaceDelegate` | 보류. 27 SDK에만 있어 CI·릴리스(SDK 26.5)로 빌드할 수 없음. 지금 방식이 27.2·27.3 VM에서 동작함 | V32, V38 |
+| P1-4 "Allow in the Menu Bar" 감지 | 보류. 재현 없이 넣지 않음 | — |
+| P1-5 이벤트 탭 상태 | 보류. 탭은 이미 `tapDisabledByTimeout`·`tapDisabledByUserInput`에서 다시 켜짐(`EventTapEngine.swift:141`). "이벤트가 오지 않는" 사례는 재현하지 못함 | — |
+| P1-6 화면 기록 요청 횟수 | 보류. Rig에서 측정한 적 없음 | — |
+| InputControl CJK 전환 | 보류. 서드파티 입력기 없이는 재현할 수 없음 | — |
+| `linearPointer` 제거 | 보류. 마이그레이션 설계는 §5 | — |
+| Control Center 컨트롤, Drop Shelf | 다음 작업 | §8 |
+
 ## 0. 이전 판(같은 날) 대비 바뀐 판정
 
 | 항목 | 이전 | 지금 | 이유 |
@@ -32,21 +51,21 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
 | InputControl `linearPointer` | 제거 | **제거하되 마이그레이션 필수** | 이 기능은 네이티브 토글과 다른 전역 키를 씁니다(Rig: `com.apple.mouse.linear` + scaling -1, 네이티브: `HIDUseLinearScalingMouseAcceleration` [로컬]). 그냥 빼면 사용자의 포인터 설정이 바뀐 채 남고, 되돌릴 UI도 없어집니다. |
 | Intel | 다루지 않음 | **지원 종료 (결정됨)** | universal로 배포되지만 SMC와 DDC 코드는 Apple Silicon 전용이고, Intel CI도 없습니다. 기존 Intel 설치본은 Sparkle이 자동으로 막습니다(§6). |
 | P0-1 영향 범위 | 전체 | **27.3에서 새로 권한을 주는 사용자** | TidBITS에 따르면 기존 권한은 그대로 유지됩니다. |
-| Clipboard P1-2 | 이 맥에서 동작하므로 P1 | **P1 유지, 새로 설치한 계정에서 검증 필요** | 이 맥의 결과는 이미 권한을 받은 상태라 일반화할 수 없습니다. |
+| Clipboard P1-2 | 이 맥에서 동작하므로 P1 | **할 일 없음** | 27.3 VM에 새로 설치한 Rig가 권한 요청 없이 다른 프로세스의 복사를 기록했습니다(V37). |
 
 ## 1. 결론
 
 | 모듈 | 판정 | 영향받는 사용자 | 핵심 근거 |
 |---|---|---|---|
-| MenuBarManager | **유지 + 26·27 각각 수정 (구현함)** | 26: 목록·클릭이 틀림 [VM]. 27: 목록·숨기기 모두 안 됨 [VM] | 26에는 네이티브 대체가 없습니다. 27은 메뉴바가 창 하나로 바뀌어 목록이 0개이고 [로컬], 길이 방식 숨기기도 막혔습니다 [외부·재확인]. Hidden Bar(MIT)의 27 방식을 참고해 다시 만듭니다(P0-0). |
-| MacOSTweaks | 유지 + 기본값 조정 | 신규 사용자, 그리고 이 설정을 바꾼 적 없는 기존 사용자 | 경로 복사 리맵이 기본으로 켜져 있어 Finder의 ⇧⌘C(컴퓨터로 이동)를 덮어씁니다. 기본값을 off로 바꿉니다. |
+| MenuBarManager | **유지 + 26·27 각각 수정 (2.2.0 반영)** | 26: 목록·클릭이 틀림 [VM]. 27: 목록·숨기기 모두 안 됨 [VM] | 26에는 네이티브 대체가 없습니다. 27은 메뉴바가 창 하나로 바뀌어 목록이 0개이고 [로컬], 길이 방식 숨기기도 막혔습니다 [외부·재확인]. Hidden Bar(MIT)의 27 방식을 참고해 다시 만듭니다(P0-0). |
+| MacOSTweaks | 유지 + 기본값 조정 (2.2.0 반영) | 신규 사용자, 그리고 이 설정을 바꾼 적 없는 기존 사용자 | 경로 복사 리맵이 기본으로 켜져 있어 Finder의 ⇧⌘C(컴퓨터로 이동)를 덮어씁니다. 기본값을 off로 바꿉니다. |
 | InputControl | 유지 + 수정 | CJK 입력기 사용자, 27 사용자 | 앱별 입력 소스 전환이 실패합니다 [외부·재확인]. `linearPointer`는 네이티브 "Pointer acceleration"과 기능이 겹치므로(쓰는 키는 다름) 마이그레이션 후 제거합니다. |
 | ScreenCapture | 유지, 고유 기능에 집중 | — | 시스템 오디오 녹음은 27에서만 네이티브입니다 [문서·재확인]. 26 사용자에게는 Rig 녹화가 여전히 필요합니다. |
-| WindowManager | 유지 + 기본값 조정 | 신규 사용자, 그리고 이 설정을 바꾼 적 없는 기존 사용자 | `snapOnDrag` 기본값 true가 15+의 네이티브 드래그 타일링과 겹칩니다. |
+| WindowManager | 유지 + 기본값 조정 (2.2.0 반영) | 신규 사용자, 그리고 이 설정을 바꾼 적 없는 기존 사용자 | `snapOnDrag` 기본값 true가 15+의 네이티브 드래그 타일링과 겹칩니다. |
 | WindowSwitcher | 유지 + 수정 | 썸네일을 쓰는 사용자 | 스크린샷마다 TCC 요청이 3번씩 갑니다 [외부·재확인, AltTab #6025]. |
-| Clipboard | 유지 + 보강 | 27.3 사용자 | "Paste from Other Apps" 패널이 있습니다 [로컬]. 새로 설치한 계정에서는 아직 검증하지 못했습니다. |
+| Clipboard | 유지 + 자동 붙여넣기 권한 확인 (2.2.0 반영) | 27.3 사용자 | "Paste from Other Apps" 패널이 있지만 새로 설치한 Rig도 요청 없이 기록합니다 [VM V37]. 자동 붙여넣기는 붙여넣을 앱에 대한 권한을 확인합니다(P0-1). |
 | AudioControl | 유지 | 26.0 사용자 주의 | 네이티브에 없는 기능입니다. Tahoe 탭 버그 때문에 26.1+를 권장한다는 보고가 있습니다 [외부]. |
-| DisplayControl | 유지 + 기본값 조정 | 외장 모니터 사용자, M4/M5, 27.3 | DDC는 네이티브에 없습니다. HiDPI 3360×1890 제한이 있습니다 [외부·재확인]. `interceptBrightnessKeys` 기본값이 true라 27.3에서 표시기가 뜹니다. |
+| DisplayControl | 유지 (기본값 조정 보류) | 외장 모니터 사용자, M4/M5, 27.3 | DDC는 네이티브에 없습니다. HiDPI 3360×1890 제한이 있습니다 [외부·재확인]. `interceptBrightnessKeys` 기본값이 true라 27.3에서 표시기가 뜹니다. |
 | KeepAwake | 유지 + 컨트롤로 재포장 | 노트북(덮개 닫기) | 네이티브는 "전원 연결 시 잠자기 방지"뿐입니다 [로컬]. |
 | SystemMonitor | 유지 | M1–M4, M6 | SMC 키가 칩마다 다르고, 이 맥 외의 칩은 미측정입니다. |
 | AppUninstaller | 유지 + 보강 | — | 잔여 파일 정리는 네이티브에 없습니다. |
@@ -77,7 +96,7 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
 |---|---|---|
 | **macOS 26.x** | 시스템 오디오 녹음 없음, 오버플로 « 없음, 권한 이름은 "Accessibility". 충전 제한은 26.4+ [문서·재확인]. 상태 아이템은 Control Center 소유 창 [VM 26.6.2] | 녹화 기능과 메뉴바 관리는 이 구간에서 네이티브 대체가 없음. MenuBarManager는 목록·클릭을 각 앱의 AX로 바꿈 |
 | **macOS 27.0–27.2** | 메뉴바가 창 하나로 렌더링 [외부, 27.3에서는 로컬]. 권한 이름은 "Device Control and Data Access" [외부] | MenuBarManager 27용 엔진(AX 목록 + 시험 모드 API 숨기기, VM 27.2 검증), 권한 이름 분기 |
-| **macOS 27.3+** | 손쉬운 사용이 "System & App Protection Override"와 "Accessibility"로 분리되고 앱별로 허용. 제어 중에는 메뉴바에 투명성 표시기가 뜸. 기존 권한은 유지 [외부·재확인]. "Paste from Other Apps" 패널 [로컬] | P0-1, P1-2. 온보딩 문구 수정 |
+| **macOS 27.3+** | 손쉬운 사용이 "System & App Protection Override"와 "Accessibility"로 분리되고 앱별로 허용. 제어 중에는 메뉴바에 투명성 표시기가 뜸. 기존 권한은 유지 [외부·재확인]. "Paste from Other Apps" 패널 [로컬] | P0-1 (2.2.0 반영). P1-2는 할 일 없음(V37) |
 | **Intel** | 다음 릴리스부터 지원 종료. 2.1.0에 머묾 | §6 |
 | **데스크톱 맥** (배터리·내장 디스플레이 없음) | KeepAwake의 배터리·덮개 옵션은 해당 없음. 내장 디스플레이 밝기 없음 | 해당 없는 옵션 숨기기 [판단] |
 | **외장 모니터 사용자** | M1과 보급형 M2 mini의 HDMI, DisplayLink에서는 DDC 불가(소프트웨어 디밍만 가능) [외부]. M4/M5는 4K HiDPI 제한 [외부·재확인] | 소프트웨어 대체 경로 유지, 가상 디스플레이 기능 유지 |
@@ -101,7 +120,7 @@ macOS 26에는 메뉴바 아이콘을 숨겼다가 다시 꺼내는 기능이 �
 | `MenuBarClientCore` 시험 모드 API | 없음 (V14) | **동작함** (V4–V8). 허용한 앱만 남습니다. 해제하거나 프로세스가 죽으면 돌아옵니다. API를 부르는 쪽에는 권한이 필요 없습니다. 다만 **허용 목록은 /Applications 안의 앱에만 적용됩니다**. Rig가 `~/Downloads`에서 실행되면 허용했는데도 Rig 자신의 아이콘이 숨겨집니다(V22) |
 | 접힌 상태의 부작용 | 해당 없음 | Hidden Bar는 접힌 동안 시계를 눌러도 알림 센터가 열리지 않는다고 보고합니다(#410). VM은 알림 센터 패널을 그리지 않아 이것을 확인하지 못했습니다(V21). MenuBarAgent가 다시 떠도 숨김은 유지됩니다(V19). 제어 센터는 열립니다(V20) |
 
-**구현** (워크트리, 커밋 안 함)
+**구현** (PR #5로 머지)
 - **목록·검색·클릭 (26·27 공통)**: CGWindowList 대신 실행 중인 각 앱의 `kAXExtrasMenuBarAttribute`를 읽습니다(`MenuBarAccess.swift`). 앱마다 AX 응답 제한 시간을 0.25초로 두어 멈춘 앱이 있어도 목록이 막히지 않습니다. 누르기 결과가 `kAXErrorCannotComplete`여도 메뉴는 열리므로 성공으로 봅니다(V3, V13). 숨겨진 아이템은 먼저 펼친 뒤 누릅니다(V12).
 - **숨기기 방식 선택** (`MenuBarHidingMethod`)
   - 26: 지금의 구분자 길이 방식을 그대로 씁니다.
@@ -126,12 +145,12 @@ macOS 26에는 메뉴바 아이콘을 숨겼다가 다시 꺼내는 기능이 �
   - `swift build`, `swift test`(새 `ModulesTests` 8개), Rig.app `xcodebuild`, CI의 UI 규칙 검사를 통과했습니다.
   - 26.6.2와 27.2 VM에서 Debug 빌드로 확인했습니다(V15–V25). 접기·펼치기, 검색 목록의 실제 앱 이름, "Hidden" 표시, 숨긴 아이템을 클릭하면 펼친 뒤 메뉴가 열리는 것, 시계 클릭과 녹음 시작 시 펼치기, /Applications 밖 실행 안내까지 봤습니다.
   - 최종 빌드는 새 26.6.2와 27.2 VM에서 다시 확인했습니다(V31–V33). 실제 숨김, 목록, 숨긴 행·제어 센터 행·시계 행 클릭을 봤습니다.
-  - 빌드는 Xcode 27.3로만 했습니다. CI와 릴리스는 Xcode 26.6을 쓰므로, 새 Swift 6 격리 코드가 그 컴파일러에서 통과하는지는 PR을 올려 CI가 돌아야 압니다.
+  - CI(Xcode 26.6)와 릴리스 시험 빌드도 통과했습니다. 서명·공증한 시험 빌드로 26.6.2와 27.3 VM에서 다시 확인했습니다(V34–V38).
 - **27.3** (27.2 VM을 업데이트해 확인, V27–V30)
-  - 시험 모드 API는 27.3에서도 허용하지 않은 앱을 숨깁니다(V28). Rig는 27.3에서 "모든 앱" 확인, 목록, 접기·펼치기 전환까지 동작했습니다. 다만 이 배치에서는 구분자 왼쪽에 앱이 없어서, Rig를 통해 실제로 숨는 것은 27.3에서 보지 못했습니다(V29).
-  - 접힌 동안에는 27.3에 새로 생긴 "다른 앱을 제어 중" 표시도 숨겨집니다. 시스템 아이템 번호로 남길 수 없습니다. 마이크 캡슐과 같은 종류의 제약이라 설정 안내에 적을 만한 내용입니다. Rig 자신도 목록을 읽을 때 이 표시에 잡힙니다. 이는 손쉬운 사용 API를 쓰는 모든 앱에 해당합니다.
+  - 시험 모드 API는 27.3에서도 허용하지 않은 앱을 숨깁니다(V28). Rig는 27.3에서 "모든 앱" 확인, 목록, 접기·펼치기 전환까지 동작했습니다. 다만 이 배치에서는 구분자 왼쪽에 앱이 없어서, Rig를 통해 실제로 숨는 것은 27.3에서 보지 못했습니다(V29). 릴리스 시험 빌드로 다시 확인했습니다(V38).
+  - 접힌 동안에는 27.3에 새로 생긴 "다른 앱을 제어 중" 표시도 숨겨집니다. 시스템 아이템 번호로 남길 수 없습니다. 마이크 캡슐과 같은 종류의 제약이라 2.2.0에서 앱 표시 설정 아래 안내 문구에 적었습니다(27.3 이상에서만 보임). Rig 자신도 목록을 읽을 때 이 표시에 잡힙니다. 이는 손쉬운 사용 API를 쓰는 모든 앱에 해당합니다.
 - **남은 확인**
-  - 27.3에서 "모든 앱" 대신 앱별로만 허용했을 때의 안내 흐름은 확인하지 못했습니다. TCC.db를 직접 고쳐서는 그 상태가 재현되지 않았습니다(V30). System Settings에서 직접 바꿔 봐야 합니다.
+  - 27.3에서 "모든 앱" 대신 앱별로만 허용했을 때의 안내 흐름은 확인하지 못했습니다. TCC.db를 직접 고쳐서는 그 상태가 재현되지 않았고(V30, V41), VM은 권한 요청 창을 아예 띄우지 않습니다(V39). 실제 맥에서 System Settings로 바꿔 봐야 합니다.
   - 노치가 있는 화면, 아이콘이 가득 차 « 안으로 들어간 경우, 여러 모니터는 확인하지 못했습니다.
   - 실제 사용자가 키보드로 검색 창에 입력하는 흐름도 보지 못했습니다. VM에서는 합성 키 입력이 검색 창에 들어가지 않아 클릭으로만 확인했습니다. 이 부분은 이번에 바꾸지 않았습니다.
 
@@ -152,6 +171,13 @@ macOS 26에는 메뉴바 아이콘을 숨겼다가 다시 꺼내는 기능이 �
   - 권한 이름을 버전별로 표기합니다(26 / 27.0–27.2 / 27.3+).
   - 메뉴바 표시기가 뜬다는 점을 권한 요청 시점에 설명합니다.
   - 테스트는 새 계정에서 합니다. 이 맥은 기존 권한이 유지된 상태라 문제가 재현되지 않습니다.
+- **상태 (2.2.0 반영, PR #6)**
+  - `PermissionCenter`는 27.3+에서 "모든 앱" 권한으로 판단합니다(`RigAXIsTrustedForAllApplications`). 27.3 상수는 `dlsym`으로 찾으므로 SDK 26.5 빌드에서도 동작합니다(V39). 27.2 이하는 `AXIsProcessTrusted` 그대로입니다.
+  - 일부 앱만 허용된 상태(`AXIsProcessTrusted`는 참, "모든 앱"은 거짓)는 따로 구분합니다. 설정의 권한 화면에 "모든 앱을 허용하라"는 안내와 System Settings 버튼을 보여 주고, 모듈 안내도 "Needs Accessibility access to all apps"로 바뀝니다. 이 상태에서는 "업데이트 뒤 권한이 깨졌다" 안내를 띄우지 않습니다.
+  - 권한 요청은 27.3+에서 "모든 앱" 대상으로 보냅니다. 버튼은 27.3에서 이름이 바뀐 "System & App Protection Override" 목록을 엽니다(V39).
+  - 클립보드 자동 붙여넣기는 붙여넣을 앱의 번들 ID로 확인합니다.
+  - Input Monitoring을 `… || ax`로 계산하는 부분은 그대로 둡니다. 이제 `ax`가 "모든 앱" 기준이라 오판하지 않습니다.
+  - 하지 않은 것: 권한 이름의 버전별 표기(버튼이 맞는 화면을 바로 열기 때문), 요청 시점의 표시기 설명.
 
 ### P1-2. 클립보드 접근 권한 ("Paste from Other Apps", 27.3)
 - **근거**
@@ -162,9 +188,11 @@ macOS 26에는 메뉴바 아이콘을 숨겼다가 다시 꺼내는 기능이 �
 - **조치**
   - `accessBehavior`를 읽고, 값이 ask나 alwaysDeny이면 안내와 딥링크를 띄웁니다.
   - 새로 설치한 27.3 계정에서 기록이 쌓이는지 확인합니다.
+- **상태**: 할 일 없음. 27.3 VM에 새로 설치한 Rig가 권한 요청 없이 `pbcopy`로 복사한 글을 기록했습니다(V37). Apple이 기본값을 바꾸면 다시 봅니다.
 
 ### P1-3. 상태 아이템 `expandedInterfaceDelegate` (27.0, SDK 문서)
 - `StatusBarController.swift:29-31`의 target/action 토글을 27 이상에서는 delegate 방식으로 바꿉니다. 26은 기존 방식을 유지합니다.
+- **상태**: 보류. 27 SDK에만 있는 API라 CI·릴리스(Xcode 26.6, SDK 26.5)로 빌드되지 않습니다. 지금 방식은 27.2·27.3 VM에서 동작했습니다. CI를 Xcode 27로 옮길 때 다시 봅니다.
 
 ### P1-4. 26+ "Allow in the Menu Bar"
 - 사용자가 Rig 아이콘을 꺼 둔 상태를 감지하고 설정으로 안내합니다. Stats #3120과 #3535가 같은 사례입니다 [외부].
@@ -172,6 +200,7 @@ macOS 26에는 메뉴바 아이콘을 숨겼다가 다시 꺼내는 기능이 �
 ### P1-5. 이벤트 탭 상태 확인
 - 27에서는 탭 생성이 성공해도 이벤트가 오지 않을 수 있습니다 [외부].
 - `CGPreflightListenEventAccess()`를 확인하고 실제 이벤트 수신도 확인합니다.
+- **상태**: 보류. 탭은 이미 `tapDisabledByTimeout`·`tapDisabledByUserInput`을 받으면 다시 켜집니다(`EventTapEngine.swift:141`). 이벤트가 오지 않는 경우는 재현하지 못했습니다.
 
 ### P1-6. 화면 기록 권한 재확인
 - AltTab #6025(26.6.2)에서 스크린샷 446장에 TCC 요청 1350건이 측정됐습니다. Apple DTS 답변은 "clearly a bug"이고 FB24757092로 접수됐습니다 [외부·재확인].
@@ -186,6 +215,12 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
 | WindowManager `snapOnDrag` (`:171`) | true | false | 15+ 네이티브 "Drag windows to left or right edge of screen to tile"과 이중 스냅 |
 | MacOSTweaks `finderCopyPathEnabled` | true | false | Finder 기본 ⇧⌘C를 덮어씀 [문서·재확인: support.apple.com/102650 "Shift-Command-C: Open the Computer window"]. 네이티브 ⌥⌘C "Copy as Pathname"이 있음 [로컬 27.3, 26 문서 미확인] |
 | DisplayControl `interceptBrightnessKeys` | true | 27.3+에서 false | 27.3 키보드 감시 표시기. BetterDisplay도 기본값을 "Limited Access"로 바꿈 [외부] |
+
+**상태 (2.2.0)**
+- `snapOnDrag`와 `finderCopyPathEnabled`는 기본값을 false로 바꿨습니다.
+  - `RigConfig.currentSchemaVersion`을 3으로 올렸습니다. `ConfigStore.migrateIfNeeded`는 schemaVersion 3 미만인 기존 설정 파일에 두 키가 없으면 true를 적습니다. 그래서 기존 사용자는 동작이 바뀌지 않고, 새로 설치한 사용자만 off로 시작합니다.
+  - `CoreKitTests/ConfigMigrationTests` 6개로 확인했습니다. 26.6.2와 27.3 VM에서도 2.1.0 형식 설정이 schemaVersion 3과 두 키 true로 저장되는 것을 봤습니다(V35).
+- `interceptBrightnessKeys`는 보류합니다. 외장 모니터 밝기 키가 DisplayControl의 주 기능입니다. 또 27.3에서 이 탭 때문에 표시기가 뜨는지 확인하지 못했습니다(외장 모니터 없음).
 
 ## 5. 모듈별 상세
 
@@ -300,20 +335,25 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
 
 | 위치 | 변경 |
 |---|---|
-| `project.yml` `settings.base` | `ARCHS: arm64` 추가 후 Xcode 프로젝트 재생성. 앱, XPC 워커, 헬퍼에 모두 적용됨 |
-| `Packaging/rig.rb` (+ 탭 저장소) | `depends_on arch: :arm64` |
-| release.yml | 변경 없음. 확인 단계로 `lipo -archs`가 `arm64`인지, `appcast.xml`에 `hardwareRequirements`가 들어갔는지 검사하는 줄을 추가하면 안전함 [판단] |
+| `project.yml` `settings.base` | `ARCHS: arm64`. xcodegen이 없어 `Rig.xcodeproj`의 프로젝트 설정 두 곳에도 같은 값을 넣음. 앱, XPC 워커, 헬퍼에 모두 적용됨 (반영) |
+| `Packaging/rig.rb` | `depends_on arch: :arm64`. 릴리스 뒤 버전을 올리는 PR에서 함께 바꿈. 별도 탭 저장소는 없음 |
+| release.yml | 반영. `appcast.xml`을 만든 뒤 앱·XPC 워커·헬퍼의 `lipo -archs`가 정확히 `arm64`인지, 이번 버전 항목이 하나이고 `hardwareRequirements`에 arm64가 있는지 검사함. 실패하면 게시하지 않음. `dry_run` 입력으로 게시 없이 서명·공증한 DMG와 appcast를 아티팩트로 받을 수 있음 |
 | 릴리스 노트, 웹사이트 | "Apple Silicon 필요, 2.1.0이 마지막 Intel 지원 버전" |
 | 코드 | 정리할 Intel 전용 분기가 없음(`x86_64`, `arch(` 검색 결과 0건) |
 
+**시험 릴리스로 확인 (dry run, 같은 날)**
+- `release.yml`을 `dry_run`으로 v2.2.0 이름으로 돌렸습니다. 공증이 통과했고, 검사 단계가 "appcast.xml item 2.2.0: hardwareRequirements=arm64"를 출력했습니다.
+- 받은 appcast에는 2.1.0, 2.0.0, 1.0.0 항목이 그대로 남아 있습니다. 그래서 Intel 맥의 Sparkle은 2.2.0을 건너뛰고 2.1.0에 머뭅니다.
+- 검사 스크립트를 일부러 틀린 appcast(태그 없음, 버전 없음)로도 돌려 실패하는 것을 확인했습니다.
+
 ## 7. 모듈·기능을 빼거나 끌 때 필요한 것
-- `ConfigStore.migrateIfNeeded`(schemaVersion 2→3)에서 정리할 항목
+- `ConfigStore.migrateIfNeeded`에서 정리할 항목. 2.2.0이 schemaVersion 3을 기본값 고정에 썼으므로 다음 정리는 3→4입니다.
   - `enabledModules`
   - 해당 `hotkeys`
   - `pinnedControlCenterModules`
   - 모듈 설정
 - 시스템 설정을 건드린 기능(`linearPointer`, `pmset disablesleep`)은 원래 값을 복원하거나 네이티브 설정으로 이관합니다.
-- 기본값을 바꿀 때는 기존 `config.json`이 있는 사용자의 모듈 설정에 이전 기본값을 명시적으로 기록합니다. 그래야 새 기본값이 신규 설치에만 적용됩니다(P1-7).
+- 기본값을 바꿀 때는 기존 `config.json`이 있는 사용자의 모듈 설정에 이전 기본값을 명시적으로 기록합니다. 그래야 새 기본값이 신규 설치에만 적용됩니다(P1-7). 2.2.0에서 `snapOnDrag`, `finderCopyPathEnabled`에 적용했습니다.
 - 단축키나 동작이 바뀌는 경우(경로 복사 기본값 등)는 릴리스 노트에 적습니다. Sparkle 자동 업데이트로 모든 사용자에게 적용되기 때문입니다.
 
 ## 8. 새로 추가할 것 (변경 없음, 사용자 범위 확인)
@@ -351,14 +391,15 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
   - 26의 상태 아이템 창 소유자, 길이 방식 숨기기, AX 목록·누르기
   - 27의 시험 모드 API 실행, 강제 종료 시 해제, 시스템 아이템 번호, MenuBarAgent 재시작, /Applications 밖 실행, 시계 클릭, 녹음 감지
   - 수정한 Rig Debug 빌드의 접기·펼치기, 검색, 숨긴 아이템 클릭, 시계 클릭과 녹음 시작 시 펼치기
+  - 서명·공증한 2.2.0 시험 빌드(V34–V41): 아키텍처와 공증, 설정 마이그레이션, 26.6.2와 27.3의 접기·목록, 27.3 표시기 숨김, 27.3 클립보드, 27.3 권한 요청 경로
 - 나머지 외부 인용은 `raw/`의 에이전트 보고입니다.
 - **아직 확인하지 못한 것**
-  - 27.3에서 앱별로만 허용한 손쉬운 사용 권한(VM에서 재현하지 못함, V30)
+  - 27.3에서 앱별로만 허용한 손쉬운 사용 권한과 권한 요청 창(VM에서 재현하지 못함, V30, V39, V41)
   - 메뉴바 모듈 외의 26 동작(VM으로 할 수 있지만 이번에는 메뉴바만 확인)
   - 노치, 꽉 찬 메뉴바(« 오버플로), 여러 모니터에서의 메뉴바 목록
   - DDC
   - M1–M4·M6의 SMC 키
-  - 새 계정에서 27.3 권한·클립보드 흐름
+  - 새 계정에서 27.3 권한 흐름(클립보드는 V37로 확인)
   - `pmset disablesleep`
   - `Privacy_ListenEvent` 딥링크
   - XDR 오버레이

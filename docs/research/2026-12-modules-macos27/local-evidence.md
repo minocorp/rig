@@ -104,3 +104,16 @@ VM에서는 합성 키 입력이 Rig 검색 창에 들어가지 않았습니다(
 | V31 | 26.6.2 | 접기, 검색 목록, 행 클릭 | 접으면 AAA와 BBB가 사라집니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Spotlight, Control Center, Control Center(Clock)이고 중복이 없습니다. 숨긴 ProbeItemB 행을 누르면 펼쳐진 뒤 BBB 메뉴가 열립니다. Control Center 행은 제어 센터를 엽니다. Clock 행은 알림 센터를 엽니다("Edit Widgets"가 보임) |
 | V32 | 27.2 | 접기, 검색 목록 | 접으면 AAA와 BBB만 사라지고 나머지는 남습니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Siri(Spotlight), Control Center, Clock입니다 |
 | V33 | 27.2 | 행 클릭 | 숨긴 ProbeItemB 행을 누르면 펼쳐진 뒤 BBB 메뉴가 열립니다. Control Center 행은 접힌 상태와 펼친 상태 모두에서 제어 센터를 엽니다. Clock 행은 접힌 상태에서 먼저 펼칩니다. 알림 센터가 열렸는지는 VM이 패널을 그리지 않아 보지 못했습니다 |
+
+**서명·공증한 2.2.0 시험 빌드로 확인 (같은 날)**. `release.yml`을 `dry_run`으로 돌려 받은 DMG입니다(빌드 5). 26.6.2 VM과 27.3(26C62) VM에 설치하고, 2.1.0 형식 설정 파일(schemaVersion 2, 두 모듈 설정 없음)을 미리 넣은 뒤 실행했습니다.
+
+| # | OS | 확인 | 결과 |
+|---|---|---|---|
+| V34 | 26.6.2, 27.3 | 아키텍처, 서명, 공증 | 앱 실행 파일은 `arm64`만 있습니다. 버전 2.2.0 (5). `codesign --verify` 통과, `spctl`은 "Notarized Developer ID"로 허용합니다 |
+| V35 | 26.6.2, 27.3 | 설정 마이그레이션 | 실행 뒤 `config.json`이 schemaVersion 3으로 저장되고 `windowManager.snapOnDrag: true`, `macosTweaks.finderCopyPathEnabled: true`가 들어갑니다. 기존 사용자의 동작은 그대로입니다 |
+| V36 | 26.6.2 | 메뉴바 접기, 목록 | 접으면 AAA는 x=-4342, BBB는 x=-4388로 밀려납니다(구분자 폭 5002). 펼치면 642, 596으로 돌아옵니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Spotlight, Control Center, Control Center(Clock)입니다 |
+| V37 | 27.3 | 클립보드 기록 | 새로 설치한 Rig가 권한 요청 없이 `pbcopy`로 복사한 글을 `history.json`에 기록합니다. "Paste from Other Apps" 확인 창은 뜨지 않았습니다 |
+| V38 | 27.3 | 메뉴바 접기, 표시기 | 펼친 상태에서는 BBB, AAA와 27.3의 "다른 앱을 제어 중" 파란 캡슐이 보입니다. 접으면 셋 다 사라지고 Rig의 구분자·토글, Spotlight, 제어 센터, 시계는 남습니다. 설정에 붙인 표시기 안내가 맞습니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Siri(Spotlight), Control Center, Clock입니다 |
+| V39 | 27.3 | 권한 요청 경로 | 권한 행을 지운 뒤 설정의 "Open System Settings…"를 누르면 로그에 `api=IsProcessTrustedForAllApplications`가 찍힙니다. SDK 26.5로 빌드했는데도 27.3 상수를 찾아 "모든 앱" 요청을 보낸다는 뜻입니다. 이어서 System Settings가 "System & App Protection Override" 목록을 엽니다. 요청 창은 뜨지 않았습니다. `universalAccessAuthWarn`이 `phase=noShow`, `recentlyDenied`, `notEntitled`를 남겼고, 처음 보는 번들 ID의 시험 앱 두 개(기존 API, "모든 앱" API)도 똑같았습니다. VM이 요청 창을 막는 것으로 봅니다 |
+| V40 | 27.3 | 기존 방식 권한, 권한 삭제 | 기존 행이 있으면 `decision=allowed skip=globalAllowed`이고 권한 화면은 "Allowed"입니다. 행을 지우면 Rig는 허용 안 됨으로 바뀌고 "업데이트 뒤 권한이 깨졌다" 안내를 띄웁니다. 이 설치에서 한 번 허용된 적이 있어서 나오는 정상 동작입니다 |
+| V41 | 27.3 | 앱별 권한만 준 상태 | **다시 재현하지 못했습니다.** 시스템 TCC.db에 Finder 대상 `kTCCServiceAccessibilityPerTarget` 행(대상 코드 서명 포함)을 넣으면 `universalAccessAuthWarn`은 읽지만(records=1) Rig의 확인은 `result=0 access=none`입니다. 사용자 TCC.db는 sudo로도 열리지 않습니다 |
