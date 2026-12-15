@@ -111,6 +111,28 @@ id _Nullable RigCreateVirtualDisplay(
     uint32_t *outDisplayID
 );
 
+/// Whether this process may use Accessibility with every app. From macOS 27.3 the user
+/// can allow some apps only, and AXIsProcessTrusted is true then too; this asks about
+/// all apps. The 27.3 option keys are looked up at runtime so older SDKs still build.
+bool RigAXIsTrustedForAllApplications(void);
+
+// MARK: - Menu Bar Visibility (macOS 27+, MenuBarClientCore SPI via runtime lookup)
+
+/// True when the private MenuBarClientCore assessment-mode classes and selectors exist.
+/// macOS 26 does not have the framework; a later release may remove or change it.
+bool RigMenuBarVisibilityIsAvailable(void);
+
+/// Limits the menu bar to the listed system items and apps until the assertion is
+/// invalidated or this process exits. Both lists must be arrays. The completion runs
+/// on the main queue with the assertion, or nil and an error.
+void RigMenuBarVisibilityActivate(
+    NSArray<NSNumber *> *allowedSystemItems,
+    NSArray<NSString *> *allowedBundleIdentifiers,
+    void (^completion)(id _Nullable assertion, NSError * _Nullable error)
+);
+
+void RigMenuBarVisibilityInvalidate(id _Nullable assertion);
+
 // MARK: - XPC Audit Token Code Signing Verification
 
 bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID);
