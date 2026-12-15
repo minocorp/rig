@@ -5,7 +5,7 @@ cask "rig" do
   url "https://github.com/minocorp/rig/releases/download/v#{version}/Rig-#{version}.dmg"
   name "Rig"
   desc "Modular macOS system utilities in a single native app"
-  homepage "https://rig.minocorp.io"
+  homepage "https://tryrig.app"
 
   auto_updates true
   depends_on macos: ">= :tahoe"
