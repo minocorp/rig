@@ -3,8 +3,8 @@
 Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래서 판정 기준을 점검한 맥 한 대가 아니라 **Rig를 설치할 수 있는 모든 사용자**에 둡니다.
 
 - **설치 가능 범위**
-  - cask 조건은 `depends_on macos: ">= :tahoe"`입니다. 2.1.0까지는 아키텍처 제한이 없었고, 2.2.0부터 `depends_on arch: :arm64`를 붙입니다.
-  - 2.1.0까지는 universal(x86_64 + arm64)로 배포했습니다. **다음 릴리스부터는 Apple Silicon 전용입니다(§6, 결정됨).** 이 보고서의 지원 대상은 Apple Silicon + macOS 26.0 이상입니다.
+  - cask 조건은 `depends_on macos: ">= :tahoe"`와 `depends_on arch: :arm64`입니다.
+  - **Intel은 지원하지 않습니다(§6, 결정됨).** 이 보고서의 지원 대상은 Apple Silicon + macOS 26.0 이상입니다.
 - **점검 환경이 대표하지 못하는 것**
   - 점검한 맥은 macOS 27.3, Apple Silicon 노트북, 외장 모니터 없음, 계정 1개입니다. 또 기존 권한을 이미 받은 상태입니다.
   - 그래서 26.x 동작, 데스크톱 맥, 외장 모니터와 DDC, M1–M4의 SMC 키, 새로 설치한 사용자의 권한 흐름은 이 맥으로 확인할 수 없습니다.
@@ -32,7 +32,7 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
 | 27.3 "다른 앱을 제어 중" 표시기 안내 | 반영. 접힌 동안 이 표시도 숨는다는 문구를 앱 표시 설정 아래에 붙임 | V28, V38 |
 | P1-7 `snapOnDrag`, `finderCopyPathEnabled` 기본값 off | 반영. 기존 설정 파일은 schemaVersion 3으로 올리면서 이전 값 true를 적어 둠 | V35, V42, `ConfigMigrationTests` |
 | P1-7 `interceptBrightnessKeys` | 보류. 외장 모니터 밝기 키가 DisplayControl의 주 기능이고, 27.3에서 이 탭 때문에 표시기가 뜨는지 확인하지 못함(외장 모니터 없음) | — |
-| Intel 지원 종료 (§6) | 반영. arm64 전용 빌드, 릴리스 전에 `lipo`와 appcast `hardwareRequirements`를 검사 | §6 |
+| Intel 지원 안 함 (§6) | 반영. arm64 전용 빌드, 릴리스 전에 `lipo`와 appcast `hardwareRequirements`를 검사 | §6 |
 | P1-2 클립보드 권한 | 할 일 없음. 27.3 VM에서 새로 설치한 Rig가 요청 없이 기록함 | V37 |
 | P1-3 `expandedInterfaceDelegate` | 보류. 27 SDK에만 있어 CI·릴리스(SDK 26.5)로 빌드할 수 없음. 지금 방식이 27.2·27.3 VM에서 동작함 | V32, V38 |
 | P1-4 "Allow in the Menu Bar" 감지 | 보류. 재현 없이 넣지 않음 | — |
@@ -49,7 +49,7 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
 | MenuBarManager | 제거 | **26·27 모두 유지하고 둘 다 수정** | 26에는 숨겼다 꺼내는 네이티브 기능이 없습니다(그래서 Ice와 Hidden Bar가 있음). 27의 «는 자리가 모자랄 때만 생깁니다. VM에서 26은 목록·클릭이, 27은 목록·숨기기가 고장임을 확인하고 고쳤습니다(P0-0). 27 쪽 검증 범위는 P0-0의 "남은 확인"에 적었습니다. |
 | MacOSTweaks | 3개 제거 | **유지 + 기본값 조정** | 데스크톱 숨기기는 단축키 하나로 오버레이를 켜고 끄는 기능이라 네이티브 설정 체크박스와 다릅니다. 경로 복사는 ⇧⌘C를 ⌥⌘C로 바꿔 주는 단축키 리맵입니다. 다른 앱 가리기는 유지 비용이 거의 없습니다. 모두 동작하므로 빼지 않습니다. |
 | InputControl `linearPointer` | 제거 | **제거하되 마이그레이션 필수** | 이 기능은 네이티브 토글과 다른 전역 키를 씁니다(Rig: `com.apple.mouse.linear` + scaling -1, 네이티브: `HIDUseLinearScalingMouseAcceleration` [로컬]). 그냥 빼면 사용자의 포인터 설정이 바뀐 채 남고, 되돌릴 UI도 없어집니다. |
-| Intel | 다루지 않음 | **지원 종료 (결정됨)** | universal로 배포되지만 SMC와 DDC 코드는 Apple Silicon 전용이고, Intel CI도 없습니다. 기존 Intel 설치본은 Sparkle이 자동으로 막습니다(§6). |
+| Intel | 다루지 않음 | **지원 안 함 (결정됨)** | SMC와 DDC 코드는 Apple Silicon 전용이고, Intel에서 실행해 본 적도 Intel CI도 없습니다. Intel 맥에는 Sparkle이 업데이트를 제공하지 않습니다(§6). |
 | P0-1 영향 범위 | 전체 | **27.3에서 새로 권한을 주는 사용자** | TidBITS에 따르면 기존 권한은 그대로 유지됩니다. |
 | Clipboard P1-2 | 이 맥에서 동작하므로 P1 | **할 일 없음** | 27.3 VM에 새로 설치한 Rig가 권한 요청 없이 다른 프로세스의 복사를 기록했습니다(V37). |
 
@@ -97,7 +97,7 @@ Rig는 Homebrew cask와 Sparkle로 공개 배포되는 제품입니다. 그래�
 | **macOS 26.x** | 시스템 오디오 녹음 없음, 오버플로 « 없음, 권한 이름은 "Accessibility". 충전 제한은 26.4+ [문서·재확인]. 상태 아이템은 Control Center 소유 창 [VM 26.6.2] | 녹화 기능과 메뉴바 관리는 이 구간에서 네이티브 대체가 없음. MenuBarManager는 목록·클릭을 각 앱의 AX로 바꿈 |
 | **macOS 27.0–27.2** | 메뉴바가 창 하나로 렌더링 [외부, 27.3에서는 로컬]. 권한 이름은 "Device Control and Data Access" [외부] | MenuBarManager 27용 엔진(AX 목록 + 시험 모드 API 숨기기, VM 27.2 검증), 권한 이름 분기 |
 | **macOS 27.3+** | 손쉬운 사용이 "System & App Protection Override"와 "Accessibility"로 분리되고 앱별로 허용. 제어 중에는 메뉴바에 투명성 표시기가 뜸. 기존 권한은 유지 [외부·재확인]. "Paste from Other Apps" 패널 [로컬] | P0-1 (2.2.0 반영). P1-2는 할 일 없음(V37) |
-| **Intel** | 다음 릴리스부터 지원 종료. 2.1.0에 머묾 | §6 |
+| **Intel** | 지원하지 않음 | §6 |
 | **데스크톱 맥** (배터리·내장 디스플레이 없음) | KeepAwake의 배터리·덮개 옵션은 해당 없음. 내장 디스플레이 밝기 없음 | 해당 없는 옵션 숨기기 [판단] |
 | **외장 모니터 사용자** | M1과 보급형 M2 mini의 HDMI, DisplayLink에서는 DDC 불가(소프트웨어 디밍만 가능) [외부]. M4/M5는 4K HiDPI 제한 [외부·재확인] | 소프트웨어 대체 경로 유지, 가상 디스플레이 기능 유지 |
 | **CJK 입력기 사용자** (한·중·일) | `TISSelectInputSource`를 백그라운드에서 호출하면 메뉴바만 바뀌고 입력은 라틴 그대로 [외부·재확인, macism PR #35] | 포커스된 앱의 TSM 포트로 요청 |
@@ -314,9 +314,9 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
   - Group Containers 프롬프트를 처리합니다.
   - 27.3의 전체 디스크 접근 "특정 폴더만 허용"에 대응합니다 [외부·재확인: MacRumors "or folders (for Full Disk Access)"].
 
-## 6. Intel 지원 종료 — 결정됨 (2026-12-15)
+## 6. Intel — 지원하지 않음 (결정됨, 2026-12-15)
 
-**결정**: 다음 릴리스부터 Apple Silicon 전용으로 배포합니다. 2.1.0이 Intel을 지원하는 마지막 버전입니다.
+**결정**: Intel은 지원하지 않습니다. 2.2.0부터 Apple Silicon 전용(arm64)으로 빌드합니다. 이전 빌드가 universal이었던 것은 Intel 지원을 뜻하지 않습니다. Intel에서 실행하거나 시험한 적이 없습니다. 릴리스 노트와 웹사이트에서도 이전 버전을 Intel용으로 안내하지 않습니다.
 
 **배경**
 - 지금까지는 universal로 배포했고(`lipo`: x86_64 arm64) cask에도 아키텍처 제한이 없었습니다.
@@ -338,12 +338,12 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
 | `project.yml` `settings.base` | `ARCHS: arm64`. xcodegen이 없어 `Rig.xcodeproj`의 프로젝트 설정 두 곳에도 같은 값을 넣음. 앱, XPC 워커, 헬퍼에 모두 적용됨 (반영) |
 | `Packaging/rig.rb` | `depends_on arch: :arm64`. 2.2.0 버전을 올리는 PR에서 반영. 별도 탭 저장소는 없음 |
 | release.yml | 반영. `appcast.xml`을 만든 뒤 앱·XPC 워커·헬퍼의 `lipo -archs`가 정확히 `arm64`인지, 이번 버전 항목이 하나이고 `hardwareRequirements`에 arm64가 있는지 검사함. 실패하면 게시하지 않음. `dry_run` 입력으로 게시 없이 서명·공증한 DMG와 appcast를 아티팩트로 받을 수 있음 |
-| 릴리스 노트, 웹사이트 | "Apple Silicon 필요, 2.1.0이 마지막 Intel 지원 버전" |
+| 릴리스 노트, 웹사이트 | "Apple silicon 필요, Intel 지원 안 함". 이전 버전은 안내하지 않음 (반영) |
 | 코드 | 정리할 Intel 전용 분기가 없음(`x86_64`, `arch(` 검색 결과 0건) |
 
 **시험 릴리스로 확인 (dry run, 같은 날)**
 - `release.yml`을 `dry_run`으로 v2.2.0 이름으로 돌렸습니다. 공증이 통과했고, 검사 단계가 "appcast.xml item 2.2.0: hardwareRequirements=arm64"를 출력했습니다.
-- 받은 appcast에는 2.1.0, 2.0.0, 1.0.0 항목이 그대로 남아 있습니다. 그래서 Intel 맥의 Sparkle은 2.2.0을 건너뛰고 2.1.0에 머뭅니다.
+- 받은 appcast에는 2.1.0, 2.0.0, 1.0.0 항목이 그대로 남아 있습니다. 그래서 Intel 맥에서는 Sparkle이 2.2.0을 제공하지 않습니다.
 - 검사 스크립트를 일부러 틀린 appcast(태그 없음, 버전 없음)로도 돌려 실패하는 것을 확인했습니다.
 
 **게시 (같은 날)**
