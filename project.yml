@@ -50,8 +50,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.rig
         PRODUCT_NAME: Rig
         INFOPLIST_FILE: App/Info.plist
-        MARKETING_VERSION: "2.1.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "6"
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
