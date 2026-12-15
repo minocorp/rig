@@ -90,8 +90,15 @@ public struct PermissionNotice: View {
         self.center = center
     }
 
+    private var message: String {
+        if permission == .accessibility && center.accessibilityLimitedToSomeApps {
+            return "Needs Accessibility access to all apps"
+        }
+        return "Needs \(permission.displayName) access"
+    }
+
     public var body: some View {
-        SettingsNotice("Needs \(permission.displayName) access", actionTitle: "Open System Settings…") {
+        SettingsNotice(message, actionTitle: "Open System Settings…") {
             center.request(permission)
         }
     }

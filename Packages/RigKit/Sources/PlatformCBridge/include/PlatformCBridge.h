@@ -116,6 +116,15 @@ id _Nullable RigCreateVirtualDisplay(
 /// all apps. The 27.3 option keys are looked up at runtime so older SDKs still build.
 bool RigAXIsTrustedForAllApplications(void);
 
+/// Whether this process may use Accessibility with the app that has this bundle
+/// identifier. Before macOS 27.3 this is AXIsProcessTrusted. An empty identifier asks
+/// about all apps.
+bool RigAXIsTrustedForApplication(NSString *bundleIdentifier);
+
+/// Shows the system prompt for Accessibility. From macOS 27.3 it asks the user to let
+/// this process control all apps instead of one.
+void RigAXPromptForAllApplications(void);
+
 // MARK: - Menu Bar Visibility (macOS 27+, MenuBarClientCore SPI via runtime lookup)
 
 /// True when the private MenuBarClientCore assessment-mode classes and selectors exist.

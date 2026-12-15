@@ -7,6 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import CoreKit
 import CoreUI
+import PlatformCBridge
 
 public struct ClipboardConfig: Codable, Equatable, Sendable {
     public var maxHistoryCount: Int
@@ -941,7 +942,8 @@ public final class ClipboardModule: UtilityModule {
         writeItemToPasteboard(item, plainTextOnly: plainTextOnly)
         hidePopup()
 
-        let shouldAutoPaste = uiState.config.autoPasteEnabled && AXIsProcessTrusted()
+        let canPaste = Self.canAutoPaste(into: previousFrontmostApp)
+        let shouldAutoPaste = uiState.config.autoPasteEnabled && canPaste
         if shouldAutoPaste, let targetApp = previousFrontmostApp, !targetApp.isTerminated {
             targetApp.activate()
             Task { @MainActor in
@@ -952,7 +954,7 @@ public final class ClipboardModule: UtilityModule {
             HUDController.shared.show(
                 symbol: "doc.on.clipboard",
                 title: plainTextOnly ? "Copied Plain Text" : "Copied",
-                subtitle: uiState.config.autoPasteEnabled && !AXIsProcessTrusted()
+                subtitle: uiState.config.autoPasteEnabled && !canPaste
                     ? "Grant Accessibility for auto-paste"
                     : nil
             )
@@ -976,7 +978,7 @@ public final class ClipboardModule: UtilityModule {
         lastChangeCount = pb.changeCount
         uiState.totalStrippedCount += 1
 
-        if uiState.config.autoPasteEnabled && AXIsProcessTrusted() {
+        if uiState.config.autoPasteEnabled && Self.canAutoPaste(into: NSWorkspace.shared.frontmostApplication) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(60))
                 Self.synthesizeCommandV()
@@ -1020,6 +1022,11 @@ public final class ClipboardModule: UtilityModule {
         }
 
         lastChangeCount = pb.changeCount
+    }
+
+    /// From macOS 27.3 Accessibility can be allowed per app, so ask about the app that gets ⌘V.
+    private static func canAutoPaste(into app: NSRunningApplication?) -> Bool {
+        RigAXIsTrustedForApplication(app?.bundleIdentifier ?? "")
     }
 
     private static func synthesizeCommandV() {

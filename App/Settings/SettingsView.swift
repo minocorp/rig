@@ -312,6 +312,13 @@ struct PermissionsPane: View {
                     SettingsNotice(warning)
                 }
             }
+            if host.permissionCenter.accessibilityLimitedToSomeApps {
+                Section {
+                    SettingsNotice("Rig can control only some apps. Its features work with whichever app is in front, so allow Rig to control all apps.", actionTitle: "Open System Settings…") {
+                        host.permissionCenter.request(.accessibility)
+                    }
+                }
+            }
             if host.permissionCenter.accessibilityLooksStale {
                 Section {
                     SettingsNotice("Accessibility stopped working after an update. Remove Rig from the list in System Settings, add it again, then relaunch.", actionTitle: "Relaunch") {

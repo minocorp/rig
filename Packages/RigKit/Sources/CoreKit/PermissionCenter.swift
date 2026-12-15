@@ -3,6 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import IOKit.hid
 import Observation
+import PlatformCBridge
 import ServiceManagement
 
 @MainActor
@@ -17,6 +18,8 @@ public final class PermissionCenter {
     public private(set) var fullDiskAccessGranted: Bool = false
     public private(set) var systemHelperGranted: Bool = false
     public private(set) var accessibilityLooksStale: Bool = false
+    /// macOS 27.3+: the user allowed Rig to control some apps, not all of them.
+    public private(set) var accessibilityLimitedToSomeApps: Bool = false
 
     public var onAccessibilityRevoked: (() -> Void)?
     public var onPermissionsChanged: (() -> Void)?
@@ -56,8 +59,12 @@ public final class PermissionCenter {
         let prevInput = inputMonitoringGranted
         let prevFDA = fullDiskAccessGranted
         let prevHelper = systemHelperGranted
+        let prevLimited = accessibilityLimitedToSomeApps
 
-        let ax = AXIsProcessTrusted()
+        // From macOS 27.3 AXIsProcessTrusted is also true when only some apps are allowed.
+        // Rig's features act on whichever app is in front, so they need all apps.
+        let ax = RigAXIsTrustedForAllApplications()
+        let limited = !ax && AXIsProcessTrusted()
         let screen = CGPreflightScreenCaptureAccess()
         let input = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted || ax
         let audio = Self.checkAudioCapturePermission()
@@ -70,9 +77,12 @@ public final class PermissionCenter {
         audioCaptureGranted = audio
         fullDiskAccessGranted = fda
         systemHelperGranted = helper
+        accessibilityLimitedToSomeApps = limited
 
         if ax {
             UserDefaults.standard.set(true, forKey: Self.wasAccessibilityGrantedKey)
+            accessibilityLooksStale = false
+        } else if limited {
             accessibilityLooksStale = false
         } else if UserDefaults.standard.bool(forKey: Self.wasAccessibilityGrantedKey) {
             accessibilityLooksStale = true
@@ -81,7 +91,7 @@ public final class PermissionCenter {
         if prevAX && !ax {
             onAccessibilityRevoked?()
         }
-        if prevAX != ax || prevScreen != screen || prevAudio != audio || prevInput != input || prevFDA != fda || prevHelper != helper {
+        if prevAX != ax || prevScreen != screen || prevAudio != audio || prevInput != input || prevFDA != fda || prevHelper != helper || prevLimited != limited {
             onPermissionsChanged?()
         }
     }
@@ -144,8 +154,7 @@ public final class PermissionCenter {
     public func request(_ permission: SystemPermission) {
         switch permission {
         case .accessibility:
-            let options: NSDictionary = ["AXTrustedCheckOptionPrompt": true]
-            _ = AXIsProcessTrustedWithOptions(options)
+            RigAXPromptForAllApplications()
             openSystemSettings(for: .accessibility)
         case .screenRecording:
             _ = CGRequestScreenCaptureAccess()

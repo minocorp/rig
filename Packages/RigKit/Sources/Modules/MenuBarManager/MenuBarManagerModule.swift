@@ -853,8 +853,7 @@ private struct MenuBarSettingsView: View {
                 get: { scrollReveal },
                 set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
             ))
-            // From macOS 27.3 Accessibility can be allowed per app; Rig needs it for all apps.
-            if !context.permissionCenter.accessibilityGranted || !MenuBarAccessibility.canReadAllApps() {
+            if !context.permissionCenter.accessibilityGranted {
                 PermissionNotice(.accessibility, center: context.permissionCenter)
             }
         } footer: {
