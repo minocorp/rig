@@ -5,28 +5,8 @@ import CoreGraphics
 import CoreKit
 import CoreUI
 import Observation
+import PlatformCBridge
 import SwiftUI
-
-public struct MenuBarExtraItem: Identifiable, Hashable, Sendable {
-    public var id: CGWindowID { windowID }
-    public let windowID: CGWindowID
-    public let ownerPID: pid_t
-    public let ownerName: String
-    public let windowTitle: String
-    public let bundleIdentifier: String?
-    public let bounds: CGRect
-    public let isOnScreen: Bool
-    public let isHidden: Bool
-    public let isBehindNotch: Bool
-
-    public var subtitle: String? {
-        let trimmed = windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.caseInsensitiveCompare(ownerName) == .orderedSame || trimmed.hasPrefix("Item-") {
-            return nil
-        }
-        return trimmed
-    }
-}
 
 @MainActor
 @Observable
@@ -34,6 +14,10 @@ public final class MenuBarState {
     public var isCollapsed: Bool = false
     public var isDividerPositionedCorrectly: Bool = true
     public var isSearchBarOpen: Bool = false
+    public var hidingMethod: MenuBarHidingMethod = .statusItemLength
+    /// The item list and, on macOS 27 and later, hiding need Accessibility for every app.
+    public var needsAccessibility: Bool = false
+    public var isScanning: Bool = false
     public var items: [MenuBarExtraItem] = []
     public var searchQuery: String = ""
     public var selectedIndex: Int = 0
@@ -43,7 +27,7 @@ public final class MenuBarState {
         guard !q.isEmpty else { return items }
         return items.filter { item in
             item.ownerName.localizedCaseInsensitiveContains(q)
-                || item.windowTitle.localizedCaseInsensitiveContains(q)
+                || item.title.localizedCaseInsensitiveContains(q)
                 || (item.bundleIdentifier?.localizedCaseInsensitiveContains(q) ?? false)
         }
     }
@@ -58,7 +42,7 @@ public final class MenuBarManagerModule: UtilityModule {
     public let name = "Menu Bar"
     public let symbolName = "menubar.rectangle"
     public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility, .screenRecording]
+    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
     public let supportsControlCenter = true
 
     public var defaultHotkeys: [String: HotkeySpec] {
@@ -108,6 +92,18 @@ public final class MenuBarManagerModule: UtilityModule {
     private let searchPanelController = FloatingPanelController<MenuBarSearchBarView>()
     private var isPersistingCollapseChange = false
 
+    private let hidingMethod = MenuBarHidingMethod.current
+    private var scanTask: Task<Void, Never>?
+    /// macOS 27+: the MenuBarClientCore assertion that keeps only `visibleApps` while collapsed.
+    private var visibilityAssertion: AnyObject?
+    private var visibilityRequest = 0
+    private var visibleApps: Set<String> = []
+    /// macOS 27+: while the restriction holds, MenuBarAgent ignores clicks on the clock, so
+    /// Notification Center can't open from it (Hidden Bar #410). A click on the clock while
+    /// collapsed expands the bar instead, and the next click opens Notification Center.
+    private var clockItem: MenuBarExtraItem?
+    private var clockClickMonitor: Any?
+
     private static let collapsedDividerLength: CGFloat = 10_000
     private static let expandedDividerLength: CGFloat = 16
 
@@ -121,6 +117,7 @@ public final class MenuBarManagerModule: UtilityModule {
     public func start(context: ModuleContext) async throws {
         self.context = context
         loadSettings(from: context.configStore)
+        state.hidingMethod = hidingMethod
 
         let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = "ai.minocorp.rig.menubar.toggle"
@@ -141,6 +138,11 @@ public final class MenuBarManagerModule: UtilityModule {
             button.toolTip = "Drag icons left of here to hide them"
         }
         self.dividerItem = divider
+
+        // macOS 27 removes a divider that an earlier Rig stretched past the screen, and the
+        // autosaved visibility would keep it removed. Both items must be in the bar.
+        toggle.isVisible = true
+        divider.isVisible = true
 
         updateToggleChevron(collapsed: false)
 
@@ -176,6 +178,9 @@ public final class MenuBarManagerModule: UtilityModule {
         autoCollapseTimer?.invalidate()
         autoCollapseTimer = nil
         removePointerMonitors()
+        scanTask?.cancel()
+        scanTask = nil
+        releaseAppVisibility()
         searchPanelController.hide()
         state.isSearchBarOpen = false
         state.isCollapsed = false
@@ -219,6 +224,7 @@ public final class MenuBarManagerModule: UtilityModule {
         hoverRevealEnabled = store.moduleValue(moduleID: id, key: "hoverReveal")?.boolValue ?? false
         scrollRevealEnabled = store.moduleValue(moduleID: id, key: "scrollReveal")?.boolValue ?? false
         persistedCollapsed = store.moduleValue(moduleID: id, key: "isCollapsed")?.boolValue ?? false
+        visibleApps = Set(store.moduleValue(moduleID: id, key: "visibleApps")?.stringArrayValue ?? [])
     }
 
     @objc private func toggleStatusItemClicked(_ sender: Any?) {
@@ -261,7 +267,9 @@ public final class MenuBarManagerModule: UtilityModule {
         if collapsed {
             if !recheckDividerOrder() {
                 state.isCollapsed = false
-                dividerItem?.length = Self.expandedDividerLength
+                if hidingMethod == .statusItemLength {
+                    dividerItem?.length = Self.expandedDividerLength
+                }
                 updateToggleChevron(collapsed: false)
                 if interactive {
                     HUDController.shared.show(
@@ -272,10 +280,59 @@ public final class MenuBarManagerModule: UtilityModule {
                 }
                 return
             }
+            switch hidingMethod {
+            case .statusItemLength:
+                break
+            case .appVisibility:
+                // Rig reads where each app's icons sit to know which apps to keep.
+                guard MenuBarAccessibility.canReadAllApps() else {
+                    state.needsAccessibility = true
+                    if interactive {
+                        HUDController.shared.show(
+                            symbol: "hand.raised.fill",
+                            title: "Allow Accessibility",
+                            subtitle: "Rig needs it for all apps to hide icons",
+                            duration: 2.2
+                        )
+                    }
+                    return
+                }
+            case .needsApplicationsFolder:
+                if interactive {
+                    HUDController.shared.show(
+                        symbol: "folder.fill",
+                        title: "Move Rig to Applications",
+                        subtitle: "macOS hides icons only for apps there",
+                        duration: 2.6
+                    )
+                }
+                return
+            case .unavailable:
+                if interactive {
+                    HUDController.shared.show(
+                        symbol: "menubar.rectangle",
+                        title: "Can't hide icons",
+                        subtitle: "This version of macOS doesn't allow it",
+                        duration: 2.2
+                    )
+                }
+                return
+            }
         }
 
         state.isCollapsed = collapsed
-        dividerItem?.length = collapsed ? Self.collapsedDividerLength : Self.expandedDividerLength
+        switch hidingMethod {
+        case .statusItemLength:
+            dividerItem?.length = collapsed ? Self.collapsedDividerLength : Self.expandedDividerLength
+        case .appVisibility:
+            if collapsed {
+                applyAppVisibility(interactive: interactive)
+            } else {
+                releaseAppVisibility()
+            }
+        case .needsApplicationsFolder, .unavailable:
+            break
+        }
         updateToggleChevron(collapsed: collapsed)
 
         if persist && !isPersistingCollapseChange, let store = context?.configStore {
@@ -288,6 +345,119 @@ public final class MenuBarManagerModule: UtilityModule {
         if !collapsed && scheduleAutoCollapse && !state.isSearchBarOpen {
             scheduleAutoCollapseIfNeeded()
         }
+    }
+
+    /// macOS 27+: keeps the apps right of the divider and hides the rest. The divider
+    /// never grows here, because MenuBarAgent removes a status item wider than the screen.
+    private func applyAppVisibility(interactive: Bool) {
+        visibilityRequest += 1
+        let request = visibilityRequest
+        let apps = MenuBarAccessibility.runningApps(excluding: ProcessInfo.processInfo.processIdentifier)
+        let dividerMidX = dividerItem?.button?.window?.frame.midX
+        let previous = visibleApps
+        let ownBundleIdentifier = Bundle.main.bundleIdentifier
+
+        Task { @MainActor [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                MenuBarAccessibility.scan(apps)
+            }.value
+            guard let self, request == self.visibilityRequest, self.state.isCollapsed else { return }
+            guard let dividerMidX else {
+                self.failAppVisibility(message: "Rig couldn't find its divider", interactive: interactive)
+                return
+            }
+
+            self.clockItem = items.first(where: \.isClock)
+            let visible = MenuBarVisibilityPlan.visibleApps(
+                items: items,
+                dividerMidX: dividerMidX,
+                previouslyVisible: previous,
+                ownBundleIdentifier: ownBundleIdentifier
+            )
+            self.visibleApps = visible
+            self.context?.configStore.setModuleValue(
+                moduleID: self.id,
+                key: "visibleApps",
+                value: .array(visible.sorted().map { .string($0) })
+            )
+
+            RigMenuBarVisibilityActivate(
+                MenuBarVisibilityPlan.allSystemItems.map { NSNumber(value: $0) },
+                visible.sorted()
+            ) { assertion, error in
+                MainActor.assumeIsolated {
+                    self.finishAppVisibility(
+                        request: request,
+                        assertion: assertion.map { $0 as AnyObject },
+                        error: error,
+                        interactive: interactive
+                    )
+                }
+            }
+        }
+    }
+
+    private func finishAppVisibility(request: Int, assertion: AnyObject?, error: Error?, interactive: Bool) {
+        guard request == visibilityRequest, state.isCollapsed else {
+            // The user expanded again before the system answered.
+            RigMenuBarVisibilityInvalidate(assertion)
+            return
+        }
+        guard let assertion else {
+            failAppVisibility(message: error?.localizedDescription ?? "The system refused", interactive: interactive)
+            return
+        }
+        RigMenuBarVisibilityInvalidate(visibilityAssertion)
+        visibilityAssertion = assertion
+        startClockWatch()
+    }
+
+    private func startClockWatch() {
+        guard clockClickMonitor == nil, clockItem != nil else { return }
+        clockClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            let location = NSEvent.mouseLocation
+            Task { @MainActor [weak self] in
+                self?.handleClickWhileHidden(at: location)
+            }
+        }
+    }
+
+    private func stopClockWatch() {
+        if let monitor = clockClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            clockClickMonitor = nil
+        }
+    }
+
+    private func handleClickWhileHidden(at location: NSPoint) {
+        guard visibilityAssertion != nil, let clock = clockItem,
+              let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+        // Accessibility frames have a top-left origin on the primary display.
+        let point = CGPoint(x: location.x, y: primaryHeight - location.y)
+        // macOS takes clicks a few points past the clock's frame (Hidden Bar measured 6 pt).
+        guard point.x >= clock.frame.minX - 6, point.x <= clock.frame.maxX + 24,
+              point.y >= 0, point.y <= clock.frame.maxY + 6 else { return }
+
+        setCollapsed(false, scheduleAutoCollapse: true, interactive: false)
+    }
+
+    private func failAppVisibility(message: String, interactive: Bool) {
+        setCollapsed(false, scheduleAutoCollapse: false, interactive: false)
+        if interactive {
+            HUDController.shared.show(
+                symbol: "exclamationmark.triangle.fill",
+                title: "Couldn't hide icons",
+                subtitle: message,
+                duration: 2.2
+            )
+        }
+    }
+
+    private func releaseAppVisibility() {
+        visibilityRequest += 1
+        stopClockWatch()
+        RigMenuBarVisibilityInvalidate(visibilityAssertion)
+        visibilityAssertion = nil
     }
 
     private func updateToggleChevron(collapsed: Bool) {
@@ -444,17 +614,32 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     public func refreshMenuBarItems() {
-        let excludedWindowIDs: Set<CGWindowID> = Set([
-            toggleItem?.button?.window?.windowNumber,
-            dividerItem?.button?.window?.windowNumber
-        ].compactMap { num -> CGWindowID? in
-            guard let num, num > 0 else { return nil }
-            return CGWindowID(num)
-        })
+        guard MenuBarAccessibility.canReadAllApps() else {
+            scanTask?.cancel()
+            state.items = []
+            state.isScanning = false
+            state.needsAccessibility = true
+            return
+        }
+        state.needsAccessibility = false
+        state.isScanning = true
+        let apps = MenuBarAccessibility.runningApps(excluding: ProcessInfo.processInfo.processIdentifier)
+        scanTask?.cancel()
+        scanTask = Task { @MainActor [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                MenuBarAccessibility.scan(apps)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.state.items = self.annotated(items)
+            self.state.isScanning = false
+            if self.state.selectedIndex >= self.state.filteredItems.count {
+                self.state.selectedIndex = max(0, self.state.filteredItems.count - 1)
+            }
+        }
+    }
 
-        let dividerScreenX = dividerItem?.button?.window?.frame.maxX
-        let primaryScreen = NSScreen.screens.first
-        let primaryHeight = primaryScreen?.frame.height ?? 900
+    private func annotated(_ items: [MenuBarExtraItem]) -> [MenuBarExtraItem] {
+        let dividerFrame = dividerItem?.button?.window?.frame
 
         var notchMinX: CGFloat?
         var notchMaxX: CGFloat?
@@ -466,90 +651,30 @@ public final class MenuBarManagerModule: UtilityModule {
             notchMaxX = rightAux.minX
         }
 
-        let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
-        guard let rawList = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
-            state.items = []
-            return
+        return items.map { item in
+            var item = item
+            switch hidingMethod {
+            case .statusItemLength:
+                // Collapsed, the divider reaches from far off the left edge up to the toggle.
+                let leftOfDivider = dividerFrame.map { item.frame.midX < $0.maxX } ?? false
+                item.isHidden = state.isCollapsed && (item.frame.maxX <= 0 || leftOfDivider)
+            case .appVisibility:
+                let kept = item.isSystemItem || (item.bundleIdentifier.map { visibleApps.contains($0) } ?? false)
+                item.isHidden = state.isCollapsed && !kept
+            case .needsApplicationsFolder, .unavailable:
+                item.isHidden = false
+            }
+            if let nMin = notchMinX, let nMax = notchMaxX {
+                item.isBehindNotch = (item.frame.maxX > nMin && item.frame.minX < nMax)
+                    || (item.frame.midX >= nMin && item.frame.midX <= nMax)
+            }
+            return item
         }
-
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        var seenWindowIDs = Set<CGWindowID>()
-        var results: [MenuBarExtraItem] = []
-
-        for info in rawList {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == statusLevel else { continue }
-            guard let windowNumber = info[kCGWindowNumber as String] as? Int else { continue }
-            let wid = CGWindowID(windowNumber)
-            guard !excludedWindowIDs.contains(wid), seenWindowIDs.insert(wid).inserted else { continue }
-
-            let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
-            guard alpha > 0.01 else { continue }
-
-            guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
-                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else {
-                continue
-            }
-
-            guard bounds.width >= 6, bounds.width <= 420, bounds.height >= 8, bounds.height <= 48 else {
-                continue
-            }
-
-            let pid = pid_t((info[kCGWindowOwnerPID as String] as? Int32) ?? 0)
-            guard pid > 0 else { continue }
-
-            let ownerNameRaw = (info[kCGWindowOwnerName as String] as? String) ?? ""
-            let app = NSRunningApplication(processIdentifier: pid)
-            let ownerName = ownerNameRaw.isEmpty ? (app?.localizedName ?? "Unknown") : ownerNameRaw
-            let windowTitle = (info[kCGWindowName as String] as? String) ?? ""
-
-            if ownerName == "Window Server" || ownerName == "Dock" {
-                continue
-            }
-            if pid == myPID && bounds.width > 500 {
-                continue
-            }
-
-            let isOnScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
-
-            let isBehindNotch: Bool = {
-                guard let nMin = notchMinX, let nMax = notchMaxX else { return false }
-                let itemMidX = bounds.midX
-                return (bounds.maxX > nMin && bounds.minX < nMax) || (itemMidX >= nMin && itemMidX <= nMax)
-            }()
-
-            let isLeftOfCollapsedDivider: Bool = {
-                guard state.isCollapsed else { return false }
-                if bounds.origin.x < 0 || !isOnScreen { return true }
-                if let divX = dividerScreenX, bounds.maxX <= divX { return true }
-                return false
-            }()
-
-            let isPlausibleMenuBarY = bounds.origin.y >= -48 && bounds.origin.y <= primaryHeight
-            guard isPlausibleMenuBarY else { continue }
-
-            results.append(MenuBarExtraItem(
-                windowID: wid,
-                ownerPID: pid,
-                ownerName: ownerName,
-                windowTitle: windowTitle,
-                bundleIdentifier: app?.bundleIdentifier,
-                bounds: bounds,
-                isOnScreen: isOnScreen,
-                isHidden: !isOnScreen || bounds.origin.x < 0 || isLeftOfCollapsedDivider,
-                isBehindNotch: isBehindNotch
-            ))
-        }
-
-        results.sort { lhs, rhs in
-            if abs(lhs.bounds.origin.x - rhs.bounds.origin.x) > 1 {
-                return lhs.bounds.origin.x < rhs.bounds.origin.x
+        .sorted { lhs, rhs in
+            if abs(lhs.frame.minX - rhs.frame.minX) > 1 {
+                return lhs.frame.minX < rhs.frame.minX
             }
             return lhs.ownerName.localizedCaseInsensitiveCompare(rhs.ownerName) == .orderedAscending
-        }
-
-        state.items = results
-        if state.selectedIndex >= state.filteredItems.count {
-            state.selectedIndex = max(0, state.filteredItems.count - 1)
         }
     }
 
@@ -564,127 +689,51 @@ public final class MenuBarManagerModule: UtilityModule {
         return NSImage(systemSymbolName: "app.dashed", accessibilityDescription: item.ownerName) ?? NSImage()
     }
 
+    public func requestAccessibility() {
+        context?.permissionCenter.request(.accessibility)
+    }
+
     public func activateItem(_ item: MenuBarExtraItem) {
         hideSearchBar()
 
-        if AXIsProcessTrusted(), performAXPress(for: item) {
+        guard MenuBarAccessibility.canReadAllApps() else {
+            HUDController.shared.show(
+                symbol: "hand.raised.fill",
+                title: "Allow Accessibility",
+                subtitle: "Required to click menu bar items",
+                duration: 2.2
+            )
             return
         }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.state.isCollapsed || item.isHidden {
+            // A hidden item can't open its menu, and on macOS 27 the clock ignores presses
+            // while icons are hidden, so bring the icons back first.
+            if item.isHidden || (item.isClock && self.visibilityAssertion != nil) {
                 self.setCollapsed(false, scheduleAutoCollapse: true, interactive: false)
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(350))
             }
 
-            let liveBounds = self.liveBounds(for: item.windowID) ?? item.bounds
-            let onScreen = liveBounds.origin.x >= 0 && liveBounds.width > 0 && liveBounds.height > 0
+            let outcome = await Task.detached(priority: .userInitiated) {
+                MenuBarAccessibility.press(item)
+            }.value
+            if case .pressed = outcome { return }
 
-            if onScreen && !item.isBehindNotch {
-                self.synthesizeClick(at: CGPoint(x: liveBounds.midX, y: liveBounds.midY))
-            } else if !AXIsProcessTrusted() {
-                HUDController.shared.show(
-                    symbol: "hand.raised.fill",
-                    title: "Enable Accessibility",
-                    subtitle: "Required to click hidden or notch-covered items",
-                    duration: 2.2
-                )
+            let frame = await Task.detached(priority: .userInitiated) {
+                MenuBarAccessibility.currentFrame(of: item)
+            }.value
+            if let frame, frame.minX >= 0, frame.width > 0, !item.isBehindNotch {
+                self.synthesizeClick(at: CGPoint(x: frame.midX, y: frame.midY))
             } else {
-                if !self.performAXPress(for: item) {
-                    HUDController.shared.show(
-                        symbol: "menubar.rectangle",
-                        title: item.ownerName,
-                        subtitle: "Item did not expose a clickable menu bar action",
-                        duration: 1.6
-                    )
-                }
+                HUDController.shared.show(
+                    symbol: "menubar.rectangle",
+                    title: item.ownerName,
+                    subtitle: "Item did not expose a clickable menu bar action",
+                    duration: 1.6
+                )
             }
         }
-    }
-
-    private func performAXPress(for item: MenuBarExtraItem) -> Bool {
-        let appElement = AXUIElementCreateApplication(item.ownerPID)
-        var extrasValue: CFTypeRef?
-        let extrasErr = AXUIElementCopyAttributeValue(appElement, kAXExtrasMenuBarAttribute as CFString, &extrasValue)
-        guard extrasErr == .success, let extrasRef = extrasValue,
-              CFGetTypeID(extrasRef) == AXUIElementGetTypeID() else {
-            return false
-        }
-        let extrasBar = extrasRef as! AXUIElement
-
-        var childrenValue: CFTypeRef?
-        let childrenErr = AXUIElementCopyAttributeValue(extrasBar, kAXChildrenAttribute as CFString, &childrenValue)
-        guard childrenErr == .success, let children = childrenValue as? [AXUIElement], !children.isEmpty else {
-            return false
-        }
-
-        let targetChild: AXUIElement
-        if children.count == 1 {
-            targetChild = children[0]
-        } else {
-            targetChild = bestMatchingAXChild(from: children, for: item) ?? children[0]
-        }
-
-        let pressErr = AXUIElementPerformAction(targetChild, kAXPressAction as CFString)
-        return pressErr == .success
-    }
-
-    private func bestMatchingAXChild(from children: [AXUIElement], for item: MenuBarExtraItem) -> AXUIElement? {
-        let wantedTitle = item.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if !wantedTitle.isEmpty && !wantedTitle.hasPrefix("Item-") {
-            for child in children {
-                let title = axStringAttribute(child, kAXTitleAttribute)
-                let desc = axStringAttribute(child, kAXDescriptionAttribute)
-                let subrole = axStringAttribute(child, kAXSubroleAttribute)
-                if title?.localizedCaseInsensitiveContains(wantedTitle) == true
-                    || desc?.localizedCaseInsensitiveContains(wantedTitle) == true
-                    || subrole?.localizedCaseInsensitiveContains(wantedTitle) == true {
-                    return child
-                }
-            }
-        }
-
-        var best: AXUIElement?
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for child in children {
-            if let pos = axPositionAttribute(child) {
-                let dist = abs(pos.x - item.bounds.origin.x)
-                if dist < bestDistance {
-                    bestDistance = dist
-                    best = child
-                }
-            }
-        }
-        return best
-    }
-
-    private func axStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
-    }
-
-    private func axPositionAttribute(_ element: AXUIElement) -> CGPoint? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &value) == .success,
-              let val = value,
-              CFGetTypeID(val) == AXValueGetTypeID() else { return nil }
-        var point = CGPoint.zero
-        if AXValueGetValue(val as! AXValue, .cgPoint, &point) {
-            return point
-        }
-        return nil
-    }
-
-    private func liveBounds(for windowID: CGWindowID) -> CGRect? {
-        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
-              let first = list.first,
-              let boundsDict = first[kCGWindowBounds as String] as? [String: Any] else {
-            return nil
-        }
-        return CGRect(dictionaryRepresentation: boundsDict as CFDictionary)
     }
 
     private func synthesizeClick(at point: CGPoint) {
@@ -762,6 +811,12 @@ private struct MenuBarSettingsView: View {
                     module.recheckDividerOrder()
                 }
             }
+            if state.hidingMethod == .unavailable {
+                SettingsNotice("This version of macOS doesn't let apps hide menu bar icons. Search still works.")
+            }
+            if state.hidingMethod == .needsApplicationsFolder {
+                SettingsNotice("Move Rig to the Applications folder to hide icons. On this version of macOS, apps elsewhere would hide their own icons too. Search still works.")
+            }
             Picker("Hide icons", selection: Binding(
                 get: { autoCollapse },
                 set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds", value: .number(Double($0))) }
@@ -780,11 +835,17 @@ private struct MenuBarSettingsView: View {
                 get: { scrollReveal },
                 set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
             ))
-            if !context.permissionCenter.accessibilityGranted {
+            // From macOS 27.3 Accessibility can be allowed per app; Rig needs it for all apps.
+            if !context.permissionCenter.accessibilityGranted || !MenuBarAccessibility.canReadAllApps() {
                 PermissionNotice(.accessibility, center: context.permissionCenter)
             }
         } footer: {
-            Text("Hold ⌘ and drag icons to the left of the divider to hide them.")
+            switch state.hidingMethod {
+            case .appVisibility:
+                Text("Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider.")
+            case .statusItemLength, .needsApplicationsFolder, .unavailable:
+                Text("Hold ⌘ and drag icons to the left of the divider to hide them.")
+            }
         }
         .onAppear {
             module.recheckDividerOrder()
@@ -831,14 +892,34 @@ private struct MenuBarSearchBarView: View {
 
             Divider()
 
-            if filtered.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "menubar.rectangle")
+            if state.needsAccessibility {
+                VStack(spacing: 8) {
+                    Image(systemName: "hand.raised")
                         .font(.title)
                         .foregroundStyle(.tertiary)
-                    Text(state.items.isEmpty ? "No menu bar items" : "No matches")
+                    Text("Rig needs Accessibility for all apps to list menu bar items.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Open System Settings…") {
+                        module.requestAccessibility()
+                    }
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filtered.isEmpty {
+                VStack(spacing: 6) {
+                    if state.isScanning && state.items.isEmpty {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.title)
+                            .foregroundStyle(.tertiary)
+                        Text(state.items.isEmpty ? "No menu bar items" : "No matches")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
