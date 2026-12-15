@@ -16,8 +16,8 @@ public enum SideButtonNavStyle: String, Codable, CaseIterable, Sendable, Identif
 
     public var title: String {
         switch self {
-        case .brackets: return "⌘[ / ⌘] (Standard macOS)"
-        case .arrows: return "⌘← / ⌘→ (Browser / IDE)"
+        case .brackets: return "⌘[ and ⌘]"
+        case .arrows: return "⌘← and ⌘→"
         }
     }
 }
@@ -33,7 +33,23 @@ public enum MiddleButtonMode: String, Codable, CaseIterable, Sendable, Identifia
         switch self {
         case .off: return "Off"
         case .missionControl: return "Mission Control"
-        case .spacesGesture: return "Mission Control & Spaces Drag"
+        case .spacesGesture: return "Mission Control and Spaces"
+        }
+    }
+}
+
+public enum InputSourceMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case off
+    case remember
+    case rules
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .remember: return "Remember per app"
+        case .rules: return "Use app rules"
         }
     }
 }
@@ -54,8 +70,7 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
     var middleButtonMode: MiddleButtonMode
     var hyperkeyEnabled: Bool
     var hyperkeyTapEscape: Bool
-    var inputSourceAutoSwitch: Bool
-    var rememberPerAppInputSource: Bool
+    var inputSourceMode: InputSourceMode
     var showInputSourceHUD: Bool
     var appInputSourceRules: [String: String]
 
@@ -69,8 +84,7 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
         middleButtonMode: .off,
         hyperkeyEnabled: false,
         hyperkeyTapEscape: true,
-        inputSourceAutoSwitch: true,
-        rememberPerAppInputSource: true,
+        inputSourceMode: .remember,
         showInputSourceHUD: true,
         appInputSourceRules: [:]
     )
@@ -85,8 +99,7 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
         middleButtonMode: MiddleButtonMode = .off,
         hyperkeyEnabled: Bool = false,
         hyperkeyTapEscape: Bool = true,
-        inputSourceAutoSwitch: Bool = true,
-        rememberPerAppInputSource: Bool = true,
+        inputSourceMode: InputSourceMode = .remember,
         showInputSourceHUD: Bool = true,
         appInputSourceRules: [String: String] = [:]
     ) {
@@ -99,10 +112,14 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
         self.middleButtonMode = middleButtonMode
         self.hyperkeyEnabled = hyperkeyEnabled
         self.hyperkeyTapEscape = hyperkeyTapEscape
-        self.inputSourceAutoSwitch = inputSourceAutoSwitch
-        self.rememberPerAppInputSource = rememberPerAppInputSource
+        self.inputSourceMode = inputSourceMode
         self.showInputSourceHUD = showInputSourceHUD
         self.appInputSourceRules = appInputSourceRules
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case inputSourceAutoSwitch
+        case rememberPerAppInputSource
     }
 
     init(from decoder: Decoder) throws {
@@ -116,10 +133,22 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
         self.middleButtonMode = try c.decodeIfPresent(MiddleButtonMode.self, forKey: .middleButtonMode) ?? .off
         self.hyperkeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .hyperkeyEnabled) ?? false
         self.hyperkeyTapEscape = try c.decodeIfPresent(Bool.self, forKey: .hyperkeyTapEscape) ?? true
-        self.inputSourceAutoSwitch = try c.decodeIfPresent(Bool.self, forKey: .inputSourceAutoSwitch) ?? true
-        self.rememberPerAppInputSource = try c.decodeIfPresent(Bool.self, forKey: .rememberPerAppInputSource) ?? true
         self.showInputSourceHUD = try c.decodeIfPresent(Bool.self, forKey: .showInputSourceHUD) ?? true
         self.appInputSourceRules = try c.decodeIfPresent([String: String].self, forKey: .appInputSourceRules) ?? [:]
+        if let mode = try c.decodeIfPresent(InputSourceMode.self, forKey: .inputSourceMode) {
+            self.inputSourceMode = mode
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            let autoSwitch = try legacy.decodeIfPresent(Bool.self, forKey: .inputSourceAutoSwitch) ?? true
+            let remember = try legacy.decodeIfPresent(Bool.self, forKey: .rememberPerAppInputSource) ?? true
+            if !autoSwitch {
+                self.inputSourceMode = .off
+            } else if !appInputSourceRules.isEmpty || !remember {
+                self.inputSourceMode = .rules
+            } else {
+                self.inputSourceMode = .remember
+            }
+        }
     }
 }
 
@@ -144,9 +173,8 @@ private struct HyperkeyTapState: Sendable {
     var downTimestamp: CFAbsoluteTime = 0
 }
 
-/// Exponential-decay 120Hz smooth scroll animator posting fractional pixel scroll steps with zero idle CPU.
 private final class SmoothScrollAnimator: @unchecked Sendable {
-    static let syntheticTag: Int64 = 0x52494753 // 'RIGS'
+    static let syntheticTag: Int64 = 0x52494753
 
     private struct State {
         var remainingX: Double = 0
@@ -163,7 +191,6 @@ private final class SmoothScrollAnimator: @unchecked Sendable {
 
     func impulse(dx: Double, dy: Double, flags: CGEventFlags) {
         let needsStart: Bool = lock.withLock { state in
-            // Reversing scroll direction immediately cancels opposite residual momentum.
             if (state.remainingY > 0 && dy < 0) || (state.remainingY < 0 && dy > 0) {
                 state.remainingY = 0
                 state.fracY = 0
@@ -279,11 +306,8 @@ private final class SmoothScrollAnimator: @unchecked Sendable {
 @Observable
 public final class InputControlModule: UtilityModule {
     public let id = RigModuleID.input
-    public let name = "Input"
-    public let summary = "Mouse scroll tuning, smooth scrolling, linear pointer, Hyperkey, and per-app input sources"
-    public let category: ModuleCategory = .inputAndTweaks
-    public let symbolName = "computermouse"
-    public let keywords = ["mouse", "scroll", "smooth", "acceleration", "linear", "side buttons", "hyperkey", "caps lock", "keyboard", "input source", "korean", "language"]
+    public let name = "Keyboard & Mouse"
+    public let symbolName = "keyboard"
     public let requiredPermissions: Set<SystemPermission> = [.accessibility]
 
     private static let savedScalingDefaultsKey = "rig.input.savedOriginalMouseScaling"
@@ -335,8 +359,6 @@ public final class InputControlModule: UtilityModule {
     public func refreshAvailableInputSources() {
         availableInputSources = Self.fetchEnabledKeyboardInputSources()
     }
-
-    // MARK: - Configuration Application
 
     private func applyConfiguration(from context: ModuleContext) {
         let cfg = context.configStore.decodeModuleConfig(
@@ -407,7 +429,6 @@ public final class InputControlModule: UtilityModule {
         }
         defaults.set(enabled, forKey: Self.hyperkeyHIDActiveKey)
 
-        // Remap Caps Lock (0x700000039) -> F18 (0x70000006D) at HID level so press/release is crisp with zero Caps Lock latch.
         let payload = enabled
             ? #"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":30064771129,"HIDKeyboardModifierMappingDst":30064771181}]}"#
             : #"{"UserKeyMapping":[]}"#
@@ -422,8 +443,6 @@ public final class InputControlModule: UtilityModule {
             process.waitUntilExit()
         }
     }
-
-    // MARK: - Event Tap Installation & Handlers (Zero AppKit Off Main Thread)
 
     private func installEventTapHandlers(context: ModuleContext) {
         context.eventTap.setPointerHandler(id: "\(id).pointer", priority: 50) { [weak self] type, event in
@@ -453,7 +472,6 @@ public final class InputControlModule: UtilityModule {
     }
 
     private nonisolated func handleScrollWheel(_ event: CGEvent) -> EventTapDecision {
-        // Only touch discrete mouse wheel events; leave trackpad continuous gestures untouched.
         guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else {
             return .passThrough
         }
@@ -488,7 +506,6 @@ public final class InputControlModule: UtilityModule {
 
         let scale = sign * mult
 
-        // Vertical axis (axis 1): fixed-point, point, and integer deltas
         let fixedY = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
         let pointY = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
         let intY = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
@@ -505,7 +522,6 @@ public final class InputControlModule: UtilityModule {
             event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: nonZero)
         }
 
-        // Horizontal axis (axis 2): fixed-point, point, and integer deltas
         let fixedX = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
         let pointX = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
         let intX = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
@@ -528,7 +544,6 @@ public final class InputControlModule: UtilityModule {
     private nonisolated func handleOtherMouse(type: CGEventType, event: CGEvent) -> EventTapDecision {
         let button = event.getIntegerValueField(.mouseEventButtonNumber)
 
-        // Side buttons: 3 = Back, 4 = Forward
         if button == 3 || button == 4 {
             if type == .otherMouseDown {
                 let (enabled, style) = pointerState.withLock { state -> (Bool, SideButtonNavStyle) in
@@ -555,7 +570,6 @@ public final class InputControlModule: UtilityModule {
             }
         }
 
-        // Middle button: 2 = Optional Mission Control / Spaces gesture
         if button == 2 {
             let eventLocation = event.location
             switch type {
@@ -691,8 +705,6 @@ public final class InputControlModule: UtilityModule {
         up.post(tap: .cgSessionEventTap)
     }
 
-    // MARK: - Multilingual Input Source Auto-Switch & HUD
-
     private func installInputSourceObservers() {
         removeInputSourceObservers()
 
@@ -749,15 +761,13 @@ public final class InputControlModule: UtilityModule {
     }
 
     private func handleAppActivated(bundleID: String) {
-        guard availableInputSources.count >= 2, config.inputSourceAutoSwitch else { return }
+        guard availableInputSources.count >= 2 else { return }
 
         let targetID: String?
-        if let explicit = config.appInputSourceRules[bundleID] {
-            targetID = explicit
-        } else if config.rememberPerAppInputSource, let remembered = rememberedSourceByBundleID[bundleID] {
-            targetID = remembered
-        } else {
-            targetID = nil
+        switch config.inputSourceMode {
+        case .off: targetID = nil
+        case .remember: targetID = rememberedSourceByBundleID[bundleID]
+        case .rules: targetID = config.appInputSourceRules[bundleID]
         }
 
         guard let targetID,
@@ -885,8 +895,6 @@ public final class InputControlModule: UtilityModule {
         return String(localizedName.prefix(3)).uppercased()
     }
 
-    // MARK: - Settings View
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(InputControlSettingsView(module: self, context: context))
     }
@@ -910,218 +918,111 @@ private struct InputControlSettingsView: View {
         context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.input)
     }
 
-    private var runningApps: [(bundleID: String, name: String)] {
-        var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular,
-                  let bid = app.bundleIdentifier,
-                  bid != Bundle.main.bundleIdentifier,
-                  seen.insert(bid).inserted else {
-                return nil
+    private func binding<Value>(_ keyPath: WritableKeyPath<InputControlConfig, Value>) -> Binding<Value> {
+        Binding(
+            get: { config[keyPath: keyPath] },
+            set: { value in updateConfig { $0[keyPath: keyPath] = value } }
+        )
+    }
+
+    private var sideButtons: Binding<SideButtonNavStyle?> {
+        Binding(
+            get: { config.sideButtonNavigation ? config.sideButtonStyle : nil },
+            set: { style in
+                updateConfig {
+                    $0.sideButtonNavigation = style != nil
+                    if let style { $0.sideButtonStyle = style }
+                }
             }
-            return (bid, app.localizedName ?? bid)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        )
+    }
+
+    private func ruleBinding(for bundleID: String) -> Binding<String> {
+        Binding(
+            get: { config.appInputSourceRules[bundleID] ?? module.availableInputSources.first?.id ?? "" },
+            set: { sourceID in updateConfig { $0.appInputSourceRules[bundleID] = sourceID } }
+        )
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupedSection("Mouse & Scroll") {
-                SettingsRow(
-                    "Reverse mouse wheel scroll only",
-                    subtitle: "Flips vertical and horizontal discrete wheel axes while keeping trackpad natural scroll."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.reverseMouseScroll },
-                        set: { v in updateConfig { $0.reverseMouseScroll = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
+        Section {
+            SettingsToggle("Reverse scroll direction", isOn: binding(\.reverseMouseScroll))
+            SettingsToggle("Smooth scrolling", isOn: binding(\.smoothScroll))
+            Picker("Middle button", selection: binding(\.middleButtonMode)) {
+                ForEach(MiddleButtonMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
                 }
-                InsetDivider()
-                SettingsRow(
-                    "Smooth wheel scrolling",
-                    subtitle: "Interpolates stepped mouse wheel clicks with exponential-decay pixel frames."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.smoothScroll },
-                        set: { v in updateConfig { $0.smoothScroll = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
+            }
+            Picker("Side buttons", selection: sideButtons) {
+                Text("Off").tag(SideButtonNavStyle?.none)
+                ForEach(SideButtonNavStyle.allCases) { style in
+                    Text(style.title).tag(SideButtonNavStyle?.some(style))
                 }
-                InsetDivider()
-                SettingsRow("Mouse scroll speed") {
-                    HStack(spacing: 10) {
+            }
+        } header: {
+            Text("Mouse")
+        } footer: {
+            Text("Applies to mice only. Trackpad scrolling is unchanged.")
+        }
+
+        Section("Keyboard") {
+            SettingsToggle("Caps Lock as Hyper key", isOn: binding(\.hyperkeyEnabled))
+            SettingsSubToggle("Press Caps Lock alone for Escape", isOn: binding(\.hyperkeyTapEscape))
+                .disabled(!config.hyperkeyEnabled)
+        }
+
+        if module.availableInputSources.count >= 2 {
+            Section("Input source") {
+                Picker("Switch automatically", selection: binding(\.inputSourceMode)) {
+                    ForEach(InputSourceMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                if config.inputSourceMode == .rules {
+                    ForEach(config.appInputSourceRules.keys.sorted(), id: \.self) { bundleID in
+                        HStack {
+                            AppLabel(AppReference(bundleID: bundleID))
+                            Spacer()
+                            Picker("Input source", selection: ruleBinding(for: bundleID)) {
+                                ForEach(module.availableInputSources) { source in
+                                    Text(source.localizedName).tag(source.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            RemoveButton {
+                                updateConfig { $0.appInputSourceRules.removeValue(forKey: bundleID) }
+                            }
+                        }
+                    }
+                    Button("Add App…") {
+                        guard let app = AppReference.choose(),
+                              config.appInputSourceRules[app.bundleID] == nil,
+                              let firstSource = module.availableInputSources.first else { return }
+                        updateConfig { $0.appInputSourceRules[app.bundleID] = firstSource.id }
+                    }
+                }
+                SettingsToggle("Show indicator when switching", isOn: binding(\.showInputSourceHUD))
+            }
+        }
+
+        Section {
+            DisclosureGroup("Advanced") {
+                SettingsToggle("Linear pointer acceleration", isOn: binding(\.linearPointer))
+                LabeledContent("Mouse scroll speed") {
+                    HStack {
                         Slider(
                             value: Binding(
                                 get: { config.scrollMultiplier },
-                                set: { v in updateConfig { $0.scrollMultiplier = (v * 4).rounded() / 4 } }
+                                set: { value in updateConfig { $0.scrollMultiplier = (value * 4).rounded() / 4 } }
                             ),
                             in: 0.5...3.0,
                             step: 0.25
                         )
                         .frame(width: 120)
                         Text(String(format: "%.2gx", config.scrollMultiplier))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
                             .frame(width: 38, alignment: .trailing)
-                    }
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Disable mouse pointer acceleration",
-                    subtitle: "Applies linear pointer tracking and safely restores your original curve on exit."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.linearPointer },
-                        set: { v in updateConfig { $0.linearPointer = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow("Side buttons (Back / Forward)") {
-                    Toggle("", isOn: Binding(
-                        get: { config.sideButtonNavigation },
-                        set: { v in updateConfig { $0.sideButtonNavigation = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                if config.sideButtonNavigation {
-                    InsetDivider()
-                    SettingsRow("Side button shortcut") {
-                        Picker("", selection: Binding(
-                            get: { config.sideButtonStyle },
-                            set: { v in updateConfig { $0.sideButtonStyle = v } }
-                        )) {
-                            ForEach(SideButtonNavStyle.allCases) { style in
-                                Text(style.title).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 190)
-                    }
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Middle button gesture",
-                    subtitle: "Click for Mission Control, or drag left/right/up/down for Spaces and Exposé."
-                ) {
-                    Picker("", selection: Binding(
-                        get: { config.middleButtonMode },
-                        set: { v in updateConfig { $0.middleButtonMode = v } }
-                    )) {
-                        ForEach(MiddleButtonMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 210)
-                }
-            }
-
-            GroupedSection("Keyboard — Hyperkey") {
-                SettingsRow(
-                    "Caps Lock as Hyperkey (⌃⌥⇧⌘)",
-                    subtitle: "Hold Caps Lock with any key to trigger ⌃⌥⇧⌘ shortcuts without toggling Caps Lock."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.hyperkeyEnabled },
-                        set: { v in updateConfig { $0.hyperkeyEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                if config.hyperkeyEnabled {
-                    InsetDivider()
-                    SettingsRow(
-                        "Quick-tap Caps Lock for Escape",
-                        subtitle: "Tapping and releasing Caps Lock alone sends Escape."
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { config.hyperkeyTapEscape },
-                            set: { v in updateConfig { $0.hyperkeyTapEscape = v } }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                }
-            }
-
-            // CRITICAL: Hide the entire Input Source section when fewer than 2 keyboard input sources are enabled.
-            if module.availableInputSources.count >= 2 {
-                GroupedSection("Input Source Auto-Switch") {
-                    SettingsRow(
-                        "Automatically switch input source per app",
-                        subtitle: "Applies per-app rules or remembers your last keyboard layout for each app."
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { config.inputSourceAutoSwitch },
-                            set: { v in updateConfig { $0.inputSourceAutoSwitch = v } }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Remember last input source per app") {
-                        Toggle("", isOn: Binding(
-                            get: { config.rememberPerAppInputSource },
-                            set: { v in updateConfig { $0.rememberPerAppInputSource = v } }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow(
-                        "Show HUD pill on input source change",
-                        subtitle: "Briefly displays the active language indicator when switching layouts."
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { config.showInputSourceHUD },
-                            set: { v in updateConfig { $0.showInputSourceHUD = v } }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                    InsetDivider()
-                    SettingsRow("Per-app input source rules") {
-                        Menu("Add App Rule") {
-                            ForEach(runningApps.filter { config.appInputSourceRules[$0.bundleID] == nil }, id: \.bundleID) { app in
-                                Button(app.name) {
-                                    if let firstSource = module.availableInputSources.first {
-                                        updateConfig { $0.appInputSourceRules[app.bundleID] = firstSource.id }
-                                    }
-                                }
-                            }
-                        }
-                        .frame(width: 130)
-                    }
-
-                    ForEach(config.appInputSourceRules.keys.sorted(), id: \.self) { bundleID in
-                        InsetDivider()
-                        SettingsRow(bundleID) {
-                            HStack(spacing: 8) {
-                                Picker("", selection: Binding(
-                                    get: { config.appInputSourceRules[bundleID] ?? module.availableInputSources.first?.id ?? "" },
-                                    set: { sourceID in updateConfig { $0.appInputSourceRules[bundleID] = sourceID } }
-                                )) {
-                                    ForEach(module.availableInputSources) { source in
-                                        Text("\(source.shortLabel) — \(source.localizedName)").tag(source.id)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 180)
-
-                                Button(role: .destructive) {
-                                    updateConfig { $0.appInputSourceRules.removeValue(forKey: bundleID) }
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
                     }
                 }
             }

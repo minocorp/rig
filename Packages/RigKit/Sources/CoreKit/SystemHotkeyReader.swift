@@ -50,7 +50,6 @@ public enum SystemHotkeyReader {
     ]
 
     public static func loadActiveSystemHotkeys() -> [SystemHotkeyConflict] {
-        // Read live cfprefsd preferences so changes in System Settings reflect immediately
         guard let raw = CFPreferencesCopyAppValue(
             "AppleSymbolicHotKeys" as CFString,
             "com.apple.symbolichotkeys" as CFString

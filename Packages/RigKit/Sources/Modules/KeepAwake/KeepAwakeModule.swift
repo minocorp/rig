@@ -7,9 +7,6 @@ import IOKit.ps
 import IOKit.pwr_mgt
 import Observation
 import SwiftUI
-import UniformTypeIdentifiers
-
-// MARK: - Models
 
 public struct WatchedAppItem: Codable, Identifiable, Hashable, Sendable {
     public var id: String { bundleID }
@@ -29,7 +26,7 @@ public enum KeepAwakeReason: Equatable, Sendable {
 }
 
 private struct KeepAwakeConfig: Codable, Equatable, Sendable {
-    var defaultDurationMinutes: Int = 120 // 0 = indefinite
+    var defaultDurationMinutes: Int = 120
     var preventDisplaySleep: Bool = true
     var watchedApps: [WatchedAppItem] = []
     var stopOnLowBattery: Bool = true
@@ -74,19 +71,16 @@ public struct PowerSourceSnapshot: Equatable, Sendable {
     }
 }
 
-// MARK: - Observable State
-
 @MainActor
 @Observable
 public final class KeepAwakeState {
     public var isActive: Bool = false
     public var reason: KeepAwakeReason?
-    public var selectedMinutes: Int = 120 // 0 = indefinite
+    public var selectedMinutes: Int = 120
     public var endDate: Date?
     public var remainingSeconds: Int?
     public var power: PowerSourceSnapshot = PowerSourceSnapshot.current()
 
-    // Persisted preferences mirrored for reactive UI
     public var preventDisplaySleep: Bool = true
     public var watchedApps: [WatchedAppItem] = []
     public var snoozedBundleIDs: Set<String> = []
@@ -95,34 +89,16 @@ public final class KeepAwakeState {
     public var autoActivateOnAC: Bool = false
     public var clamshellEnabled: Bool = false
     public var clamshellApplied: Bool = false
-    public var clamshellStatusMessage: String?
     public var showMenuBarIcon: Bool = false
 
-    public var statusLabel: String {
-        guard isActive else {
-            if !snoozedBundleIDs.isEmpty {
-                return "Off (watched app snoozed)"
-            }
-            return "Off"
-        }
-        switch reason {
-        case .watchedApp(let appName):
-            return "Active while \(appName) is running"
-        case .acPower:
-            return "Active on AC power"
-        case .manual, .none:
-            guard let remainingSeconds else { return "Indefinite" }
-            let h = remainingSeconds / 3600
-            let m = (remainingSeconds % 3600) / 60
-            let s = remainingSeconds % 60
-            if h > 0 {
-                return "\(h)h \(m)m remaining"
-            }
-            if m > 0 {
-                return "\(m)m \(s)s remaining"
-            }
-            return "\(max(1, s))s remaining"
-        }
+    public var tileStatus: String {
+        guard isActive else { return "Off" }
+        guard reason == .manual || reason == nil, let remainingSeconds else { return "On" }
+        let h = remainingSeconds / 3600
+        let m = (remainingSeconds % 3600) / 60
+        if h > 0 { return "\(h)h \(m)m" }
+        if m > 0 { return "\(m)m" }
+        return "\(max(1, remainingSeconds))s"
     }
 
     public var compactMenuBarLabel: String? {
@@ -135,8 +111,6 @@ public final class KeepAwakeState {
         return "\(max(1, m))m"
     }
 }
-
-// MARK: - Helper Boxes
 
 @MainActor
 private final class KeepAwakeStatusBarTarget: NSObject {
@@ -162,23 +136,14 @@ private func rigPowerSourceCallback(_ context: UnsafeMutableRawPointer?) {
     box.onChange()
 }
 
-// MARK: - KeepAwakeModule
-
 @MainActor
 public final class KeepAwakeModule: UtilityModule {
     public let id = RigModuleID.keepAwake
     public let name = "Keep Awake"
-    public let summary = "Prevent sleep with timers, clock targets, watched apps, battery guards, and clamshell mode"
-    public let category: ModuleCategory = .hardwareAndAudio
     public let symbolName = "cup.and.saucer"
-    public let keywords: [String] = [
-        "awake", "caffeinate", "amphetamine", "sleep", "display",
-        "clamshell", "lid", "battery", "timer", "power", "screen"
-    ]
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.systemHelper]
     public let supportsControlCenter = true
-    public let defaultControlCenterPinned = true
 
     public let defaultHotkeys: [String: HotkeySpec] = [
         "keepAwake.toggle": HotkeySpec(
@@ -202,12 +167,10 @@ public final class KeepAwakeModule: UtilityModule {
     private weak var moduleContext: ModuleContext?
     private var config = KeepAwakeConfig()
 
-    // IOPMAssertion tracking
     private var assertionID: IOPMAssertionID = 0
     private var hasAssertion = false
     private var activeAssertionPreventsDisplaySleep = true
 
-    // Timers & observers
     private var countdownTimer: Timer?
     private var powerPollTimer: Timer?
     private var launchObserver: NSObjectProtocol?
@@ -216,11 +179,9 @@ public final class KeepAwakeModule: UtilityModule {
     private var powerRunLoopSource: CFRunLoopSource?
     private var powerCallbackUnmanaged: Unmanaged<PowerCallbackBox>?
 
-    // Trigger overrides
     private var manualACOverride = false
     private var wasPluggedInLastCheck = true
 
-    // Optional menu bar cup icon
     private var statusItem: NSStatusItem?
     private var statusTarget: KeepAwakeStatusBarTarget?
 
@@ -256,7 +217,6 @@ public final class KeepAwakeModule: UtilityModule {
         state.remainingSeconds = nil
         releaseAssertion()
 
-        // Guaranteed clamshell cleanup on stop
         if state.clamshellApplied || state.clamshellEnabled {
             _ = await moduleContext?.helperManager.setClamshellSleepDisabled(false)
             state.clamshellApplied = false
@@ -267,7 +227,6 @@ public final class KeepAwakeModule: UtilityModule {
         let previousPreventDisplay = state.preventDisplaySleep
         loadConfig(from: context.configStore)
 
-        // Immediately replace active IOPMAssertion when preventDisplaySleep changes live
         if hasAssertion && previousPreventDisplay != state.preventDisplaySleep {
             replaceAssertionForCurrentMode()
         }
@@ -277,11 +236,8 @@ public final class KeepAwakeModule: UtilityModule {
         await syncClamshellOverride()
     }
 
-    // MARK: - Config Persistence
-
     private func loadConfig(from store: ConfigStore) {
         var loaded = store.decodeModuleConfig(KeepAwakeConfig.self, moduleID: id, default: KeepAwakeConfig())
-        // Migrate legacy watchedBundleIDs array if watchedApps is empty
         if loaded.watchedApps.isEmpty,
            let legacyBundleIDs = store.moduleValue(moduleID: id, key: "watchedBundleIDs")?.stringArrayValue,
            !legacyBundleIDs.isEmpty {
@@ -312,8 +268,6 @@ public final class KeepAwakeModule: UtilityModule {
         moduleContext?.configStore.encodeModuleConfig(config, moduleID: id)
     }
 
-    // MARK: - Public Controls
-
     public func toggleManual(showHUD: Bool = false) {
         if state.isActive {
             deactivateByUser(showHUD: showHUD)
@@ -333,7 +287,7 @@ public final class KeepAwakeModule: UtilityModule {
         if showHUD {
             let subtitle: String
             if minutes == 0 {
-                subtitle = "Indefinite"
+                subtitle = "Indefinitely"
             } else if minutes >= 60 && minutes % 60 == 0 {
                 subtitle = "\(minutes / 60)h"
             } else {
@@ -343,33 +297,7 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    public func activateUntil(clockDate: Date, showHUD: Bool = false) {
-        let now = Date()
-        let cal = Calendar.current
-        let hm = cal.dateComponents([.hour, .minute], from: clockDate)
-        var target = cal.date(
-            bySettingHour: hm.hour ?? 0,
-            minute: hm.minute ?? 0,
-            second: 0,
-            of: now
-        ) ?? clockDate
-
-        if target <= now.addingTimeInterval(30) {
-            target = cal.date(byAdding: .day, value: 1, to: target) ?? target.addingTimeInterval(86_400)
-        }
-
-        state.snoozedBundleIDs.removeAll()
-        manualACOverride = false
-        applyActiveSession(reason: .manual, endDate: target)
-
-        if showHUD {
-            let formatted = target.formatted(date: .omitted, time: .shortened)
-            HUDController.shared.show(symbol: "cup.and.saucer.fill", title: "Keep Awake On", subtitle: "Until \(formatted)")
-        }
-    }
-
     public func deactivateByUser(showHUD: Bool = false) {
-        // Snooze all currently running watched apps so Keep Awake genuinely stays OFF until relaunch or manual re-enable
         let watchedIDs = Set(state.watchedApps.map(\.bundleID))
         for app in NSWorkspace.shared.runningApplications {
             if let bid = app.bundleIdentifier, watchedIDs.contains(bid) {
@@ -385,8 +313,6 @@ public final class KeepAwakeModule: UtilityModule {
             HUDController.shared.show(symbol: "cup.and.saucer", title: "Keep Awake Off")
         }
     }
-
-    // MARK: - Settings Mutators
 
     public func setDefaultDuration(minutes: Int) {
         state.selectedMinutes = max(0, minutes)
@@ -428,7 +354,6 @@ public final class KeepAwakeModule: UtilityModule {
 
     public func setClamshellEnabled(_ enabled: Bool) {
         state.clamshellEnabled = enabled
-        state.clamshellStatusMessage = nil
         persistConfig()
         Task { @MainActor [weak self] in
             await self?.syncClamshellOverride()
@@ -440,8 +365,6 @@ public final class KeepAwakeModule: UtilityModule {
         persistConfig()
         syncMenuBarItem()
     }
-
-    // MARK: - Watched Apps Management
 
     public func addWatchedApp(bundleID: String, name: String) {
         guard !bundleID.isEmpty,
@@ -462,63 +385,12 @@ public final class KeepAwakeModule: UtilityModule {
         evaluateSmartTriggers()
     }
 
-    public func pickWatchedAppFromPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Application to Keep Mac Awake"
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            guard let bundle = Bundle(url: url),
-                  let bid = bundle.bundleIdentifier else {
-                continue
-            }
-            let appName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? url.deletingPathExtension().lastPathComponent
-            addWatchedApp(bundleID: bid, name: appName)
-        }
-    }
-
-    public func runningCandidateApps() -> [WatchedAppItem] {
-        let watched = Set(state.watchedApps.map(\.bundleID))
-        var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular }
-            .compactMap { app -> WatchedAppItem? in
-                guard let bid = app.bundleIdentifier,
-                      !watched.contains(bid),
-                      seen.insert(bid).inserted else {
-                    return nil
-                }
-                return WatchedAppItem(bundleID: bid, name: app.localizedName ?? bid)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    public func isAppRunning(bundleID: String) -> Bool {
-        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID }
-    }
-
-    public func appIcon(forBundleID bundleID: String) -> NSImage? {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        return nil
-    }
-
     private static func displayName(forBundleID bundleID: String) -> String {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             return url.deletingPathExtension().lastPathComponent
         }
         return bundleID.split(separator: ".").last.map(String.init) ?? bundleID
     }
-
-    // MARK: - Core Session & Assertion Lifecycle
 
     private func applyActiveSession(reason: KeepAwakeReason, endDate: Date?) {
         state.reason = reason
@@ -575,7 +447,7 @@ public final class KeepAwakeModule: UtilityModule {
         let rem = Int(ceil(endDate.timeIntervalSinceNow))
         if rem <= 0 {
             deactivateInternal()
-            HUDController.shared.show(symbol: "cup.and.saucer", title: "Keep Awake Finished")
+            HUDController.shared.show(symbol: "cup.and.saucer", title: "Keep Awake Off")
             evaluateSmartTriggers()
         } else {
             state.remainingSeconds = rem
@@ -607,7 +479,6 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    /// Creates the replacement assertion before releasing the previous one so sleep is never briefly re-allowed.
     private func replaceAssertionForCurrentMode() {
         let oldID = assertionID
         let hadOld = hasAssertion
@@ -639,27 +510,19 @@ public final class KeepAwakeModule: UtilityModule {
         hasAssertion = false
     }
 
-    // MARK: - Clamshell Mode via RigSystemHelper
-
     private func syncClamshellOverride() async {
         guard let helper = moduleContext?.helperManager else { return }
         let shouldDisableClamshellSleep = state.isActive && state.clamshellEnabled
         if shouldDisableClamshellSleep == state.clamshellApplied {
             return
         }
-        let (ok, message) = await helper.setClamshellSleepDisabled(shouldDisableClamshellSleep)
+        let (ok, _) = await helper.setClamshellSleepDisabled(shouldDisableClamshellSleep)
         if ok {
             state.clamshellApplied = shouldDisableClamshellSleep
-            state.clamshellStatusMessage = nil
-        } else {
-            if !shouldDisableClamshellSleep {
-                state.clamshellApplied = false
-            }
-            state.clamshellStatusMessage = message
+        } else if !shouldDisableClamshellSleep {
+            state.clamshellApplied = false
         }
     }
-
-    // MARK: - Workspace & Power Source Triggers
 
     private func installWorkspaceObservers() {
         removeWorkspaceObservers()
@@ -674,7 +537,6 @@ public final class KeepAwakeModule: UtilityModule {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let bid = launchedBundleID {
-                    // Relaunching a previously snoozed app clears its snooze
                     self.state.snoozedBundleIDs.remove(bid)
                 }
                 self.evaluateSmartTriggers()
@@ -690,7 +552,6 @@ public final class KeepAwakeModule: UtilityModule {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let bid = terminatedBundleID {
-                    // Once the snoozed app exits, future launches will trigger Keep Awake again
                     self.state.snoozedBundleIDs.remove(bid)
                 }
                 self.evaluateSmartTriggers()
@@ -759,7 +620,6 @@ public final class KeepAwakeModule: UtilityModule {
         state.power = snapshot
         wasPluggedInLastCheck = snapshot.isPluggedIn
 
-        // If unplugged and later replugged, reset manual AC override
         if prevPlugged && !snapshot.isPluggedIn {
             manualACOverride = false
         }
@@ -769,25 +629,22 @@ public final class KeepAwakeModule: UtilityModule {
     private func evaluateSmartTriggers() {
         let power = state.power
 
-        // 1. Low battery guard takes highest priority when on battery power
         if state.stopOnLowBattery && power.hasBattery && !power.isPluggedIn && power.batteryPercent <= state.lowBatteryPercent {
             if state.isActive {
                 deactivateInternal()
                 HUDController.shared.show(
                     symbol: "battery.25percent",
-                    title: "Keep Awake Paused",
-                    subtitle: "Battery reached \(power.batteryPercent)%"
+                    title: "Keep Awake Off",
+                    subtitle: "Battery at \(power.batteryPercent)%"
                 )
             }
             return
         }
 
-        // If user started a manual timed/indefinite session, do not override it
         if state.isActive && state.reason == .manual {
             return
         }
 
-        // 2. Watched Apps trigger (respecting manual snooze override)
         let runningByBundle = Dictionary(
             NSWorkspace.shared.runningApplications.compactMap { app -> (String, NSRunningApplication)? in
                 guard let bid = app.bundleIdentifier else { return nil }
@@ -808,7 +665,6 @@ public final class KeepAwakeModule: UtilityModule {
             deactivateInternal()
         }
 
-        // 3. Auto-activate while plugged into AC power
         if state.autoActivateOnAC && power.isPluggedIn && !manualACOverride {
             if !state.isActive {
                 applyActiveSession(reason: .acPower, endDate: nil)
@@ -817,8 +673,6 @@ public final class KeepAwakeModule: UtilityModule {
             deactivateInternal()
         }
     }
-
-    // MARK: - Optional Menu Bar Status Item
 
     private func syncMenuBarItem() {
         if state.showMenuBarIcon {
@@ -845,11 +699,11 @@ public final class KeepAwakeModule: UtilityModule {
         button.imagePosition = .imageLeading
         if let label = state.compactMenuBarLabel {
             button.title = " \(label)"
-            button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize(for: .small), weight: .medium)
         } else {
             button.title = ""
         }
-        button.toolTip = "Keep Awake: \(state.statusLabel) (Click to toggle)"
+        button.toolTip = "Keep Awake"
     }
 
     private func removeMenuBarItem() {
@@ -860,319 +714,116 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(KeepAwakeSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(KeepAwakeControlSection(module: self, state: state, context: context))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [ControlCenterItem(id: "keepAwake.tile") { KeepAwakeTile(module: self, state: state) }]
     }
 }
 
-// MARK: - Control Center View
-
-private struct KeepAwakeControlSection: View {
+private struct KeepAwakeTile: View {
     let module: KeepAwakeModule
     let state: KeepAwakeState
-    let context: ModuleContext
 
-    private let presets: [(label: String, minutes: Int)] = [
-        ("15m", 15), ("30m", 30), ("1h", 60), ("2h", 120), ("4h", 240), ("∞", 0)
+    private let durations: [(title: String, minutes: Int)] = [
+        ("15 Minutes", 15), ("30 Minutes", 30), ("1 Hour", 60), ("2 Hours", 120), ("Indefinitely", 0)
     ]
 
     var body: some View {
-        GroupedSection {
-            SettingsRow("Keep Awake", subtitle: state.statusLabel) {
-                HStack(spacing: 8) {
-                    if state.clamshellApplied {
-                        StatusBadge("Lid Open-Free", color: .orange)
+        ControlTile(
+            "Keep Awake",
+            status: state.tileStatus,
+            symbolName: "cup.and.saucer",
+            isOn: state.isActive,
+            action: { module.toggleManual() },
+            menu: {
+                ForEach(durations, id: \.minutes) { duration in
+                    Button(duration.title) {
+                        module.activate(minutes: duration.minutes)
                     }
-                    Toggle("", isOn: Binding(
-                        get: { state.isActive },
-                        set: { on in
-                            if on { module.activate(minutes: state.selectedMinutes) }
-                            else { module.deactivateByUser() }
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
                 }
             }
-
-            HStack(spacing: 4) {
-                ForEach(presets, id: \.minutes) { preset in
-                    Button(preset.label) {
-                        module.activate(minutes: preset.minutes)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(state.isActive && state.reason == .manual && state.selectedMinutes == preset.minutes ? .accentColor : nil)
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-        }
+        )
     }
 }
-
-// MARK: - Settings View
 
 private struct KeepAwakeSettingsView: View {
     let module: KeepAwakeModule
     let state: KeepAwakeState
     let context: ModuleContext
 
-    @State private var customMinutes: Int = 45
-    @State private var untilClockTime: Date = Calendar.current.date(byAdding: .hour, value: 1, to: Date()) ?? Date()
+    private var batteryStopBinding: Binding<Int> {
+        Binding(
+            get: { state.stopOnLowBattery ? state.lowBatteryPercent : 0 },
+            set: { percent in
+                if percent == 0 {
+                    module.setStopOnLowBattery(false)
+                } else {
+                    module.setLowBatteryPercent(percent)
+                    module.setStopOnLowBattery(true)
+                }
+            }
+        )
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Session & Timers
-            GroupedSection("Session & Timers") {
-                SettingsRow("Current Status", subtitle: state.statusLabel) {
-                    HStack(spacing: 8) {
-                        StatusBadge(state.isActive ? "Awake" : "Off", color: state.isActive ? .green : .secondary)
-                        Button(state.isActive ? "Turn Off" : "Turn On") {
-                            module.toggleManual()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                InsetDivider()
-
-                SettingsRow("Default Duration") {
-                    Picker("", selection: Binding(
-                        get: { state.selectedMinutes },
-                        set: { module.setDefaultDuration(minutes: $0) }
-                    )) {
-                        Text("15 minutes").tag(15)
-                        Text("30 minutes").tag(30)
-                        Text("1 hour").tag(60)
-                        Text("2 hours").tag(120)
-                        Text("4 hours").tag(240)
-                        Text("Indefinite").tag(0)
-                    }
-                    .labelsHidden()
-                    .frame(width: 140)
-                }
-
-                InsetDivider()
-
-                SettingsRow("Custom Duration", subtitle: "Start a one-off session for any number of minutes.") {
-                    HStack(spacing: 8) {
-                        Stepper("\(customMinutes) min", value: $customMinutes, in: 5...720, step: 5)
-                            .monospacedDigit()
-                        Button("Start") {
-                            module.activate(minutes: customMinutes, showHUD: true)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                InsetDivider()
-
-                SettingsRow("Keep Awake Until Clock Time", subtitle: "Uses wall-clock target time with zero sleep drift.") {
-                    HStack(spacing: 8) {
-                        DatePicker("", selection: $untilClockTime, displayedComponents: .hourAndMinute)
-                            .labelsHidden()
-                            .frame(width: 90)
-                        Button("Activate") {
-                            module.activateUntil(clockDate: untilClockTime, showHUD: true)
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                InsetDivider()
-
-                SettingsRow("Prevent Display Sleep", subtitle: "Keep screen lit as well as preventing system idle sleep. Updates active sessions immediately.") {
-                    Toggle("", isOn: Binding(
-                        get: { state.preventDisplaySleep },
-                        set: { module.setPreventDisplaySleep($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                InsetDivider()
-
-                SettingsRow("Global Shortcut") {
-                    KeycapRecorder(
-                        spec: Binding(
-                            get: { context.configStore.hotkey(for: "keepAwake.toggle") },
-                            set: { context.hotkeyRegistry.updateShortcut($0, for: "keepAwake.toggle") }
-                        ),
-                        host: context.host,
-                        conflictText: context.hotkeyRegistry.conflictDescription(for: "keepAwake.toggle")
-                    )
-                }
-
-                InsetDivider()
-
-                SettingsRow("Menu Bar Cup Icon", subtitle: "Show a dedicated Keep Awake cup indicator and countdown in the menu bar.") {
-                    Toggle("", isOn: Binding(
-                        get: { state.showMenuBarIcon },
-                        set: { module.setShowMenuBarIcon($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
+        Section {
+            Picker("Default duration", selection: Binding(
+                get: { state.selectedMinutes },
+                set: { module.setDefaultDuration(minutes: $0) }
+            )) {
+                Text("15 Minutes").tag(15)
+                Text("30 Minutes").tag(30)
+                Text("1 Hour").tag(60)
+                Text("2 Hours").tag(120)
+                Text("4 Hours").tag(240)
+                Text("Indefinitely").tag(0)
             }
-
-            // Watched Apps
-            GroupedSection("Watched Applications") {
-                SettingsRow(
-                    "Auto-Activate for Apps",
-                    subtitle: "Automatically stay awake while any listed app runs. Clicking Off snoozes running apps until they relaunch."
-                ) {
-                    HStack(spacing: 6) {
-                        Menu("Add Running…") {
-                            let candidates = module.runningCandidateApps()
-                            if candidates.isEmpty {
-                                Text("No additional running apps")
-                            } else {
-                                ForEach(candidates) { app in
-                                    Button(app.name) {
-                                        module.addWatchedApp(bundleID: app.bundleID, name: app.name)
-                                    }
-                                }
-                            }
-                        }
-                        .controlSize(.small)
-
-                        Button("Browse…") {
-                            module.pickWatchedAppFromPanel()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                if !state.watchedApps.isEmpty {
-                    ForEach(state.watchedApps) { app in
-                        InsetDivider()
-                        HStack(spacing: 10) {
-                            if let icon = module.appIcon(forBundleID: app.bundleID) {
-                                Image(nsImage: icon)
-                                    .resizable()
-                                    .frame(width: 20, height: 20)
-                            } else {
-                                Image(systemName: "app.fill")
-                                    .frame(width: 20, height: 20)
-                                    .foregroundStyle(.secondary)
-                            }
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 6) {
-                                    Text(app.name)
-                                        .font(.body)
-                                    if state.snoozedBundleIDs.contains(app.bundleID) {
-                                        StatusBadge("Snoozed", color: .orange)
-                                    } else if module.isAppRunning(bundleID: app.bundleID) {
-                                        StatusBadge("Running", color: .green)
-                                    }
-                                }
-                                Text(app.bundleID)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                module.removeWatchedApp(bundleID: app.bundleID)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                    }
-                }
-            }
-
-            // Smart Power Triggers
-            GroupedSection("Smart Power Triggers") {
-                SettingsRow(
-                    "Auto-Stop on Low Battery",
-                    subtitle: state.power.hasBattery
-                        ? "Current battery: \(state.power.batteryPercent)% (\(state.power.isPluggedIn ? "Plugged in" : "On battery"))."
-                        : "Automatically pauses Keep Awake on battery-powered Macs."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { state.stopOnLowBattery },
-                        set: { module.setStopOnLowBattery($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                if state.stopOnLowBattery {
-                    InsetDivider()
-                    SettingsRow("Low Battery Threshold") {
-                        Stepper("\(state.lowBatteryPercent)%", value: Binding(
-                            get: { state.lowBatteryPercent },
-                            set: { module.setLowBatteryPercent($0) }
-                        ), in: 5...50, step: 5)
-                        .monospacedDigit()
-                    }
-                }
-
-                InsetDivider()
-
-                SettingsRow(
-                    "Auto-Activate on AC Power",
-                    subtitle: "Keep your Mac awake automatically whenever connected to a power adapter."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { state.autoActivateOnAC },
-                        set: { module.setAutoActivateOnAC($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            // Clamshell (Closed-Display) Mode
-            GroupedSection("Closed-Display (Clamshell) Mode") {
-                SettingsRow(
-                    "System Helper Status",
-                    subtitle: state.clamshellStatusMessage ?? "Privileged helper required to prevent sleep when the laptop lid is closed without an external monitor."
-                ) {
-                    HStack(spacing: 8) {
-                        StatusBadge(
-                            context.helperManager.status.displayLabel,
-                            color: context.helperManager.status == .enabled ? .green : .orange
-                        )
-                        if context.helperManager.status != .enabled {
-                            Button(context.helperManager.status == .requiresApproval ? "Approve Helper" : "Install Helper") {
-                                context.helperManager.installOrApprove()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-
-                InsetDivider()
-
-                SettingsRow(
-                    "Allow Closed-Display While Awake",
-                    subtitle: "Disables lid-close sleep while Keep Awake is active and always restores normal sleep when turned off."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { state.clamshellEnabled },
-                        set: { module.setClamshellEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .disabled(context.helperManager.status != .enabled)
-                }
-            }
+            SettingsToggle("Keep display on", isOn: Binding(
+                get: { state.preventDisplaySleep },
+                set: { module.setPreventDisplaySleep($0) }
+            ))
+            SettingsToggle("Show in menu bar", isOn: Binding(
+                get: { state.showMenuBarIcon },
+                set: { module.setShowMenuBarIcon($0) }
+            ))
         }
-        .onAppear {
-            context.helperManager.refreshStatus()
+
+        Section("Start automatically") {
+            SettingsToggle("When connected to power", isOn: Binding(
+                get: { state.autoActivateOnAC },
+                set: { module.setAutoActivateOnAC($0) }
+            ))
+        }
+
+        Section("Stay awake while these apps are open") {
+            AppListEditor(
+                state.watchedApps.map { AppReference(bundleID: $0.bundleID, name: $0.name) },
+                onAdd: { module.addWatchedApp(bundleID: $0.bundleID, name: $0.name) },
+                onRemove: { module.removeWatchedApp(bundleID: $0.bundleID) }
+            )
+        }
+
+        Section {
+            DisclosureGroup("Advanced") {
+                Picker("Stop on low battery", selection: batteryStopBinding) {
+                    Text("Never").tag(0)
+                    ForEach(Array(stride(from: 5, through: 50, by: 5)), id: \.self) { percent in
+                        Text("At \(percent)%").tag(percent)
+                    }
+                }
+                SettingsToggle("Stay awake with the lid closed", isOn: Binding(
+                    get: { state.clamshellEnabled },
+                    set: { module.setClamshellEnabled($0) }
+                ))
+                if state.clamshellEnabled && context.helperManager.status != .enabled {
+                    SettingsNotice("Needs the Rig helper", actionTitle: "Install…") {
+                        context.helperManager.installOrApprove()
+                    }
+                }
+            }
         }
     }
 }

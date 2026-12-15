@@ -123,7 +123,6 @@ public final class PermissionCenter {
         activePollSubscribers = 0
     }
 
-    /// Enables short-lived polling only while Settings/Onboarding is visible or awaiting approval.
     public func beginActivePolling() {
         activePollSubscribers += 1
         guard activePollTimer == nil else { return }
@@ -215,8 +214,6 @@ public final class PermissionCenter {
     }
 
     private nonisolated static func checkAudioCapturePermission() -> Bool {
-        // On macOS 14.2+, CoreAudio Process Tap is covered by Audio Capture TCC (or Screen Recording).
-        // Explicit verification also occurs when creating a tap; default optimistic when preflight succeeds.
         CGPreflightScreenCaptureAccess()
     }
 

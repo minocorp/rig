@@ -13,9 +13,9 @@ public enum RigModules {
             KeepAwakeModule(),
             MenuBarManagerModule(),
             SystemMonitorModule(),
-            AppUninstallerModule(),
             InputControlModule(),
-            MacOSTweaksModule()
+            MacOSTweaksModule(),
+            AppUninstallerModule()
         ]
     }
 }

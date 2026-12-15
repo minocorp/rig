@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Lightweight native bezel HUD for display brightness, DDC volume, mic mute, and input source feedback.
 @MainActor
 public final class HUDController {
     public static let shared = HUDController()
@@ -74,45 +73,30 @@ private struct HUDBezelView: View {
     let subtitle: String?
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.primary)
-                VStack(alignment: .leading, spacing: 1) {
+                    .font(.title3.weight(.semibold))
+                VStack(alignment: .leading, spacing: 0) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
+                        .font(.headline)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
                 }
+                .lineLimit(1)
             }
-
             if let value {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.15))
-                        Capsule()
-                            .fill(Color.primary.opacity(0.85))
-                            .frame(width: max(4, geo.size.width * min(1, max(0, value))))
-                    }
-                }
-                .frame(height: 6)
-                .padding(.horizontal, 14)
+                ProgressView(value: min(1, max(0, value)))
+                    .progressViewStyle(.linear)
+                    .tint(.primary)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5)
-        )
+        .panelSurface()
     }
 }

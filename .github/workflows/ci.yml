@@ -11,6 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check UI conventions
+        run: |
+          if grep -rnE '\.font\(\.system\(size:' App Packages/RigKit/Sources --exclude=CaptureAnnotationWindow.swift; then
+            echo "Use semantic text styles instead of fixed font sizes." >&2
+            exit 1
+          fi
+
       - name: Build RigKit package
         working-directory: Packages/RigKit
         run: swift build

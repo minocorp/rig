@@ -1,11 +1,10 @@
 import AppKit
+import Carbon
 import CoreGraphics
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import CoreUI
-
-// MARK: - Color Formatting
 
 public enum CaptureColorFormat: String, Codable, CaseIterable, Identifiable, Sendable {
     case hex
@@ -129,14 +128,10 @@ public struct PickedColor: Equatable, Sendable {
     }
 }
 
-// MARK: - Overlay Keyable Panel
-
 private final class OverlayKeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
-
-// MARK: - Interactive Area Selection Overlay
 
 public struct AreaSelectionResult: Sendable {
     public let appKitRect: NSRect
@@ -203,7 +198,7 @@ public final class AreaSelectionOverlayController {
         NSCursor.crosshair.push()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { // Escape
+            if event.keyCode == UInt16(kVK_Escape) {
                 self?.finish(with: nil)
                 return nil
             }
@@ -341,38 +336,31 @@ private final class AreaSelectionView: NSView {
         if let start = dragStart, let end = dragCurrent {
             let selection = normalizedRect(from: start, to: end)
 
-            // Even-odd path punches a crisp clear hole for the selected area.
             let maskPath = NSBezierPath(rect: bounds)
             maskPath.appendRect(selection)
             maskPath.windingRule = .evenOdd
             dimColor.setFill()
             maskPath.fill()
 
-            // Selection border
             NSColor.white.withAlphaComponent(0.95).setStroke()
             let border = NSBezierPath(rect: selection.insetBy(dx: -0.5, dy: -0.5))
             border.lineWidth = 1.25
             border.stroke()
 
-            // Corner ticks
             let tickLen: CGFloat = min(10, selection.width / 3, selection.height / 3)
             if tickLen >= 4 {
                 NSColor.controlAccentColor.setStroke()
                 let ticks = NSBezierPath()
                 ticks.lineWidth = 2.2
-                // Bottom-left
                 ticks.move(to: NSPoint(x: selection.minX, y: selection.minY + tickLen))
                 ticks.line(to: NSPoint(x: selection.minX, y: selection.minY))
                 ticks.line(to: NSPoint(x: selection.minX + tickLen, y: selection.minY))
-                // Bottom-right
                 ticks.move(to: NSPoint(x: selection.maxX - tickLen, y: selection.minY))
                 ticks.line(to: NSPoint(x: selection.maxX, y: selection.minY))
                 ticks.line(to: NSPoint(x: selection.maxX, y: selection.minY + tickLen))
-                // Top-left
                 ticks.move(to: NSPoint(x: selection.minX, y: selection.maxY - tickLen))
                 ticks.line(to: NSPoint(x: selection.minX, y: selection.maxY))
                 ticks.line(to: NSPoint(x: selection.minX + tickLen, y: selection.maxY))
-                // Top-right
                 ticks.move(to: NSPoint(x: selection.maxX - tickLen, y: selection.maxY))
                 ticks.line(to: NSPoint(x: selection.maxX, y: selection.maxY))
                 ticks.line(to: NSPoint(x: selection.maxX, y: selection.maxY - tickLen))
@@ -389,7 +377,6 @@ private final class AreaSelectionView: NSView {
             bounds.fill()
 
             if let pt = currentMouse {
-                // Subtle crosshair guide lines
                 NSColor.white.withAlphaComponent(0.32).setStroke()
                 let guides = NSBezierPath()
                 guides.lineWidth = 0.75
@@ -399,7 +386,7 @@ private final class AreaSelectionView: NSView {
                 guides.line(to: NSPoint(x: bounds.width, y: pt.y))
                 guides.stroke()
 
-                let hudText = "\(modeTitle)  ·  Drag to select · Esc to cancel"
+                let hudText = "\(modeTitle) · Drag to select"
                 drawHUDLabel(hudText, near: NSPoint(x: pt.x + 14, y: pt.y - 34))
             }
         }
@@ -431,8 +418,6 @@ private final class AreaSelectionView: NSView {
         ns.draw(at: NSPoint(x: x + padX, y: y + padY), withAttributes: attrs)
     }
 }
-
-// MARK: - Color Picker Loupe Overlay
 
 @MainActor
 public final class ColorPickerOverlayController {
@@ -500,22 +485,22 @@ public final class ColorPickerOverlayController {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             switch event.keyCode {
-            case 53: // Esc
+            case UInt16(kVK_Escape):
                 self.finish(color: nil)
                 return nil
-            case 48: // Tab cycles format
+            case UInt16(kVK_Tab):
                 self.setFormat(self.activeFormat.next)
                 return nil
-            case 18: // 1 -> HEX
+            case UInt16(kVK_ANSI_1):
                 self.setFormat(.hex)
                 return nil
-            case 19: // 2 -> RGB
+            case UInt16(kVK_ANSI_2):
                 self.setFormat(.rgb)
                 return nil
-            case 20: // 3 -> HSL
+            case UInt16(kVK_ANSI_3):
                 self.setFormat(.hsl)
                 return nil
-            case 21: // 4 -> SwiftUI
+            case UInt16(kVK_ANSI_4):
                 self.setFormat(.swiftUI)
                 return nil
             default:
@@ -713,7 +698,6 @@ private final class ColorPickerLoupeView: NSView {
             }
         }
 
-        // Highlight center pixel reticle
         let centerCell = NSRect(
             x: loupeRect.minX + CGFloat(halfGrid) * cellSize,
             y: loupeRect.maxY - CGFloat(halfGrid + 1) * cellSize,
@@ -731,7 +715,6 @@ private final class ColorPickerLoupeView: NSView {
 
         NSGraphicsContext.restoreGraphicsState()
 
-        // Loupe ring border
         picked.nsColor.setStroke()
         circlePath.lineWidth = 4.0
         circlePath.stroke()
@@ -740,9 +723,8 @@ private final class ColorPickerLoupeView: NSView {
         outerRing.lineWidth = 1.25
         outerRing.stroke()
 
-        // Info pill below loupe
         let primaryLine = picked.formatted(as: format)
-        let secondaryLine = format == .hex ? "\(picked.rgbString)  ·  Tab: format" : "\(picked.hexString)  ·  Tab: format"
+        let secondaryLine = format == .hex ? "\(picked.rgbString)  ·  Tab Format" : "\(picked.hexString)  ·  Tab Format"
         let pAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -802,8 +784,6 @@ private final class ColorPickerLoupeView: NSView {
     }
 }
 
-// MARK: - Pixel Ruler Overlay
-
 @MainActor
 public final class PixelRulerOverlayController {
     private var panels: [NSPanel] = []
@@ -855,11 +835,11 @@ public final class PixelRulerOverlayController {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.keyCode == 53 { // Esc
+            if event.keyCode == UInt16(kVK_Escape) {
                 self.dismiss()
                 return nil
             }
-            if event.keyCode == 8 { // C -> Copy active measurement
+            if event.keyCode == UInt16(kVK_ANSI_C) {
                 if let summary = self.views.compactMap(\.activeMeasurementText).first {
                     self.onCopyDimensions?(summary)
                 }
@@ -963,7 +943,6 @@ private final class PixelRulerView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let accent = NSColor.systemCyan
         if let pt = currentMouse {
-            // Horizontal & vertical laser guides across screen
             accent.withAlphaComponent(0.75).setStroke()
             let guides = NSBezierPath()
             guides.lineWidth = 1.0
@@ -973,13 +952,8 @@ private final class PixelRulerView: NSView {
             guides.line(to: NSPoint(x: pt.x, y: bounds.height))
             guides.stroke()
 
-            let leftDist = Int(pt.x.rounded())
-            let rightDist = Int((bounds.width - pt.x).rounded())
-            let topDist = Int((bounds.height - pt.y).rounded())
-            let bottomDist = Int(pt.y.rounded())
-
             if dragStart == nil {
-                drawBadge("X: \(leftDist) pt · Y: \(topDist) pt  (L:\(leftDist) R:\(rightDist) T:\(topDist) B:\(bottomDist))  ·  Drag to measure · Esc exit", at: NSPoint(x: pt.x + 14, y: pt.y + 14))
+                drawBadge("Drag to measure", at: NSPoint(x: pt.x + 14, y: pt.y + 14))
             }
         }
 
@@ -999,7 +973,6 @@ private final class PixelRulerView: NSView {
             box.lineWidth = 1.5
             box.stroke()
 
-            // Diagonal line
             let diag = NSBezierPath()
             diag.move(to: start)
             diag.line(to: end)
@@ -1013,9 +986,8 @@ private final class PixelRulerView: NSView {
             let hPt = Int(rect.height.rounded())
             let wPx = Int((rect.width * scaleFactor).rounded())
             let hPx = Int((rect.height * scaleFactor).rounded())
-            let dPt = Int(hypot(rect.width, rect.height).rounded())
 
-            let summary = "\(wPt) × \(hPt) pt  (\(wPx) × \(hPx) px)  ·  diag \(dPt) pt  ·  C copy · Esc exit"
+            let summary = "\(wPt) × \(hPt) pt  ·  \(wPx) × \(hPx) px  ·  C Copy"
             drawBadge(summary, at: NSPoint(x: rect.minX, y: rect.maxY + 10))
         }
     }
@@ -1046,8 +1018,6 @@ private final class PixelRulerView: NSView {
     }
 }
 
-// MARK: - Floating Quick Access Overlay
-
 @MainActor
 public final class QuickAccessOverlayController {
     private var panel: NSPanel?
@@ -1071,7 +1041,6 @@ public final class QuickAccessOverlayController {
         self.autoDismissSeconds = autoDismissSeconds
         self.isHovered = false
 
-        // Pre-write a temporary PNG so drag-and-drop into Slack/Finder/Messages works immediately.
         let tempURL = Self.writeTempPNG(image)
         self.dragTempFileURL = tempURL
 
@@ -1196,11 +1165,7 @@ private struct QuickAccessCardView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: 152)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                    )
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .onDrag {
                         if let dragFileURL, let provider = NSItemProvider(contentsOf: dragFileURL) {
                             provider.suggestedName = dragFileURL.lastPathComponent
@@ -1208,22 +1173,21 @@ private struct QuickAccessCardView: View {
                         }
                         return NSItemProvider(object: image)
                     }
-                    .help("Drag into Slack, Finder, Messages, or any app")
 
                 HStack(spacing: 6) {
                     Text("\(pixelWidth) × \(pixelHeight)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.65), in: Capsule())
+                        .background(.black.opacity(0.65), in: .capsule)
 
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(width: 20, height: 20)
-                            .background(Color.black.opacity(0.65), in: Circle())
+                            .background(.black.opacity(0.65), in: .circle)
                     }
                     .buttonStyle(.plain)
                     .help("Close")
@@ -1233,19 +1197,15 @@ private struct QuickAccessCardView: View {
 
             HStack(spacing: 5) {
                 quickActionButton("Copy", symbol: "doc.on.doc", action: onCopy)
-                quickActionButton("Save", symbol: "square.and.arrow.down", action: onSave)
-                quickActionButton("Edit", symbol: "pencil.tip.crop.circle", action: onAnnotate)
+                quickActionButton("Save…", symbol: "square.and.arrow.down", action: onSave)
+                quickActionButton("Annotate…", symbol: "pencil.tip.crop.circle", action: onAnnotate)
                 quickActionButton("Pin", symbol: "pin", action: onPin)
-                quickActionButton("OCR", symbol: "text.viewfinder", action: onOCR)
+                quickActionButton("Copy Text", symbol: "text.viewfinder", action: onOCR)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
-        )
+        .panelSurface()
         .onHover { hovering in
             onHoverChanged(hovering)
         }
@@ -1255,19 +1215,19 @@ private struct QuickAccessCardView: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
+                    .imageScale(.medium)
                 Text(title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 }
-
-// MARK: - Pin-on-Top Floating Image Panel
 
 @MainActor
 public final class PinnedCaptureWindow {
@@ -1419,14 +1379,14 @@ private final class PinnedImageContentView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu(title: "Pinned Capture")
-        menu.addItem(makeItem("Copy Image", action: #selector(handleCopy)))
-        menu.addItem(makeItem("Save PNG…", action: #selector(handleSave)))
+        menu.addItem(makeItem("Copy", action: #selector(handleCopy)))
+        menu.addItem(makeItem("Save…", action: #selector(handleSave)))
         menu.addItem(makeItem("Annotate…", action: #selector(handleAnnotate)))
         menu.addItem(.separator())
-        menu.addItem(makeItem("Reset Opacity (100%)", action: #selector(handleResetOpacity)))
+        menu.addItem(makeItem("Reset Opacity", action: #selector(handleResetOpacity)))
         menu.addItem(makeItem("Actual Size", action: #selector(handleActualSize)))
         menu.addItem(.separator())
-        menu.addItem(makeItem("Close Pin", action: #selector(handleClose)))
+        menu.addItem(makeItem("Close", action: #selector(handleClose)))
         return menu
     }
 
@@ -1444,15 +1404,13 @@ private final class PinnedImageContentView: NSView {
     @objc private func handleClose() { onClose() }
 }
 
-// MARK: - Scrolling Capture Stitcher
-
 public enum ScrollingStitcher {
     private struct FrameSignature {
         let width: Int
         let height: Int
         let rowHashes: [UInt64]
         let rowUniform: [Bool]
-        let rowSamples: [[UInt8]] // 32 RGB triples (96 bytes) per row
+        let rowSamples: [[UInt8]]
     }
 
     public nonisolated static func areFramesNearlyIdentical(_ a: CGImage, _ b: CGImage) -> Bool {
@@ -1471,14 +1429,12 @@ public enum ScrollingStitcher {
         return Double(totalDiff) / Double(count) < 2.0
     }
 
-    /// Computes vertical overlap and stitches sequential frames into a single tall `CGImage`.
     public nonisolated static func stitch(frames: [CGImage], maxTotalHeight: Int = 16_384) -> CGImage? {
         guard let first = frames.first else { return nil }
         if frames.count == 1 { return first }
 
         let width = first.width
         let sigs: [FrameSignature] = frames.map { signature(for: $0) }
-        // Each slice is (frameIndex, cropStartRowInFrame, rowCountToAppend)
         var slices: [(frameIndex: Int, startRow: Int, rowCount: Int)] = [
             (0, 0, first.height)
         ]
@@ -1514,7 +1470,6 @@ public enum ScrollingStitcher {
             return first
         }
 
-        // CoreGraphics origin is bottom-left; draw top-most slice near totalHeight.
         var topCursorY = totalHeight
         for slice in slices {
             let frame = frames[slice.frameIndex]
@@ -1527,12 +1482,10 @@ public enum ScrollingStitcher {
         return ctx.makeImage() ?? first
     }
 
-    /// Returns how many new vertical pixel rows `current` scrolled down relative to `previous`.
     private nonisolated static func detectVerticalShift(previous: FrameSignature, current: FrameSignature) -> Int {
         let h = min(previous.height, current.height)
         guard h > 24 else { return 0 }
 
-        // Build row-hash index on `current` (skip uniform solid-color rows).
         var indexB: [UInt64: [Int]] = [:]
         indexB.reserveCapacity(h)
         let headerSkip = h / 12
@@ -1544,7 +1497,6 @@ public enum ScrollingStitcher {
             indexB[current.rowHashes[yB], default: []].append(yB)
         }
 
-        // Vote for shift `dy = yA - yB` across non-uniform rows of `previous`.
         var votes: [Int: Int] = [:]
         let maxShift = Int(Double(h) * 0.88)
         for yA in startY..<endY where !previous.rowUniform[yA] {
@@ -1557,7 +1509,6 @@ public enum ScrollingStitcher {
             }
         }
 
-        // Verify top candidate shifts using exact sampled-pixel MAD.
         let topCandidates = votes.sorted { $0.value > $1.value }.prefix(8).map(\.key)
         var bestShift = 0
         var bestError = Double.greatestFiniteMagnitude
@@ -1574,7 +1525,6 @@ public enum ScrollingStitcher {
             return bestShift
         }
 
-        // Fallback coarse search if hashing missed due to subpixel antialiasing.
         var fallbackBest = 0
         var fallbackErr = Double.greatestFiniteMagnitude
         let step = max(2, h / 120)
@@ -1587,7 +1537,6 @@ public enum ScrollingStitcher {
             }
             dy += step
         }
-        // Refine around fallbackBest
         if fallbackBest > 0 && fallbackErr < 18.0 {
             let lo = max(4, fallbackBest - step)
             let hi = min(maxShift, fallbackBest + step)
@@ -1658,7 +1607,6 @@ public enum ScrollingStitcher {
             }
         }
 
-        // Sample 32 columns in [8% .. 90%] width to avoid moving scrollbars on the right edge.
         let sampleCols = 32
         let minCol = max(0, Int(Double(width) * 0.08))
         let maxCol = max(minCol + 1, Int(Double(width) * 0.90))
@@ -1670,7 +1618,7 @@ public enum ScrollingStitcher {
 
         for y in 0..<height {
             let rowBase = y * bytesPerRow
-            var hash: UInt64 = 14695981039346656037 // FNV-1a offset basis
+            var hash: UInt64 = 14695981039346656037
             var samples = [UInt8]()
             samples.reserveCapacity(sampleCols * 3)
 
@@ -1695,7 +1643,6 @@ public enum ScrollingStitcher {
                     isUniform = false
                 }
 
-                // Quantize top 4 bits per channel to tolerate subpixel jitter.
                 let q = UInt64((r >> 4)) | (UInt64(g >> 4) << 4) | (UInt64(b >> 4) << 8)
                 hash ^= q
                 hash &*= 1099511628211
