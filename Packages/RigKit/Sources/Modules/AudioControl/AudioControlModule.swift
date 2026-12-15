@@ -9,8 +9,6 @@ import Observation
 import SwiftUI
 import Synchronization
 
-// MARK: - Data Models
-
 public struct AudioDeviceInfo: Identifiable, Hashable, Sendable {
     public let id: AudioDeviceID
     public let uid: String
@@ -60,14 +58,13 @@ public struct AudioAppProfile: Codable, Equatable, Sendable {
 }
 
 public struct ActiveAudioApp: Identifiable, Equatable, Sendable {
-    public let id: String // bundleID or "pid:<pid>"
+    public let id: String
     public let pid: pid_t
     public let processObjectID: AudioObjectID
     public let name: String
     public let bundleID: String?
     public let isRunningOutput: Bool
     public var profile: AudioAppProfile
-    public var isTapped: Bool
 
     public static func == (lhs: ActiveAudioApp, rhs: ActiveAudioApp) -> Bool {
         lhs.id == rhs.id
@@ -77,7 +74,6 @@ public struct ActiveAudioApp: Identifiable, Equatable, Sendable {
             && lhs.bundleID == rhs.bundleID
             && lhs.isRunningOutput == rhs.isRunningOutput
             && lhs.profile == rhs.profile
-            && lhs.isTapped == rhs.isTapped
     }
 }
 
@@ -88,8 +84,6 @@ private struct AudioControlConfig: Codable, Equatable, Sendable {
     var perAppMixerEnabled: Bool = false
     var appProfiles: [String: AudioAppProfile] = [:]
 }
-
-// MARK: - Observable State
 
 @MainActor
 @Observable
@@ -102,31 +96,20 @@ public final class AudioControlState {
     public var masterMuted: Bool = false
     public var isMicMuted: Bool = false
     public var activeApps: [ActiveAudioApp] = []
-    public var audioCapturePermissionWarning: String?
+    public var audioCaptureBlocked = false
     public var bluetoothMicLockEnabled: Bool = false
     public var preferredInputDeviceUID: String = ""
     public var showMicMenuBarIcon: Bool = false
     public var perAppMixerEnabled: Bool = false
-    public var lastBluetoothLockEvent: String?
 
     public var defaultOutputDevice: AudioDeviceInfo? {
         outputDevices.first { $0.id == defaultOutputDeviceID }
     }
 
-    public var defaultInputDevice: AudioDeviceInfo? {
-        inputDevices.first { $0.id == defaultInputDeviceID }
-    }
-
     public var nonBluetoothInputDevices: [AudioDeviceInfo] {
         inputDevices.filter { !$0.isBluetooth }
     }
-
-    public var preferredInputDeviceName: String? {
-        inputDevices.first { $0.uid == preferredInputDeviceUID }?.name
-    }
 }
-
-// MARK: - CoreAudio Hardware Utilities
 
 private enum CoreAudioHAL {
     static let rigAggregatePrefix = "ai.minocorp.rig.tap."
@@ -512,8 +495,6 @@ private enum CoreAudioHAL {
     }
 }
 
-// MARK: - Lock-Free Real-Time DSP Processor (Zero Allocations / Zero Locks on Audio Thread)
-
 private struct BiquadCoefficients {
     var b0: Float = 1
     var b1: Float = 0
@@ -616,24 +597,18 @@ private struct BiquadChannelState {
     }
 }
 
-/// Real-time safe DSP engine shared between MainActor writers and the CoreAudio IOProc callback.
-/// All cross-thread parameters use `Synchronization.Atomic` with relaxed ordering; filter state
-/// lives in preallocated inline buffers touched exclusively on the CoreAudio render thread.
 private final class LockFreeAppDSP: @unchecked Sendable {
     private static let maxChannels = 8
 
-    // Atomic parameters written on MainActor, read lock-free on CoreAudio IOProc thread.
     private let gainBits = Atomic<UInt32>(Float(1.0).bitPattern)
     private let bassDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
     private let midDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
     private let trebleDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
     private let eqEpoch = Atomic<UInt64>(1)
 
-    // Telemetry written on CoreAudio IOProc thread, read on MainActor for silence/permission detection.
     private let renderCallbacks = Atomic<UInt64>(0)
     private let nonSilentCallbacks = Atomic<UInt64>(0)
 
-    // Audio-thread-only state (preallocated before AudioDeviceStart; never mutated off-thread).
     private let sampleRate: Double
     private var appliedEpoch: UInt64 = 0
     private var lowCoeff = BiquadCoefficients.identity
@@ -717,7 +692,6 @@ private final class LockFreeAppDSP: @unchecked Sendable {
             let channels = max(1, Int(inBuf.mNumberChannels))
 
             if channels == 1 {
-                // Non-interleaved buffer: channel index matches buffer index
                 let ch = min(bIdx, Self.maxChannels - 1)
                 for i in 0..<sampleCount {
                     let raw = inPtr[i]
@@ -735,7 +709,6 @@ private final class LockFreeAppDSP: @unchecked Sendable {
                     outPtr[i] = s
                 }
             } else {
-                // Interleaved buffer
                 let frames = sampleCount / channels
                 for f in 0..<frames {
                     let base = f * channels
@@ -766,8 +739,6 @@ private final class LockFreeAppDSP: @unchecked Sendable {
         }
     }
 }
-
-// MARK: - CoreAudio Process Tap Session
 
 private enum ProcessTapError: LocalizedError {
     case tapCreationFailed(OSStatus)
@@ -921,8 +892,6 @@ private final class ProcessAudioTapSession {
     }
 }
 
-// MARK: - Menu Bar Target Helper
-
 @MainActor
 private final class AudioStatusBarTarget: NSObject {
     let onClick: @MainActor () -> Void
@@ -934,23 +903,14 @@ private final class AudioStatusBarTarget: NSObject {
     }
 }
 
-// MARK: - AudioControlModule
-
 @MainActor
 public final class AudioControlModule: UtilityModule {
     public let id = RigModuleID.audioControl
-    public let name = "Audio Control"
-    public let summary = "Per-app volume & EQ mixer, global mic mute, and Bluetooth mic lock"
-    public let category: ModuleCategory = .hardwareAndAudio
+    public let name = "Audio"
     public let symbolName = "speaker.wave.2"
-    public let keywords: [String] = [
-        "audio", "volume", "mixer", "eq", "equalizer", "mic", "microphone",
-        "mute", "airpods", "bluetooth", "hfp", "sco", "output", "input", "sound"
-    ]
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.audioCapture]
     public let supportsControlCenter = true
-    public let defaultControlCenterPinned = true
 
     public let defaultHotkeys: [String: HotkeySpec] = [
         "audioControl.toggleMicMute": HotkeySpec(
@@ -963,8 +923,8 @@ public final class AudioControlModule: UtilityModule {
         HotkeyDescriptor(
             id: "audioControl.toggleMicMute",
             moduleID: RigModuleID.audioControl,
-            moduleName: "Audio Control",
-            actionTitle: "Toggle Global Mic Mute",
+            moduleName: "Audio",
+            actionTitle: "Toggle microphone mute",
             usesCarbonEngine: true
         )
     ]
@@ -974,20 +934,15 @@ public final class AudioControlModule: UtilityModule {
     private weak var moduleContext: ModuleContext?
     private var config = AudioControlConfig()
 
-    // CoreAudio property listeners
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
-    // Global mic mute scalar fallback tracking
     private var savedInputVolumeByDevice: [AudioDeviceID: Float] = [:]
 
-    // Bluetooth Mic Lock toast debounce
     private var lastBluetoothToastDate: Date = .distantPast
 
-    // Optional dedicated mic status bar item
     private var micStatusItem: NSStatusItem?
     private var micStatusTarget: AudioStatusBarTarget?
 
-    // Active per-app CoreAudio process taps
     private var tapSessions: [String: ProcessAudioTapSession] = [:]
     private var silenceCheckTasks: [String: Task<Void, Never>] = [:]
     private var processRefreshTimer: Timer?
@@ -1042,8 +997,6 @@ public final class AudioControlModule: UtilityModule {
         reconcilePerAppTaps()
     }
 
-    // MARK: - Config Persistence
-
     private func loadConfig(from store: ConfigStore) {
         config = store.decodeModuleConfig(AudioControlConfig.self, moduleID: id, default: AudioControlConfig())
         state.bluetoothMicLockEnabled = config.bluetoothMicLockEnabled
@@ -1059,8 +1012,6 @@ public final class AudioControlModule: UtilityModule {
         config.perAppMixerEnabled = state.perAppMixerEnabled
         moduleContext?.configStore.encodeModuleConfig(config, moduleID: id)
     }
-
-    // MARK: - CoreAudio Listeners
 
     private func installHardwareListeners() {
         removeHardwareListeners()
@@ -1117,8 +1068,6 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    // MARK: - Device & Master Volume Control
-
     public func refreshDevicesAndLevels() {
         let all = CoreAudioHAL.listDevices()
         state.outputDevices = all.filter(\.hasOutput)
@@ -1145,23 +1094,6 @@ public final class AudioControlModule: UtilityModule {
         updateMicMenuBarIcon()
     }
 
-    public func selectOutputDevice(_ deviceID: AudioDeviceID) {
-        guard CoreAudioHAL.setDefaultDevice(deviceID, isInput: false) else { return }
-        refreshDevicesAndLevels()
-        reconcilePerAppTaps()
-        if let name = state.defaultOutputDevice?.name {
-            HUDController.shared.show(symbol: "speaker.wave.2.fill", title: "Audio Output", subtitle: name)
-        }
-    }
-
-    public func selectInputDevice(_ deviceID: AudioDeviceID) {
-        guard CoreAudioHAL.setDefaultDevice(deviceID, isInput: true) else { return }
-        refreshDevicesAndLevels()
-        if let name = state.defaultInputDevice?.name {
-            HUDController.shared.show(symbol: "mic.fill", title: "Audio Input", subtitle: name)
-        }
-    }
-
     public func setMasterVolume(_ value: Double) {
         let clamped = max(0.0, min(1.0, value))
         state.masterVolume = clamped
@@ -1186,8 +1118,6 @@ public final class AudioControlModule: UtilityModule {
         )
     }
 
-    // MARK: - Global Mic Mute
-
     public func toggleGlobalMicMute() {
         setGlobalMicMuted(!state.isMicMuted, showHUD: true)
     }
@@ -1203,7 +1133,6 @@ public final class AudioControlModule: UtilityModule {
 
         let muteSupported = CoreAudioHAL.setMute(deviceID: inputID, scope: kAudioDevicePropertyScopeInput, muted: muted)
         if !muteSupported {
-            // Scalar volume fallback for USB / aggregate mics that omit kAudioDevicePropertyMute
             if muted {
                 if let currentVol = CoreAudioHAL.getVolume(deviceID: inputID, scope: kAudioDevicePropertyScopeInput), currentVol > 0.01 {
                     savedInputVolumeByDevice[inputID] = currentVol
@@ -1227,8 +1156,6 @@ public final class AudioControlModule: UtilityModule {
             )
         }
     }
-
-    // MARK: - Bluetooth Mic Lock (AirPods HFP/SCO Fix)
 
     public func setBluetoothMicLockEnabled(_ enabled: Bool) {
         state.bluetoothMicLockEnabled = enabled
@@ -1268,7 +1195,6 @@ public final class AudioControlModule: UtilityModule {
             if state.isMicMuted {
                 setGlobalMicMuted(true, showHUD: false)
             }
-            state.lastBluetoothLockEvent = "Blocked \(btName) → kept \(preferred.name)"
             if showHUD && Date().timeIntervalSince(lastBluetoothToastDate) > 1.5 {
                 lastBluetoothToastDate = Date()
                 HUDController.shared.show(
@@ -1280,8 +1206,6 @@ public final class AudioControlModule: UtilityModule {
             }
         }
     }
-
-    // MARK: - Optional Mic Menu Bar Icon
 
     public func setShowMicMenuBarIcon(_ show: Bool) {
         state.showMicMenuBarIcon = show
@@ -1310,7 +1234,7 @@ public final class AudioControlModule: UtilityModule {
     private func updateMicMenuBarIcon() {
         guard let button = micStatusItem?.button else { return }
         let symbol = state.isMicMuted ? "mic.slash.fill" : "mic.fill"
-        let desc = state.isMicMuted ? "Microphone Muted (Click to Unmute)" : "Microphone Live (Click to Mute)"
+        let desc = state.isMicMuted ? "Unmute microphone" : "Mute microphone"
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: desc)
         button.toolTip = desc
         button.contentTintColor = state.isMicMuted ? .systemRed : nil
@@ -1324,12 +1248,10 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    // MARK: - CoreAudio Process Tap Per-App Mixer
-
     public func setPerAppMixerEnabled(_ enabled: Bool) {
         state.perAppMixerEnabled = enabled
         if !enabled {
-            state.audioCapturePermissionWarning = nil
+            state.audioCaptureBlocked = false
         }
         persistConfig()
         reconcilePerAppTaps()
@@ -1348,7 +1270,6 @@ public final class AudioControlModule: UtilityModule {
             let runningApp = runningAppsByPID[proc.pid]
             let resolvedBundleID = proc.bundleID ?? runningApp?.bundleIdentifier
             let key = resolvedBundleID ?? "pid:\(proc.pid)"
-            // Include apps currently outputting audio OR already tapped by Rig
             let isAlreadyTapped = tapSessions[key] != nil
             guard proc.isRunningOutput || isAlreadyTapped else { continue }
             guard seenKeys.insert(key).inserted else { continue }
@@ -1369,8 +1290,7 @@ public final class AudioControlModule: UtilityModule {
                 name: displayName,
                 bundleID: resolvedBundleID,
                 isRunningOutput: proc.isRunningOutput,
-                profile: profile,
-                isTapped: isAlreadyTapped
+                profile: profile
             ))
         }
 
@@ -1432,15 +1352,11 @@ public final class AudioControlModule: UtilityModule {
             silenceCheckTasks.removeAll()
             for session in tapSessions.values { session.stop() }
             tapSessions.removeAll()
-            for idx in state.activeApps.indices {
-                state.activeApps[idx].isTapped = false
-            }
             return
         }
 
         let activeByKey = Dictionary(uniqueKeysWithValues: state.activeApps.map { ($0.id, $0) })
 
-        // Tear down taps for apps that exited or returned to flat/default settings
         for (key, session) in Array(tapSessions) {
             guard let app = activeByKey[key], !app.profile.isDefault else {
                 silenceCheckTasks.removeValue(forKey: key)?.cancel()
@@ -1456,24 +1372,16 @@ public final class AudioControlModule: UtilityModule {
             }
         }
 
-        // Create or update taps for apps with non-default volume, mute, EQ, or routing
         for idx in state.activeApps.indices {
             let app = state.activeApps[idx]
-            guard !app.profile.isDefault else {
-                state.activeApps[idx].isTapped = false
-                continue
-            }
+            guard !app.profile.isDefault else { continue }
 
             if let existing = tapSessions[app.id] {
                 existing.update(profile: app.profile)
-                state.activeApps[idx].isTapped = true
                 continue
             }
 
-            guard let targetUID = resolvedOutputUID(for: app.profile) else {
-                state.activeApps[idx].isTapped = false
-                continue
-            }
+            guard let targetUID = resolvedOutputUID(for: app.profile) else { continue }
 
             do {
                 let session = try ProcessAudioTapSession(
@@ -1484,11 +1392,9 @@ public final class AudioControlModule: UtilityModule {
                     profile: app.profile
                 )
                 tapSessions[app.id] = session
-                state.activeApps[idx].isTapped = true
                 scheduleSilencePermissionCheck(appKey: app.id, session: session)
             } catch {
-                state.activeApps[idx].isTapped = false
-                state.audioCapturePermissionWarning = error.localizedDescription
+                state.audioCaptureBlocked = true
                 moduleContext?.permissionCenter.markAudioCaptureGranted(false)
             }
         }
@@ -1502,346 +1408,154 @@ public final class AudioControlModule: UtilityModule {
             guard self.tapSessions[appKey] === session else { return }
             let telemetry = session.dsp.telemetry()
             if telemetry.nonSilent > 0 {
-                self.state.audioCapturePermissionWarning = nil
+                self.state.audioCaptureBlocked = false
                 self.moduleContext?.permissionCenter.markAudioCaptureGranted(true)
             } else if telemetry.callbacks > 15,
                       let app = self.state.activeApps.first(where: { $0.id == appKey }),
                       app.isRunningOutput,
                       !app.profile.isMuted {
-                self.state.audioCapturePermissionWarning =
-                    "Audio tap is receiving silence. Grant System Audio Recording permission in System Settings, then toggle Per-App Mixer off and on."
+                self.state.audioCaptureBlocked = true
                 self.moduleContext?.permissionCenter.markAudioCaptureGranted(false)
             }
         }
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
         AnyView(AudioControlSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(AudioControlCenterSection(module: self, state: state, context: context))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [
+            ControlCenterItem(id: "audio.microphone") {
+                AudioMicrophoneTile(module: self, state: state)
+            },
+            ControlCenterItem(id: "audio.sound", width: .full) {
+                AudioSoundCard(module: self, state: state)
+            }
+        ]
     }
 }
 
-// MARK: - Control Center View
-
-private struct AudioControlCenterSection: View {
+private struct AudioMicrophoneTile: View {
     let module: AudioControlModule
     let state: AudioControlState
-    let context: ModuleContext
 
     var body: some View {
-        GroupedSection {
-            // Master Output Switcher & Volume
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: state.masterMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .foregroundStyle(state.masterMuted ? .secondary : .primary)
-                        .frame(width: 16)
-                        .onTapGesture { module.setMasterMuted(!state.masterMuted) }
-
-                    Picker("Output", selection: Binding(
-                        get: { state.defaultOutputDeviceID },
-                        set: { module.selectOutputDevice($0) }
-                    )) {
-                        ForEach(state.outputDevices) { dev in
-                            Text(dev.name).tag(dev.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-
-                    Text("\(Int(round(state.masterVolume * 100)))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
-                }
-
-                Slider(
-                    value: Binding(
-                        get: { state.masterVolume },
-                        set: { module.setMasterVolume($0) }
-                    ),
-                    in: 0...1
-                )
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            InsetDivider()
-
-            // Global Mic Mute Row
-            SettingsRow(
-                "Microphone",
-                subtitle: micSubtitle
-            ) {
-                Button {
-                    module.toggleGlobalMicMute()
-                } label: {
-                    Label(state.isMicMuted ? "Muted" : "Live", systemImage: state.isMicMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(state.isMicMuted ? .red : .accentColor)
-                .controlSize(.small)
-            }
-
-            if let warning = state.audioCapturePermissionWarning {
-                InsetDivider()
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button("Grant") {
-                        context.permissionCenter.request(.audioCapture)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-            }
-
-            // Active Apps Quick Mixer
-            if !state.activeApps.isEmpty {
-                InsetDivider()
-                VStack(spacing: 6) {
-                    ForEach(state.activeApps.prefix(4)) { app in
-                        HStack(spacing: 8) {
-                            if let icon = module.icon(for: app.id) {
-                                Image(nsImage: icon)
-                                    .resizable()
-                                    .frame(width: 16, height: 16)
-                            } else {
-                                Image(systemName: "app.fill")
-                                    .frame(width: 16, height: 16)
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Text(app.name)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .frame(width: 74, alignment: .leading)
-
-                            Button {
-                                module.updateAppProfile(appID: app.id) { $0.isMuted.toggle() }
-                            } label: {
-                                Image(systemName: app.profile.isMuted ? "speaker.slash.fill" : "speaker.wave.1.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(app.profile.isMuted ? .red : .secondary)
-                            }
-                            .buttonStyle(.borderless)
-
-                            Slider(
-                                value: Binding(
-                                    get: { app.profile.volume },
-                                    set: { newVal in
-                                        module.updateAppProfile(appID: app.id) {
-                                            $0.volume = newVal
-                                            if newVal > 0.01 { $0.isMuted = false }
-                                        }
-                                    }
-                                ),
-                                in: 0...2
-                            )
-                            .controlSize(.mini)
-
-                            Text("\(Int(round(app.profile.volume * 100)))%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-            }
+        ControlTile(
+            "Microphone",
+            status: state.isMicMuted ? "Muted" : "On",
+            symbolName: state.isMicMuted ? "mic.slash.fill" : "mic.fill",
+            isOn: !state.isMicMuted
+        ) {
+            module.toggleGlobalMicMute()
         }
-    }
-
-    private var micSubtitle: String {
-        let current = state.defaultInputDevice?.name ?? "No Input"
-        if state.bluetoothMicLockEnabled, let locked = state.preferredInputDeviceName {
-            return "\(current) · Locked to \(locked)"
-        }
-        return current
     }
 }
 
-// MARK: - Settings View
+private struct AudioSoundCard: View {
+    let module: AudioControlModule
+    let state: AudioControlState
+
+    @State private var showsApps = false
+
+    private var apps: [ActiveAudioApp] {
+        state.perAppMixerEnabled ? Array(state.activeApps.prefix(4)) : []
+    }
+
+    var body: some View {
+        ControlCard("Sound") {
+            if !apps.isEmpty {
+                Button {
+                    showsApps.toggle()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showsApps ? 90 : 0))
+                }
+                .buttonStyle(.plain)
+            }
+        } content: {
+            ControlSlider(
+                symbolName: state.masterMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                value: Binding(
+                    get: { state.masterVolume },
+                    set: { module.setMasterVolume($0) }
+                )
+            )
+
+            if showsApps {
+                ForEach(apps) { app in
+                    ControlAppSlider(
+                        icon: module.icon(for: app.id) ?? NSWorkspace.shared.icon(for: .application),
+                        value: Binding(
+                            get: { app.profile.volume / 2 },
+                            set: { value in
+                                module.updateAppProfile(appID: app.id) {
+                                    $0.volume = value * 2
+                                    if value > 0.005 { $0.isMuted = false }
+                                }
+                            }
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
 
 private struct AudioControlSettingsView: View {
     let module: AudioControlModule
     let state: AudioControlState
     let context: ModuleContext
 
-    @State private var expandedEQAppIDs: Set<String> = []
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let warning = state.audioCapturePermissionWarning {
-                GroupedSection {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("System Audio Recording Permission Needed")
-                                .font(.subheadline.weight(.medium))
-                            Text(warning)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Open Settings") {
-                            context.permissionCenter.request(.audioCapture)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+        Section {
+            SettingsToggle("Show microphone in menu bar", isOn: Binding(
+                get: { state.showMicMenuBarIcon },
+                set: { module.setShowMicMenuBarIcon($0) }
+            ))
+        }
+
+        Section {
+            SettingsToggle("Keep built-in mic when headphones connect", isOn: Binding(
+                get: { state.bluetoothMicLockEnabled },
+                set: { module.setBluetoothMicLockEnabled($0) }
+            ))
+
+            Picker("Microphone", selection: Binding(
+                get: { state.preferredInputDeviceUID },
+                set: { module.setPreferredInputDeviceUID($0) }
+            )) {
+                Text("None").tag("")
+                ForEach(state.nonBluetoothInputDevices) { device in
+                    Text(device.name).tag(device.uid)
                 }
             }
+            .disabled(!state.bluetoothMicLockEnabled)
+        } header: {
+            Text("Mic lock")
+        } footer: {
+            Text("Keeps headphone audio at full quality.")
+        }
 
-            // Global Microphone Section
-            GroupedSection("Global Microphone") {
-                SettingsRow(
-                    "Microphone Status",
-                    subtitle: state.defaultInputDevice?.name ?? "No input device connected"
-                ) {
-                    HStack(spacing: 8) {
-                        StatusBadge(state.isMicMuted ? "Muted" : "Live", color: state.isMicMuted ? .red : .green)
-                        Button(state.isMicMuted ? "Unmute" : "Mute") {
-                            module.toggleGlobalMicMute()
-                        }
-                        .controlSize(.small)
+        Section("Per-app audio") {
+            SettingsToggle("Per-app volume", isOn: Binding(
+                get: { state.perAppMixerEnabled },
+                set: { module.setPerAppMixerEnabled($0) }
+            ))
+
+            if state.perAppMixerEnabled {
+                if state.audioCaptureBlocked {
+                    SettingsNotice("Per-app audio can't hear your apps", actionTitle: "Open System Settings…") {
+                        context.permissionCenter.request(.audioCapture)
                     }
+                } else if !context.permissionCenter.audioCaptureGranted {
+                    PermissionNotice(.audioCapture, center: context.permissionCenter)
                 }
 
-                InsetDivider()
-
-                SettingsRow("Global Mic Mute Shortcut", subtitle: "Works system-wide without Accessibility permission.") {
-                    KeycapRecorder(
-                        spec: Binding(
-                            get: { context.configStore.hotkey(for: "audioControl.toggleMicMute") },
-                            set: { context.hotkeyRegistry.updateShortcut($0, for: "audioControl.toggleMicMute") }
-                        ),
-                        host: context.host,
-                        conflictText: context.hotkeyRegistry.conflictDescription(for: "audioControl.toggleMicMute")
-                    )
-                }
-
-                InsetDivider()
-
-                SettingsRow("Menu Bar Mic Icon", subtitle: "Show a quick mute/unmute microphone indicator in the menu bar.") {
-                    Toggle("", isOn: Binding(
-                        get: { state.showMicMenuBarIcon },
-                        set: { module.setShowMicMenuBarIcon($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            // Bluetooth Mic Lock Section
-            GroupedSection("Bluetooth Mic Lock (AirPods HFP Fix)") {
-                SettingsRow(
-                    "Lock Preferred Microphone",
-                    subtitle: "Immediately switch input back whenever macOS switches to a Bluetooth headset mic, preserving high-quality A2DP audio."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { state.bluetoothMicLockEnabled },
-                        set: { module.setBluetoothMicLockEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-
-                InsetDivider()
-
-                SettingsRow(
-                    "Preferred Microphone",
-                    subtitle: state.lastBluetoothLockEvent ?? "Choose your built-in or USB microphone."
-                ) {
-                    Picker("", selection: Binding(
-                        get: { state.preferredInputDeviceUID },
-                        set: { module.setPreferredInputDeviceUID($0) }
-                    )) {
-                        Text("None").tag("")
-                        ForEach(state.nonBluetoothInputDevices) { device in
-                            Text(device.name).tag(device.uid)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 210)
-                }
-            }
-
-            // Per-App Audio Mixer & EQ
-            GroupedSection("Per-App Audio Mixer & 3-Band EQ") {
-                SettingsRow(
-                    "Enable Per-App Audio Tapping",
-                    subtitle: "Adjust per-app volume up to 200%, 3-band EQ, and output routing via CoreAudio Process Taps."
-                ) {
-                    HStack(spacing: 8) {
-                        if !context.permissionCenter.audioCaptureGranted {
-                            Button("Permissions…") {
-                                context.permissionCenter.request(.audioCapture)
-                            }
-                            .controlSize(.small)
-                        }
-                        Toggle("", isOn: Binding(
-                            get: { state.perAppMixerEnabled },
-                            set: { module.setPerAppMixerEnabled($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                }
-
-                InsetDivider()
-
-                if state.activeApps.isEmpty {
-                    SettingsRow(
-                        "No apps currently playing audio",
-                        subtitle: "Start playback in Safari, Music, Spotify, or any app to see per-app controls here."
-                    ) {
-                        Button("Refresh") {
-                            module.refreshActiveAudioApps()
-                        }
-                        .controlSize(.small)
-                    }
-                } else {
-                    ForEach(Array(state.activeApps.enumerated()), id: \.element.id) { idx, app in
-                        if idx > 0 { InsetDivider() }
-                        AppMixerSettingsRow(
-                            app: app,
-                            icon: module.icon(for: app.id),
-                            outputDevices: state.outputDevices,
-                            isEQExpanded: expandedEQAppIDs.contains(app.id),
-                            onToggleEQ: {
-                                if expandedEQAppIDs.contains(app.id) {
-                                    expandedEQAppIDs.remove(app.id)
-                                } else {
-                                    expandedEQAppIDs.insert(app.id)
-                                }
-                            },
-                            onMutate: { mutate in
-                                module.updateAppProfile(appID: app.id, mutate: mutate)
-                            },
-                            onResetEQ: {
-                                module.resetAppEQ(appID: app.id)
-                            }
-                        )
-                    }
+                ForEach(state.activeApps) { app in
+                    AudioAppOptionsRow(module: module, app: app, outputDevices: state.outputDevices)
                 }
             }
         }
@@ -1852,148 +1566,72 @@ private struct AudioControlSettingsView: View {
     }
 }
 
-private struct AppMixerSettingsRow: View {
+private struct AudioAppOptionsRow: View {
+    let module: AudioControlModule
     let app: ActiveAudioApp
-    let icon: NSImage?
     let outputDevices: [AudioDeviceInfo]
-    let isEQExpanded: Bool
-    let onToggleEQ: () -> Void
-    let onMutate: ((inout AudioAppProfile) -> Void) -> Void
-    let onResetEQ: () -> Void
+
+    @State private var showsOptions = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                if let icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 22, height: 22)
-                } else {
-                    Image(systemName: "app.fill")
-                        .frame(width: 22, height: 22)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(app.name)
-                            .font(.body)
-                            .lineLimit(1)
-                        if app.isTapped {
-                            StatusBadge("Tapped", color: .accentColor)
-                        }
-                    }
-                    if let bid = app.bundleID {
-                        Text(bid)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    onMutate { $0.isMuted.toggle() }
-                } label: {
-                    Image(systemName: app.profile.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .foregroundStyle(app.profile.isMuted ? .red : .primary)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Slider(
-                    value: Binding(
-                        get: { app.profile.volume },
-                        set: { newVal in
-                            onMutate {
-                                $0.volume = newVal
-                                if newVal > 0.01 { $0.isMuted = false }
-                            }
-                        }
-                    ),
-                    in: 0...2
-                )
-                .frame(width: 115)
-
-                Text("\(Int(round(app.profile.volume * 100)))%")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 38, alignment: .trailing)
-
-                Button(isEQExpanded ? "Hide EQ" : "EQ & Route") {
-                    onToggleEQ()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+        HStack {
+            if let bundleID = app.bundleID {
+                AppLabel(AppReference(bundleID: bundleID, name: app.name))
+            } else {
+                Text(app.name)
             }
-
-            if isEQExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Output Device")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { app.profile.outputDeviceUID ?? "" },
-                            set: { uid in
-                                onMutate { $0.outputDeviceUID = uid.isEmpty ? nil : uid }
-                            }
-                        )) {
-                            Text("System Default").tag("")
-                            ForEach(outputDevices) { dev in
-                                Text(dev.name).tag(dev.uid)
-                            }
-                        }
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 210)
-                    }
-
-                    eqBandSlider(label: "Bass (120 Hz)", value: app.profile.bassDB) { v in
-                        onMutate { $0.bassDB = v }
-                    }
-                    eqBandSlider(label: "Mid (1 kHz)", value: app.profile.midDB) { v in
-                        onMutate { $0.midDB = v }
-                    }
-                    eqBandSlider(label: "Treble (8 kHz)", value: app.profile.trebleDB) { v in
-                        onMutate { $0.trebleDB = v }
-                    }
-
-                    HStack {
-                        Spacer()
-                        Button("Reset EQ") {
-                            onResetEQ()
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                    }
-                }
-                .padding(10)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Spacer()
+            Button("Options…") {
+                showsOptions = true
+            }
+            .popover(isPresented: $showsOptions, arrowEdge: .trailing) {
+                options
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
-    private func eqBandSlider(label: String, value: Double, onChange: @escaping @MainActor (Double) -> Void) -> some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .leading)
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Output", selection: Binding(
+                get: { app.profile.outputDeviceUID ?? "" },
+                set: { uid in
+                    module.updateAppProfile(appID: app.id) { $0.outputDeviceUID = uid.isEmpty ? nil : uid }
+                }
+            )) {
+                Text("System Default").tag("")
+                ForEach(outputDevices) { device in
+                    Text(device.name).tag(device.uid)
+                }
+            }
+
+            equalizerSlider("Bass", value: app.profile.bassDB) { $0.bassDB = $1 }
+            equalizerSlider("Mid", value: app.profile.midDB) { $0.midDB = $1 }
+            equalizerSlider("Treble", value: app.profile.trebleDB) { $0.trebleDB = $1 }
+
+            HStack {
+                Spacer()
+                Button("Reset") {
+                    module.resetAppEQ(appID: app.id)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    private func equalizerSlider(_ title: String, value: Double, apply: @escaping (inout AudioAppProfile, Double) -> Void) -> some View {
+        LabeledContent(title) {
             Slider(
-                value: Binding(get: { value }, set: { onChange($0) }),
+                value: Binding(
+                    get: { value },
+                    set: { newValue in
+                        module.updateAppProfile(appID: app.id) { apply(&$0, newValue) }
+                    }
+                ),
                 in: -12...12,
                 step: 0.5
             )
-            .controlSize(.mini)
-            Text(String(format: "%+.1f dB", value))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 54, alignment: .trailing)
+            .frame(width: 180)
         }
     }
 }

@@ -4,7 +4,7 @@ import CoreKit
 import CoreUI
 
 @MainActor
-final class StatusBarController {
+final class StatusBarController: NSObject {
     private let host: ModuleHost
     private let onOpenSettings: () -> Void
     private let panelController = FloatingPanelController<ControlCenterView>()
@@ -13,7 +13,12 @@ final class StatusBarController {
     init(host: ModuleHost, onOpenSettings: @escaping () -> Void) {
         self.host = host
         self.onOpenSettings = onOpenSettings
+        super.init()
         setupStatusItem()
+    }
+
+    func hideControlCenter() {
+        panelController.hide()
     }
 
     private func setupStatusItem() {
@@ -21,35 +26,52 @@ final class StatusBarController {
         item.autosaveName = "ai.minocorp.rig.main"
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Rig")
-            button.image?.isTemplate = true
             button.target = self
-            button.action = #selector(toggleControlCenter)
+            button.action = #selector(statusItemClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        self.statusItem = item
+        statusItem = item
     }
 
-    @objc private func toggleControlCenter() {
+    @objc private func statusItemClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu()
+        } else {
+            toggleControlCenter()
+        }
+    }
+
+    private func showMenu() {
+        panelController.hide()
+        let menu = NSMenu()
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Rig", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem?.menu = menu
+        statusItem?.button?.performClick(nil)
+        statusItem?.menu = nil
+    }
+
+    @objc private func openSettings() {
+        panelController.hide()
+        onOpenSettings()
+    }
+
+    private func toggleControlCenter() {
         if panelController.isVisible {
             panelController.hide()
             return
         }
         let view = ControlCenterView(
             host: host,
-            onOpenSettings: { [weak self] in
-                self?.panelController.hide()
-                self?.onOpenSettings()
-            },
-            onQuit: {
-                NSApp.terminate(nil)
+            onOpenSettings: { [weak self] in self?.openSettings() },
+            onSizeChange: { [weak self] size in
+                self?.panelController.resizeKeepingTopEdge(to: NSSize(width: size.width, height: size.height))
             }
         )
-        let hosting = NSHostingView(rootView: view)
-        let fitting = hosting.fittingSize
-        let size = NSSize(width: 320, height: max(140, min(580, fitting.height)))
+        let size = NSHostingView(rootView: view).fittingSize
         panelController.show(relativeTo: statusItem?.button, content: view, size: size)
-    }
-
-    func hideControlCenter() {
-        panelController.hide()
     }
 }

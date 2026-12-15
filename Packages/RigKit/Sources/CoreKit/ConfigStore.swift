@@ -286,7 +286,6 @@ public final class ConfigStore {
     private static func migrateIfNeeded(_ input: RigConfig) -> RigConfig {
         var cfg = input
         if cfg.schemaVersion < 2 {
-            // Migrate legacy v1 quickToggles -> macosTweaks
             if let idx = cfg.enabledModules.firstIndex(of: "quickToggles") {
                 cfg.enabledModules[idx] = RigModuleID.macosTweaks
             }

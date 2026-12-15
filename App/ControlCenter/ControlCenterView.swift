@@ -5,113 +5,109 @@ import CoreUI
 struct ControlCenterView: View {
     let host: ModuleHost
     let onOpenSettings: () -> Void
-    let onQuit: () -> Void
+    let onSizeChange: (CGSize) -> Void
 
-    @State private var isEditingPins = false
+    @State private var isEditing = false
 
     var body: some View {
-        let sections = activePinnedSections
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Rig")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button(isEditingPins ? "Done" : "Customize") {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        isEditingPins.toggle()
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-
-            if isEditingPins {
-                pinEditorView
-            } else if sections.isEmpty {
-                GroupedSection {
-                    SettingsRow(
-                        "No pinned quick controls",
-                        subtitle: "Enable modules in Settings or tap Customize to pin controls here."
-                    ) {
-                        EmptyView()
-                    }
-                }
+        VStack(spacing: 8) {
+            if isEditing {
+                editor
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(sections, id: \.id) { entry in
-                            entry.view
+                let rows = layoutRows
+                if rows.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Controls", systemImage: "square.grid.2x2")
+                    } description: {
+                        Text("Turn on a module or edit controls to add some here.")
+                    }
+                    .padding(.vertical, 12)
+                } else {
+                    ForEach(rows, id: \.first?.id) { row in
+                        HStack(spacing: 8) {
+                            ForEach(row) { item in
+                                item.view
+                                    .frame(maxWidth: .infinity)
+                            }
+                            if row.count == 1, row[0].width == .half {
+                                Color.clear
+                                    .frame(maxWidth: .infinity)
+                            }
                         }
                     }
-                    .padding(.vertical, 1)
-                }
-                .frame(maxHeight: 500)
-            }
-
-            Divider()
-
-            HStack {
-                Button("Settings...", action: onOpenSettings)
-                    .buttonStyle(.plain)
-                    .font(.body)
-                Spacer()
-                Button("Quit Rig", action: onQuit)
-                    .buttonStyle(.plain)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-        }
-        .padding(12)
-        .frame(width: 320)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-        )
-    }
-
-    private var pinEditorView: some View {
-        let eligible = host.modules.filter { $0.supportsControlCenter }
-        return ScrollView(.vertical, showsIndicators: true) {
-            GroupedSection("Pinned in Control Center") {
-                ForEach(Array(eligible.enumerated()), id: \.element.id) { idx, mod in
-                    if idx > 0 { InsetDivider() }
-                    SettingsRow(
-                        mod.name,
-                        subtitle: host.state(for: mod.id).isRunning ? "Running" : "Module disabled"
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { host.configStore.isPinnedInControlCenter(mod.id) },
-                            set: { host.configStore.setPinnedInControlCenter(mod.id, pinned: $0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
                 }
             }
+            footer
         }
-        .frame(maxHeight: 340)
+        .padding(10)
+        .frame(width: 340)
+        .fixedSize(horizontal: false, vertical: true)
+        .panelSurface()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { onSizeChange($0) }
     }
 
-    private var activePinnedSections: [(id: String, view: AnyView)] {
-        let pinnedOrder = host.configStore.config.pinnedControlCenterModules
-        var ordered: [any UtilityModule] = []
-        for id in pinnedOrder {
-            if let mod = host.module(id: id), mod.supportsControlCenter {
-                ordered.append(mod)
+    private var footer: some View {
+        HStack {
+            Button(isEditing ? "Done" : "Edit Controls…") {
+                withAnimation(.snappy(duration: 0.2)) { isEditing.toggle() }
+            }
+            Spacer()
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape")
+            }
+            .help("Settings")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(host.modules.filter(\.supportsControlCenter), id: \.id) { module in
+                Toggle(isOn: Binding(
+                    get: { host.configStore.isPinnedInControlCenter(module.id) },
+                    set: { host.configStore.setPinnedInControlCenter(module.id, pinned: $0) }
+                )) {
+                    Label(module.name, systemImage: module.symbolName)
+                }
+                .toggleStyle(.checkbox)
+                .disabled(!host.configStore.isModuleEnabled(module.id))
             }
         }
-        return ordered.compactMap { mod in
-            guard host.state(for: mod.id).isRunning,
-                  let section = mod.makeControlCenterSection(context: host.context) else {
-                return nil
-            }
-            return (mod.id, section)
+        .controlSurface()
+    }
+
+    private var layoutRows: [[ControlCenterItem]] {
+        let items = host.configStore.config.pinnedControlCenterModules.flatMap { id -> [ControlCenterItem] in
+            guard let module = host.module(id: id),
+                  module.supportsControlCenter,
+                  host.state(for: id).isRunning else { return [] }
+            return module.makeControls(context: host.context)
         }
+        var rows: [[ControlCenterItem]] = []
+        var pendingHalf: ControlCenterItem?
+        for item in items {
+            switch item.width {
+            case .full:
+                if let half = pendingHalf {
+                    rows.append([half])
+                    pendingHalf = nil
+                }
+                rows.append([item])
+            case .half:
+                if let half = pendingHalf {
+                    rows.append([half, item])
+                    pendingHalf = nil
+                } else {
+                    pendingHalf = item
+                }
+            }
+        }
+        if let pendingHalf {
+            rows.append([pendingHalf])
+        }
+        return rows
     }
 }

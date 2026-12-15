@@ -18,7 +18,7 @@ public enum CmdQGuardMode: String, Codable, CaseIterable, Sendable, Identifiable
     public var title: String {
         switch self {
         case .hold: return "Hold ⌘Q"
-        case .doubleTap: return "Double-Tap ⌘Q"
+        case .doubleTap: return "Press ⌘Q twice"
         }
     }
 }
@@ -88,7 +88,6 @@ private struct TweaksTapState: Sendable {
     var frontmostAppName: String = ""
     var ownPID: pid_t = getpid()
 
-    // Cmd+Q Guard
     var cmdQEnabled: Bool = true
     var cmdQMode: CmdQGuardMode = .hold
     var cmdQHoldDuration: Double = 0.8
@@ -97,14 +96,12 @@ private struct TweaksTapState: Sendable {
     var cmdQLastTapTime: CFAbsoluteTime = 0
     var cmdQLastTapPID: pid_t = 0
 
-    // Finder Power Tweaks
     var finderCutMove: Bool = true
     var finderReturnOpens: Bool = false
     var finderDeleteToTrash: Bool = false
     var finderCopyPath: Bool = true
     var pendingFinderCut: Bool = false
 
-    // Clean Keyboard & Media Lock
     var cleanLockActive: Bool = false
     var escHoldActive: Bool = false
     var escHoldSession: UInt64 = 0
@@ -148,15 +145,11 @@ public final class MacOSTweaksModule: UtilityModule {
     public static let hideOthersActionID = "macosTweaks.hideOtherApps"
 
     public let id = RigModuleID.macosTweaks
-    public let name = "macOS Tweaks"
-    public let summary = "Cmd+Q guard, Finder power shortcuts, non-destructive desktop hide, and clean keyboard lock"
-    public let category: ModuleCategory = .inputAndTweaks
-    public let symbolName = "wrench.and.screwdriver"
-    public let keywords = ["tweaks", "cmd+q", "quit guard", "finder", "cut", "paste", "desktop icons", "clean keyboard", "lock", "eject", "trash", "dock"]
+    public let name = "Tweaks"
+    public let symbolName = "wand.and.stars"
     public let requiredPermissions: Set<SystemPermission> = []
     public let optionalPermissions: Set<SystemPermission> = [.accessibility]
     public let supportsControlCenter: Bool = true
-    public let defaultControlCenterPinned: Bool = true
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -172,21 +165,21 @@ public final class MacOSTweaksModule: UtilityModule {
                 id: Self.hideDesktopActionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Toggle Hide Desktop Icons",
+                actionTitle: "Toggle desktop icons",
                 usesCarbonEngine: true
             ),
             HotkeyDescriptor(
                 id: Self.cleanLockActionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Toggle Keyboard Clean Lock",
+                actionTitle: "Lock keyboard",
                 usesCarbonEngine: true
             ),
             HotkeyDescriptor(
                 id: Self.hideOthersActionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Hide All Other Apps",
+                actionTitle: "Hide other apps",
                 usesCarbonEngine: true
             )
         ]
@@ -196,7 +189,7 @@ public final class MacOSTweaksModule: UtilityModule {
     public private(set) var isCleanLockActive: Bool = false
     public private(set) var cleanLockSecondsRemaining: Int = 0
 
-    private nonisolated static let syntheticEventTag: Int64 = 0x52494754 // 'RIGT'
+    private nonisolated static let syntheticEventTag: Int64 = 0x52494754
     private nonisolated static let cleanLockSafetySeconds: Int = 120
     private nonisolated static let escUnlockHoldSeconds: Double = 1.5
 
@@ -206,22 +199,17 @@ public final class MacOSTweaksModule: UtilityModule {
     private var config: MacOSTweaksConfig = .defaultValue
     private weak var moduleContext: ModuleContext?
 
-    // Cmd+Q hold progress
     private var cmdQHoldTask: Task<Void, Never>?
 
-    // Finder cut tracking
     private var pendingFinderCutChangeCount: Int?
 
-    // Desktop cover windows
     private var desktopCoverWindows: [NSWindow] = []
     private var screenParamsObserver: NSObjectProtocol?
     private var spaceChangeObserver: NSObjectProtocol?
 
-    // Clean lock tasks
     private var escUnlockTask: Task<Void, Never>?
     private var cleanLockSafetyTask: Task<Void, Never>?
 
-    // Workspace & AX window observers (Quit on Last Window)
     private var activateObserver: NSObjectProtocol?
     private var launchObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
@@ -330,8 +318,6 @@ public final class MacOSTweaksModule: UtilityModule {
         moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", handler: nil)
     }
 
-    // MARK: - Workspace Observers
-
     private func syncFrontmostAppSnapshot() {
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         let pid = front.processIdentifier
@@ -434,8 +420,6 @@ public final class MacOSTweaksModule: UtilityModule {
         if let obs = spaceChangeObserver { ws.removeObserver(obs); spaceChangeObserver = nil }
         if let obs = screenParamsObserver { NotificationCenter.default.removeObserver(obs); screenParamsObserver = nil }
     }
-
-    // MARK: - 1. Cmd+Q Guard
 
     private nonisolated func handleCmdQGuardEvent(
         type: CGEventType,
@@ -592,8 +576,6 @@ public final class MacOSTweaksModule: UtilityModule {
         cmdQHoldTask = nil
     }
 
-    // MARK: - 2. Finder Power Tweaks
-
     private nonisolated func handleFinderTweaksEvent(
         type: CGEventType,
         keyCode: UInt32,
@@ -609,7 +591,6 @@ public final class MacOSTweaksModule: UtilityModule {
         let modMask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
         let mods = flags.intersection(modMask)
 
-        // Copying anywhere or pressing Esc clears pending Finder cut state.
         if (keyCode == UInt32(kVK_ANSI_C) && mods == .maskCommand) || keyCode == UInt32(kVK_Escape) {
             if state.pendingFinderCut {
                 tapState.withLock { $0.pendingFinderCut = false }
@@ -631,7 +612,6 @@ public final class MacOSTweaksModule: UtilityModule {
             return .passThrough
         }
 
-        // Never intercept while user is renaming a file or typing in Finder search/path fields.
         if Self.isAppEditingText(pid: state.frontmostPID) {
             return .passThrough
         }
@@ -648,7 +628,6 @@ public final class MacOSTweaksModule: UtilityModule {
 
         if isPasteMove {
             tapState.withLock { $0.pendingFinderCut = false }
-            // Transform ⌘V into native Finder ⌥⌘V ("Move Items Here") preserving Undo & conflict dialogs.
             event.flags = flags.union(.maskAlternate)
             Task { @MainActor [weak self] in
                 self?.pendingFinderCutChangeCount = nil
@@ -668,7 +647,6 @@ public final class MacOSTweaksModule: UtilityModule {
         }
 
         if isCopyPath {
-            // Transform ⌘⇧C into Finder's native ⌥⌘C ("Copy as Pathname").
             event.flags = flags.subtracting(.maskShift).union(.maskAlternate)
             Task { @MainActor in
                 HUDController.shared.show(symbol: "doc.on.clipboard", title: "Copied Path", duration: 0.9)
@@ -722,11 +700,9 @@ public final class MacOSTweaksModule: UtilityModule {
         return textRoles.contains(role)
     }
 
-    // MARK: - 3. Dock & Window Tweaks (Quit on Last Window Close + Hide Others)
-
     public func hideOtherApps() {
         NSWorkspace.shared.hideOtherApplications()
-        HUDController.shared.show(symbol: "eye.slash", title: "Hid Other Apps", duration: 0.85)
+        HUDController.shared.show(symbol: "eye.slash", title: "Other Apps Hidden", duration: 0.85)
     }
 
     private func handleAppLaunched(pid: pid_t, bundleID: String) {
@@ -773,7 +749,6 @@ public final class MacOSTweaksModule: UtilityModule {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         axObservers[pid] = entry
 
-        // Seed whether the app currently has open standard windows.
         axQueue.async { [weak self] in
             if Self.standardWindowCount(for: pid) > 0 {
                 Task { @MainActor [weak self] in
@@ -857,8 +832,6 @@ public final class MacOSTweaksModule: UtilityModule {
         return count
     }
 
-    // MARK: - 4. Non-Destructive Hide Desktop Icons
-
     public func toggleHideDesktopIcons() {
         let next = !isDesktopIconsHidden
         applyDesktopIconOverlay(hidden: next)
@@ -932,8 +905,6 @@ public final class MacOSTweaksModule: UtilityModule {
         desktopCoverWindows.removeAll()
     }
 
-    // MARK: - 5. Clean Keyboard & Media Lock
-
     public func toggleCleanLock() {
         if isCleanLockActive {
             deactivateCleanLock(showHUD: true)
@@ -976,7 +947,7 @@ public final class MacOSTweaksModule: UtilityModule {
         HUDController.shared.show(
             symbol: "keyboard.badge.ellipsis",
             title: "Keyboard Locked",
-            subtitle: "Hold Esc for 1.5s to unlock",
+            subtitle: "Hold Esc to unlock",
             duration: 2.0
         )
 
@@ -1084,8 +1055,6 @@ public final class MacOSTweaksModule: UtilityModule {
         }
     }
 
-    // MARK: - 6. Control Center Instant Utilities (Eject External Disks & Empty Trash)
-
     public func ejectExternalDisks() {
         let keys: [URLResourceKey] = [
             .volumeIsRemovableKey,
@@ -1111,7 +1080,7 @@ public final class MacOSTweaksModule: UtilityModule {
         }
 
         guard !ejectable.isEmpty else {
-            HUDController.shared.show(symbol: "eject", title: "No External Disks", duration: 1.0)
+            HUDController.shared.show(symbol: "eject", title: "No Disks to Eject", duration: 1.0)
             return
         }
 
@@ -1121,7 +1090,6 @@ public final class MacOSTweaksModule: UtilityModule {
                 try NSWorkspace.shared.unmountAndEjectDevice(at: url)
                 ejectedCount += 1
             } catch {
-                // Busy volume skipped cleanly
             }
         }
 
@@ -1141,7 +1109,7 @@ public final class MacOSTweaksModule: UtilityModule {
         }
         let items = (try? fm.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil)) ?? []
         guard !items.isEmpty else {
-            HUDController.shared.show(symbol: "trash", title: "Trash Is Empty", duration: 1.0)
+            HUDController.shared.show(symbol: "trash", title: "Trash Empty", duration: 1.0)
             return
         }
 
@@ -1151,18 +1119,15 @@ public final class MacOSTweaksModule: UtilityModule {
                 try fm.removeItem(at: item)
                 removed += 1
             } catch {
-                // Skip protected items cleanly
             }
         }
         HUDController.shared.show(
             symbol: "trash.fill",
-            title: "Emptied Trash",
-            subtitle: "Removed \(removed) item\(removed == 1 ? "" : "s")",
+            title: "Trash Emptied",
+            subtitle: "\(removed) item\(removed == 1 ? "" : "s")",
             duration: 1.2
         )
     }
-
-    // MARK: - Synthetic Key Helper
 
     private nonisolated static func postSyntheticKey(keyCode: CGKeyCode, flags: CGEventFlags) {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
@@ -1177,112 +1142,75 @@ public final class MacOSTweaksModule: UtilityModule {
         up.post(tap: .cgSessionEventTap)
     }
 
-    // MARK: - Views
-
     public func makeSettingsView(context: ModuleContext) -> AnyView {
-        AnyView(MacOSTweaksSettingsView(module: self, context: context))
+        AnyView(MacOSTweaksSettingsView(context: context))
     }
 
-    public func makeControlCenterSection(context: ModuleContext) -> AnyView? {
-        AnyView(MacOSTweaksControlCenterView(module: self))
+    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+        [
+            ControlCenterItem(id: "macosTweaks.desktop") { DesktopTile(module: self) },
+            ControlCenterItem(id: "macosTweaks.utilities", width: .full) { UtilitiesCard(module: self) }
+        ]
     }
 }
 
-private struct MacOSTweaksControlCenterView: View {
+private struct DesktopTile: View {
     let module: MacOSTweaksModule
-    @State private var confirmEmptyTrash = false
+
+    var body: some View {
+        ControlTile(
+            "Desktop",
+            status: module.isDesktopIconsHidden ? "Icons hidden" : "Icons shown",
+            symbolName: "menubar.dock.rectangle",
+            isOn: module.isDesktopIconsHidden,
+            action: { module.toggleHideDesktopIcons() }
+        )
+    }
+}
+
+private struct UtilitiesCard: View {
+    let module: MacOSTweaksModule
+    @State private var confirmingEmptyTrash = false
     @State private var confirmResetTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                tileButton(
-                    symbol: module.isDesktopIconsHidden ? "eye.slash.fill" : "desktopcomputer",
-                    title: module.isDesktopIconsHidden ? "Desktop Hidden" : "Hide Desktop",
-                    isActive: module.isDesktopIconsHidden
-                ) {
-                    module.toggleHideDesktopIcons()
-                }
-
-                tileButton(
-                    symbol: module.isCleanLockActive ? "lock.fill" : "keyboard",
-                    title: module.isCleanLockActive ? "Locked (\(module.cleanLockSecondsRemaining)s)" : "Clean Lock",
-                    isActive: module.isCleanLockActive
-                ) {
+        ControlCard {
+            HStack {
+                ControlActionButton("Lock Keys", symbolName: "keyboard") {
                     module.toggleCleanLock()
                 }
-            }
-
-            HStack(spacing: 8) {
-                tileButton(
-                    symbol: "eject.fill",
-                    title: "Eject Disks",
-                    isActive: false
-                ) {
+                ControlActionButton("Eject", symbolName: "eject.fill") {
                     module.ejectExternalDisks()
                 }
-
-                tileButton(
-                    symbol: confirmEmptyTrash ? "exclamationmark.trash.fill" : "trash",
-                    title: confirmEmptyTrash ? "Confirm Empty?" : "Empty Trash",
-                    isActive: confirmEmptyTrash,
-                    tint: confirmEmptyTrash ? .red : .accentColor
+                ControlActionButton(
+                    confirmingEmptyTrash ? "Empty Now?" : "Empty Trash",
+                    symbolName: confirmingEmptyTrash ? "exclamationmark.triangle.fill" : "trash"
                 ) {
-                    if confirmEmptyTrash {
-                        confirmResetTask?.cancel()
-                        confirmEmptyTrash = false
+                    if confirmingEmptyTrash {
+                        resetConfirmation()
                         module.emptyTrash()
                     } else {
-                        confirmEmptyTrash = true
-                        confirmResetTask?.cancel()
-                        confirmResetTask = Task { @MainActor in
+                        confirmingEmptyTrash = true
+                        confirmResetTask = Task {
                             try? await Task.sleep(for: .seconds(4))
                             guard !Task.isCancelled else { return }
-                            confirmEmptyTrash = false
+                            confirmingEmptyTrash = false
                         }
                     }
                 }
             }
         }
-        .onDisappear {
-            confirmResetTask?.cancel()
-            confirmEmptyTrash = false
-        }
+        .onDisappear(perform: resetConfirmation)
     }
 
-    private func tileButton(
-        symbol: String,
-        title: String,
-        isActive: Bool,
-        tint: Color = .accentColor,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isActive ? Color.white : Color.primary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .foregroundStyle(isActive ? Color.white : Color.primary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isActive ? tint : Color(nsColor: .quaternaryLabelColor).opacity(0.28))
-            )
-        }
-        .buttonStyle(.plain)
+    private func resetConfirmation() {
+        confirmResetTask?.cancel()
+        confirmResetTask = nil
+        confirmingEmptyTrash = false
     }
 }
 
 private struct MacOSTweaksSettingsView: View {
-    let module: MacOSTweaksModule
     let context: ModuleContext
 
     private var config: MacOSTweaksConfig {
@@ -1299,236 +1227,92 @@ private struct MacOSTweaksSettingsView: View {
         context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.macosTweaks)
     }
 
-    private var runningApps: [(bundleID: String, name: String)] {
-        let existing = Set(config.quitOnLastWindowBundleIDs)
-        var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular,
-                  let bid = app.bundleIdentifier,
-                  bid != Bundle.main.bundleIdentifier,
-                  bid != "com.apple.finder",
-                  !existing.contains(bid),
-                  seen.insert(bid).inserted else {
-                return nil
+    private func binding(_ keyPath: WritableKeyPath<MacOSTweaksConfig, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { config[keyPath: keyPath] },
+            set: { value in updateConfig { $0[keyPath: keyPath] = value } }
+        )
+    }
+
+    private var quitProtection: Binding<CmdQGuardMode?> {
+        Binding(
+            get: { config.cmdQGuardEnabled ? config.cmdQGuardMode : nil },
+            set: { mode in
+                updateConfig {
+                    $0.cmdQGuardEnabled = mode != nil
+                    if let mode { $0.cmdQGuardMode = mode }
+                }
             }
-            return (bid, app.localizedName ?? bid)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        )
+    }
+
+    private var needsAccessibilityNotice: Bool {
+        guard !context.permissionCenter.accessibilityGranted else { return false }
+        return config.cmdQGuardEnabled
+            || config.finderCutMoveEnabled
+            || config.finderReturnOpensEnabled
+            || config.finderDeleteToTrashEnabled
+            || config.finderCopyPathEnabled
+            || !config.quitOnLastWindowBundleIDs.isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !context.permissionCenter.accessibilityGranted {
-                GroupedSection {
-                    SettingsRow(
-                        "Accessibility enables keyboard & Finder tweaks",
-                        subtitle: "Desktop Hide, Eject Disks, and Empty Trash work without permissions."
-                    ) {
-                        Button("Grant Accessibility") {
-                            context.permissionCenter.request(.accessibility)
-                        }
-                    }
+        if needsAccessibilityNotice {
+            Section {
+                PermissionNotice(.accessibility, center: context.permissionCenter)
+            }
+        }
+
+        Section {
+            Picker("Quit protection", selection: quitProtection) {
+                Text("Off").tag(CmdQGuardMode?.none)
+                ForEach(CmdQGuardMode.allCases) { mode in
+                    Text(mode.title).tag(CmdQGuardMode?.some(mode))
                 }
             }
+        }
 
-            GroupedSection("Cmd+Q Guard") {
-                SettingsRow(
-                    "Prevent accidental app quits (⌘Q)",
-                    subtitle: "Requires holding or double-tapping ⌘Q before quitting the active app."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.cmdQGuardEnabled },
-                        set: { v in updateConfig { $0.cmdQGuardEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
+        Section("Finder") {
+            SettingsToggle("Cut and paste files", isOn: binding(\.finderCutMoveEnabled))
+            SettingsToggle("Open with Return", isOn: binding(\.finderReturnOpensEnabled))
+            SettingsToggle("Delete with ⌫", isOn: binding(\.finderDeleteToTrashEnabled))
+            SettingsToggle("Copy path with ⇧⌘C", isOn: binding(\.finderCopyPathEnabled))
+        }
 
-                if config.cmdQGuardEnabled {
-                    InsetDivider()
-                    SettingsRow("Confirmation mode") {
-                        Picker("", selection: Binding(
-                            get: { config.cmdQGuardMode },
-                            set: { v in updateConfig { $0.cmdQGuardMode = v } }
-                        )) {
-                            ForEach(CmdQGuardMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
+        Section("Quit apps when last window closes") {
+            AppListEditor(
+                config.quitOnLastWindowBundleIDs.map { AppReference(bundleID: $0) },
+                onAdd: { app in
+                    updateConfig {
+                        $0.quitOnLastWindowBundleIDs.append(app.bundleID)
+                        $0.quitOnLastWindowBundleIDs.sort()
                     }
+                },
+                onRemove: { app in
+                    updateConfig { $0.quitOnLastWindowBundleIDs.removeAll { $0 == app.bundleID } }
+                }
+            )
+        }
 
-                    if config.cmdQGuardMode == .hold {
-                        InsetDivider()
-                        SettingsRow("Hold duration") {
-                            HStack(spacing: 10) {
-                                Slider(
-                                    value: Binding(
-                                        get: { config.cmdQHoldDuration },
-                                        set: { v in updateConfig { $0.cmdQHoldDuration = (v * 10).rounded() / 10 } }
-                                    ),
-                                    in: 0.5...1.5,
-                                    step: 0.1
-                                )
-                                .frame(width: 120)
-                                Text(String(format: "%.1fs", config.cmdQHoldDuration))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 36, alignment: .trailing)
-                            }
-                        }
-                    }
-                }
-            }
-
-            GroupedSection("Finder Power Tweaks") {
-                SettingsRow(
-                    "Cut & Move files (⌘X then ⌘V)",
-                    subtitle: "Uses Finder's native Move on ⌘V with full Undo and conflict dialog support."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.finderCutMoveEnabled },
-                        set: { v in updateConfig { $0.finderCutMoveEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Return opens selected item",
-                    subtitle: "Opens files and folders on Return instead of renaming (skipped while editing text)."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.finderReturnOpensEnabled },
-                        set: { v in updateConfig { $0.finderReturnOpensEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Delete moves selected item to Trash",
-                    subtitle: "Maps bare Delete (⌫) to ⌘⌫ when not renaming or searching."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.finderDeleteToTrashEnabled },
-                        set: { v in updateConfig { $0.finderDeleteToTrashEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Copy POSIX path (⌘⇧C)",
-                    subtitle: "Copies the full pathname of selected items to the clipboard."
-                ) {
-                    Toggle("", isOn: Binding(
-                        get: { config.finderCopyPathEnabled },
-                        set: { v in updateConfig { $0.finderCopyPathEnabled = v } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-            }
-
-            GroupedSection("Dock & Window Tweaks") {
-                SettingsRow(
-                    "Hide All Other Apps",
-                    subtitle: "Focuses only the active app (similar to Option-clicking an active Dock icon)."
-                ) {
-                    HStack(spacing: 8) {
-                        KeycapRecorder(
-                            spec: Binding(
-                                get: { context.configStore.hotkey(for: MacOSTweaksModule.hideOthersActionID) },
-                                set: { context.hotkeyRegistry.updateShortcut($0, for: MacOSTweaksModule.hideOthersActionID) }
+        Section {
+            DisclosureGroup("Advanced") {
+                LabeledContent("Hold ⌘Q duration") {
+                    HStack {
+                        Slider(
+                            value: Binding(
+                                get: { config.cmdQHoldDuration },
+                                set: { value in updateConfig { $0.cmdQHoldDuration = (value * 10).rounded() / 10 } }
                             ),
-                            host: context.host,
-                            conflictText: context.hotkeyRegistry.conflictDescription(for: MacOSTweaksModule.hideOthersActionID)
+                            in: 0.5...1.5,
+                            step: 0.1
                         )
-                        Button("Run") {
-                            module.hideOtherApps()
-                        }
+                        .frame(width: 120)
+                        Text(String(format: "%.1fs", config.cmdQHoldDuration))
+                            .monospacedDigit()
+                            .frame(width: 36, alignment: .trailing)
                     }
                 }
-                InsetDivider()
-                SettingsRow(
-                    "Quit app when last window closes",
-                    subtitle: "Opt-in per app. Automatically terminates listed apps after their last standard window closes."
-                ) {
-                    Menu("Add Running App") {
-                        if runningApps.isEmpty {
-                            Text("No eligible apps")
-                        } else {
-                            ForEach(runningApps, id: \.bundleID) { app in
-                                Button(app.name) {
-                                    updateConfig {
-                                        if !$0.quitOnLastWindowBundleIDs.contains(app.bundleID) {
-                                            $0.quitOnLastWindowBundleIDs.append(app.bundleID)
-                                            $0.quitOnLastWindowBundleIDs.sort()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .frame(width: 140)
-                }
-
-                ForEach(config.quitOnLastWindowBundleIDs, id: \.self) { bundleID in
-                    InsetDivider()
-                    SettingsRow(bundleID) {
-                        Button("Remove") {
-                            updateConfig { $0.quitOnLastWindowBundleIDs.removeAll { $0 == bundleID } }
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            GroupedSection("Desktop & Keyboard Utilities") {
-                SettingsRow(
-                    "Hide Desktop Icons (Non-Destructive)",
-                    subtitle: "Covers desktop icons with a wallpaper-matched overlay without restarting Finder."
-                ) {
-                    HStack(spacing: 10) {
-                        KeycapRecorder(
-                            spec: Binding(
-                                get: { context.configStore.hotkey(for: MacOSTweaksModule.hideDesktopActionID) },
-                                set: { context.hotkeyRegistry.updateShortcut($0, for: MacOSTweaksModule.hideDesktopActionID) }
-                            ),
-                            host: context.host,
-                            conflictText: context.hotkeyRegistry.conflictDescription(for: MacOSTweaksModule.hideDesktopActionID)
-                        )
-                        Toggle("", isOn: Binding(
-                            get: { module.isDesktopIconsHidden },
-                            set: { _ in module.toggleHideDesktopIcons() }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                    }
-                }
-                InsetDivider()
-                SettingsRow(
-                    "Clean Keyboard & Media Lock",
-                    subtitle: "Blocks all keyboard and media keys for safe cleaning. Hold Esc for 1.5s to unlock."
-                ) {
-                    HStack(spacing: 10) {
-                        KeycapRecorder(
-                            spec: Binding(
-                                get: { context.configStore.hotkey(for: MacOSTweaksModule.cleanLockActionID) },
-                                set: { context.hotkeyRegistry.updateShortcut($0, for: MacOSTweaksModule.cleanLockActionID) }
-                            ),
-                            host: context.host,
-                            conflictText: context.hotkeyRegistry.conflictDescription(for: MacOSTweaksModule.cleanLockActionID)
-                        )
-                        Button(module.isCleanLockActive ? "Unlock" : "Lock Now") {
-                            module.toggleCleanLock()
-                        }
-                    }
-                }
+                .disabled(!config.cmdQGuardEnabled || config.cmdQGuardMode != .hold)
             }
         }
     }

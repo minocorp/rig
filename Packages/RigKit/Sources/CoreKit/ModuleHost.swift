@@ -40,7 +40,6 @@ public final class ModuleHost {
             host: self
         )
 
-        // Register all module metadata, default hotkeys, and descriptors up front
         for mod in modules {
             states[mod.id] = .stopped
             configStore.registerDefaultHotkeys(mod.defaultHotkeys)
@@ -97,10 +96,6 @@ public final class ModuleHost {
         modules.first { $0.id == id }
     }
 
-    public func modules(in category: ModuleCategory) -> [any UtilityModule] {
-        modules.filter { $0.category == category }
-    }
-
     public func state(for id: String) -> ModuleState {
         states[id] ?? .stopped
     }
@@ -126,9 +121,7 @@ public final class ModuleHost {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-        } catch {
-            // Best-effort outside notarized /Applications install
-        }
+        } catch {}
     }
 
     public func suspendHotkeysForRecording(_ suspended: Bool) {

@@ -7,9 +7,6 @@ public enum EventTapDecision: Sendable {
     case swallow
 }
 
-/// Unified, thread-safe CGEventTap engine with two isolated CFRunLoop lanes:
-/// 1. Pointer/Scroll lane (`.userInteractive`, lock-free snapshot dispatch)
-/// 2. Keyboard/Media lane (deterministic priority ordering, pure CoreGraphics TLV media parsing)
 public final class EventTapEngine: @unchecked Sendable {
     public typealias PointerHandler = @Sendable (CGEventType, CGEvent) -> EventTapDecision
     public typealias KeyHandler = @Sendable (CGEventType, UInt32, CGEventFlags, CGEvent) -> EventTapDecision
@@ -135,7 +132,6 @@ public final class EventTapEngine: @unchecked Sendable {
             CGEvent.tapEnable(tap: createdTap, enable: true)
             CFRunLoopRun()
 
-            // Cleanup after run loop stops
             CFRunLoopRemoveSource(currentRL, createdSource, .commonModes)
             CGEvent.tapEnable(tap: createdTap, enable: false)
             CFMachPortInvalidate(createdTap)
@@ -191,7 +187,7 @@ public final class EventTapEngine: @unchecked Sendable {
             (1 << CGEventType.keyDown.rawValue)
             | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
-            | (1 << 14) // NX_SYSDEFINED
+            | (1 << 14)
 
         self.pointerLane = Lane(
             label: "pointer",

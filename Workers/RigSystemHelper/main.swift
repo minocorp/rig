@@ -2,8 +2,6 @@ import Foundation
 import RigIPC
 import PlatformCBridge
 
-/// Opt-in privileged helper daemon (`SMAppService.daemon`).
-/// Strictly allowlisted operations: closed-display (clamshell) sleep override only.
 final class SystemHelperService: NSObject, RigSystemHelperProtocol, @unchecked Sendable {
     private let queue = DispatchQueue(label: "ai.minocorp.rig.system-helper", qos: .utility)
 
