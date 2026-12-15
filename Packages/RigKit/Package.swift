@@ -64,6 +64,14 @@ let package = Package(
                 .linkedFramework("Vision"),
                 .linkedFramework("IOKit")
             ]
+        ),
+        .testTarget(
+            name: "ModulesTests",
+            dependencies: ["Modules"],
+            path: "Tests/ModulesTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ]
 )

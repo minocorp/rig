@@ -937,6 +937,106 @@ bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness) {
     return gDSSetBrightness((CGDirectDisplayID)displayID, clamped) == 0;
 }
 
+// MARK: - Accessibility trust for all apps (macOS 27.3 option keys via runtime lookup)
+
+bool RigAXIsTrustedForAllApplications(void) {
+    static CFStringRef *targetKey = NULL;
+    static CFStringRef *allApplications = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        targetKey = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckOptionTargetBundleIdentifier");
+        allApplications = (CFStringRef *)dlsym(RTLD_DEFAULT, "kAXTrustedCheckTargetAllApplications");
+    });
+    if (!targetKey || !allApplications || !*targetKey || !*allApplications) {
+        // Before macOS 27.3 trust always covers every app.
+        return AXIsProcessTrusted();
+    }
+    NSDictionary *options = @{ (__bridge NSString *)*targetKey: (__bridge id)*allApplications };
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+// MARK: - Menu Bar Visibility (MenuBarClientCore runtime bridge)
+
+// macOS 27 draws every status item in MenuBarAgent, and the status-item length trick no
+// longer hides anything there. The assessment-mode assertion in MenuBarClientCore keeps
+// only the allowed apps and system items in the menu bar. Everything is looked up at
+// runtime so a release that drops it reports "unavailable" instead of failing to launch.
+
+static NSString *const kRigMenuBarClientCorePath =
+    @"/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore";
+
+static NSError *RigMenuBarVisibilityError(NSString *reason) {
+    return [NSError errorWithDomain:@"ai.minocorp.rig.menubar-visibility"
+                               code:1
+                           userInfo:@{NSLocalizedDescriptionKey: reason}];
+}
+
+bool RigMenuBarVisibilityIsAvailable(void) {
+    static dispatch_once_t once;
+    static bool available = false;
+    dispatch_once(&once, ^{
+        if (!dlopen(kRigMenuBarClientCorePath.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL)) {
+            return;
+        }
+        Class configurationClass = NSClassFromString(@"MBAssessmentModeConfiguration");
+        Class assertionClass = NSClassFromString(@"MBAssessmentModeAssertion");
+        available = configurationClass && assertionClass
+            && [configurationClass instancesRespondToSelector:NSSelectorFromString(@"initWithAllowedSystemItems:allowedBundleIdentifiers:")]
+            && [assertionClass instancesRespondToSelector:NSSelectorFromString(@"activateWithConfiguration:completionHandler:")]
+            && [assertionClass instancesRespondToSelector:NSSelectorFromString(@"invalidate")];
+    });
+    return available;
+}
+
+void RigMenuBarVisibilityActivate(
+    NSArray<NSNumber *> *allowedSystemItems,
+    NSArray<NSString *> *allowedBundleIdentifiers,
+    void (^completion)(id _Nullable assertion, NSError * _Nullable error)
+) {
+    void (^finish)(id, NSError *) = ^(id assertion, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(assertion, error);
+        });
+    };
+    if (!RigMenuBarVisibilityIsAvailable()) {
+        finish(nil, RigMenuBarVisibilityError(@"MenuBarClientCore is not available on this macOS"));
+        return;
+    }
+    @try {
+        SEL initSel = NSSelectorFromString(@"initWithAllowedSystemItems:allowedBundleIdentifiers:");
+        SEL activateSel = NSSelectorFromString(@"activateWithConfiguration:completionHandler:");
+        // The framework indexes into both lists, so they must be NSArrays.
+        id configuration = ((id (*)(id, SEL, NSArray *, NSArray *))objc_msgSend)(
+            [NSClassFromString(@"MBAssessmentModeConfiguration") alloc], initSel,
+            [allowedSystemItems copy], [allowedBundleIdentifiers copy]
+        );
+        id assertion = [[NSClassFromString(@"MBAssessmentModeAssertion") alloc] init];
+        if (!configuration || !assertion) {
+            finish(nil, RigMenuBarVisibilityError(@"Could not create the menu bar visibility assertion"));
+            return;
+        }
+        ((void (*)(id, SEL, id, void (^)(NSError *)))objc_msgSend)(
+            assertion, activateSel, configuration, ^(NSError *error) {
+                finish(error ? nil : assertion, error);
+            }
+        );
+    } @catch (NSException *exception) {
+        finish(nil, RigMenuBarVisibilityError([NSString stringWithFormat:@"%@: %@", exception.name, exception.reason]));
+    }
+}
+
+void RigMenuBarVisibilityInvalidate(id assertion) {
+    if (!assertion) return;
+    SEL invalidateSel = NSSelectorFromString(@"invalidate");
+    @try {
+        if ([assertion respondsToSelector:invalidateSel]) {
+            ((void (*)(id, SEL))objc_msgSend)(assertion, invalidateSel);
+        }
+    } @catch (NSException *exception) {
+        NSLog(@"Rig: menu bar visibility invalidate raised %@: %@", exception.name, exception.reason);
+    }
+}
+
 // MARK: - Virtual Display (CGVirtualDisplay runtime bridge)
 
 id RigCreateVirtualDisplay(
