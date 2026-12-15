@@ -126,3 +126,10 @@ VM에서는 합성 키 입력이 Rig 검색 창에 들어가지 않았습니다(
 | V43 | 26.6.2 | 자동 붙여넣기 | TextEdit에서 ⌃⌥V 기록 창을 열고 Return으로 고른 항목("bravo-2")이 붙습니다. ⌃⌥P 일반 텍스트 붙여넣기("charlie-3")도 됩니다. 26에는 27.3 상수가 없어서 `AXIsProcessTrusted`로 확인하는 경로입니다 |
 | V44 | 호스트 27.3 | "모든 앱" 권한이 있을 때 대상별 확인 | 전체 권한을 가진 프로세스에서 요청 창 없이 확인하면, Finder, TextEdit, 설치되지 않은 번들 ID 모두 참입니다. 그래서 전체 권한 사용자는 27.3에서도 자동 붙여넣기가 막히지 않습니다 |
 | V45 | 26.6.2 | 종료 시간 | 2.2.0으로 올린 직후 첫 실행을 종료할 때 한 번 64초 걸렸습니다. Rig의 정리 작업은 바로 끝났고("App termination approved"), AppKit의 "Termination commencing"에서 "Termination complete"까지가 길었습니다. 같은 조건으로 다시 해 본 2.2.0 두 번과 2.1.0 한 번은 6초 안에 끝났습니다. 원인은 찾지 못했습니다 |
+
+**게시한 v2.2.0과 실제 Sparkle 업데이트 (같은 날)**. `v2.2.0` 태그로 `release.yml`이 빌드 6을 게시한 뒤 확인했습니다.
+
+| # | OS | 확인 | 결과 |
+|---|---|---|---|
+| V46 | 호스트 | 게시된 파일 | DMG는 `arm64`만, 2.2.0 (6), `LSMinimumSystemVersion` 26.0, 서명 유효, "Notarized Developer ID"입니다. SHA-256은 `f053f61b…3929a77`입니다. `releases/latest/download/appcast.xml`에 2.2.0 항목(`hardwareRequirements` arm64)과 2.1.0, 2.0.0, 1.0.0 항목이 있고, 2.2.0 enclosure URL은 200을 돌려줍니다 |
+| V47 | 26.6.2 | 2.1.0에서 Sparkle로 업데이트 | 공개된 2.1.0을 관리자 소유로 복사하고 2.1.0이 만든 설정을 둔 채 실행하면, Sparkle이 "Rig 2.2.0 is now available—you have 2.1.0"을 띄웁니다. Install Update, Ready to Install, Install and Relaunch를 거쳐 2.2.0 (6)이 다시 실행됩니다. 업데이트된 앱은 `arm64`이고 서명과 공증이 유효합니다. 손쉬운 사용 권한이 이어져 ⌃⌥P 붙여넣기가 되고, 메뉴바 접기·펼치기(AAA 642 ↔ -4342)도 됩니다. 종료하면 설정이 schemaVersion 3과 두 키 true로 저장됩니다. 앱을 `sudo`로 복사해 root 소유이면 Sparkle이 관리자 암호를 묻습니다. DMG에서 끌어다 놓은 일반 설치에서는 묻지 않습니다 |

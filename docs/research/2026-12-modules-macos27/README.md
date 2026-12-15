@@ -336,7 +336,7 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
 | 위치 | 변경 |
 |---|---|
 | `project.yml` `settings.base` | `ARCHS: arm64`. xcodegen이 없어 `Rig.xcodeproj`의 프로젝트 설정 두 곳에도 같은 값을 넣음. 앱, XPC 워커, 헬퍼에 모두 적용됨 (반영) |
-| `Packaging/rig.rb` | `depends_on arch: :arm64`. 릴리스 뒤 버전을 올리는 PR에서 함께 바꿈. 별도 탭 저장소는 없음 |
+| `Packaging/rig.rb` | `depends_on arch: :arm64`. 2.2.0 버전을 올리는 PR에서 반영. 별도 탭 저장소는 없음 |
 | release.yml | 반영. `appcast.xml`을 만든 뒤 앱·XPC 워커·헬퍼의 `lipo -archs`가 정확히 `arm64`인지, 이번 버전 항목이 하나이고 `hardwareRequirements`에 arm64가 있는지 검사함. 실패하면 게시하지 않음. `dry_run` 입력으로 게시 없이 서명·공증한 DMG와 appcast를 아티팩트로 받을 수 있음 |
 | 릴리스 노트, 웹사이트 | "Apple Silicon 필요, 2.1.0이 마지막 Intel 지원 버전" |
 | 코드 | 정리할 Intel 전용 분기가 없음(`x86_64`, `arch(` 검색 결과 0건) |
@@ -345,6 +345,10 @@ Rig는 기본값을 설정 파일에 저장하지 않습니다(`ConfigStore.deco
 - `release.yml`을 `dry_run`으로 v2.2.0 이름으로 돌렸습니다. 공증이 통과했고, 검사 단계가 "appcast.xml item 2.2.0: hardwareRequirements=arm64"를 출력했습니다.
 - 받은 appcast에는 2.1.0, 2.0.0, 1.0.0 항목이 그대로 남아 있습니다. 그래서 Intel 맥의 Sparkle은 2.2.0을 건너뛰고 2.1.0에 머뭅니다.
 - 검사 스크립트를 일부러 틀린 appcast(태그 없음, 버전 없음)로도 돌려 실패하는 것을 확인했습니다.
+
+**게시 (같은 날)**
+- `v2.2.0` 태그로 빌드 6을 게시했습니다. 게시된 DMG와 appcast가 위와 같은 조건을 만족합니다(V46).
+- 26.6.2 VM에서 공개된 2.1.0이 Sparkle로 2.2.0을 받아 설치하고 다시 실행하는 것을 확인했습니다(V47). Intel 맥에서 2.2.0을 건너뛰는 것은 Intel 맥이 없어 직접 보지 못했습니다. 근거는 Sparkle 소스와 appcast의 태그입니다.
 
 ## 7. 모듈·기능을 빼거나 끌 때 필요한 것
 - `ConfigStore.migrateIfNeeded`에서 정리할 항목. 2.2.0이 schemaVersion 3을 기본값 고정에 썼으므로 다음 정리는 3→4입니다.

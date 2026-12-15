@@ -1,6 +1,6 @@
 cask "rig" do
-  version "2.1.0"
-  sha256 "65f808b40a1da8511444b73c5b34fee3a4b70dff0d4569659a8f1f564a853403"
+  version "2.2.0"
+  sha256 "f053f61b8fcc77f7cc0dfa87354f0a823e0be63ac7263c35196c4a3ed3929a77"
 
   url "https://github.com/minocorp/rig/releases/download/v#{version}/Rig-#{version}.dmg"
   name "Rig"
@@ -8,6 +8,7 @@ cask "rig" do
   homepage "https://tryrig.app"
 
   auto_updates true
+  depends_on arch: :arm64
   depends_on macos: ">= :tahoe"
 
   app "Rig.app"
