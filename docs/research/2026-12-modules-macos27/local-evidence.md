@@ -114,6 +114,15 @@ VM에서는 합성 키 입력이 Rig 검색 창에 들어가지 않았습니다(
 | V36 | 26.6.2 | 메뉴바 접기, 목록 | 접으면 AAA는 x=-4342, BBB는 x=-4388로 밀려납니다(구분자 폭 5002). 펼치면 642, 596으로 돌아옵니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Spotlight, Control Center, Control Center(Clock)입니다 |
 | V37 | 27.3 | 클립보드 기록 | 새로 설치한 Rig가 권한 요청 없이 `pbcopy`로 복사한 글을 `history.json`에 기록합니다. "Paste from Other Apps" 확인 창은 뜨지 않았습니다 |
 | V38 | 27.3 | 메뉴바 접기, 표시기 | 펼친 상태에서는 BBB, AAA와 27.3의 "다른 앱을 제어 중" 파란 캡슐이 보입니다. 접으면 셋 다 사라지고 Rig의 구분자·토글, Spotlight, 제어 센터, 시계는 남습니다. 설정에 붙인 표시기 안내가 맞습니다. 목록은 ProbeItemB(Hidden), ProbeItemA(Hidden), Siri(Spotlight), Control Center, Clock입니다 |
-| V39 | 27.3 | 권한 요청 경로 | 권한 행을 지운 뒤 설정의 "Open System Settings…"를 누르면 로그에 `api=IsProcessTrustedForAllApplications`가 찍힙니다. SDK 26.5로 빌드했는데도 27.3 상수를 찾아 "모든 앱" 요청을 보낸다는 뜻입니다. 이어서 System Settings가 "System & App Protection Override" 목록을 엽니다. 요청 창은 뜨지 않았습니다. `universalAccessAuthWarn`이 `phase=noShow`, `recentlyDenied`, `notEntitled`를 남겼고, 처음 보는 번들 ID의 시험 앱 두 개(기존 API, "모든 앱" API)도 똑같았습니다. VM이 요청 창을 막는 것으로 봅니다 |
+| V39 | 27.3 | 권한 요청 경로 | 권한 행을 지우고 Rig를 다시 실행하면, 시작할 때의 권한 확인이 로그에 `api=IsProcessTrustedForAllApplications`로 찍힙니다. SDK 26.5로 빌드했는데도 27.3 상수를 찾는다는 뜻입니다. 설정의 "Open System Settings…"를 누르면 System Settings가 "System & App Protection Override" 목록을 엽니다. 하지만 요청 창은 뜨지 않았고, Rig가 목록에 추가되지도 않았습니다. `universalAccessAuthWarn`은 `phase=noShow`, `recentlyDenied`, `notEntitled`를 남겼습니다. 처음 보는 번들 ID의 시험 앱 두 개(기존 API, "모든 앱" API)도 똑같았고 목록에 추가되지 않았습니다. VM이 요청을 막는 것으로 봅니다. **27.3에서 처음 권한을 주는 흐름은 아직 실제로 보지 못했습니다** |
 | V40 | 27.3 | 기존 방식 권한, 권한 삭제 | 기존 행이 있으면 `decision=allowed skip=globalAllowed`이고 권한 화면은 "Allowed"입니다. 행을 지우면 Rig는 허용 안 됨으로 바뀌고 "업데이트 뒤 권한이 깨졌다" 안내를 띄웁니다. 이 설치에서 한 번 허용된 적이 있어서 나오는 정상 동작입니다 |
 | V41 | 27.3 | 앱별 권한만 준 상태 | **다시 재현하지 못했습니다.** 시스템 TCC.db에 Finder 대상 `kTCCServiceAccessibilityPerTarget` 행(대상 코드 서명 포함)을 넣으면 `universalAccessAuthWarn`은 읽지만(records=1) Rig의 확인은 `result=0 access=none`입니다. 사용자 TCC.db는 sudo로도 열리지 않습니다 |
+
+**실제 2.1.0에서 올리기와 자동 붙여넣기 (같은 날, 26.6.2 VM)**. 고문 검토에서 "손으로 만든 설정 파일만 시험했다"는 지적을 받고 다시 확인했습니다.
+
+| # | OS | 확인 | 결과 |
+|---|---|---|---|
+| V42 | 26.6.2 | 공개된 2.1.0에서 2.2.0으로 | Rig 앱, 설정 폴더, defaults를 지우고 GitHub의 2.1.0 DMG를 설치했습니다. 온보딩을 기본 선택 그대로 마치면 `config.json`이 생깁니다(schemaVersion 2, `modules` 비어 있음, `enabledModules` 6개, windowManager 포함). 2.2.0 시험 빌드를 덮어 실행하면 마이그레이션은 메모리에서 적용되고, 종료할 때 schemaVersion 3과 두 키 true가 저장됩니다. 저장 전에 강제로 끝나도 다음 실행에서 다시 적용됩니다. 2.1.0은 온보딩을 마칠 때 파일을 쓰고(`flushNow`) 그전에는 모듈이 모두 꺼져 있습니다. 그래서 파일이 없는 2.1.0 사용자를 새 사용자로 취급하는 것이 맞습니다 |
+| V43 | 26.6.2 | 자동 붙여넣기 | TextEdit에서 ⌃⌥V 기록 창을 열고 Return으로 고른 항목("bravo-2")이 붙습니다. ⌃⌥P 일반 텍스트 붙여넣기("charlie-3")도 됩니다. 26에는 27.3 상수가 없어서 `AXIsProcessTrusted`로 확인하는 경로입니다 |
+| V44 | 호스트 27.3 | "모든 앱" 권한이 있을 때 대상별 확인 | 전체 권한을 가진 프로세스에서 요청 창 없이 확인하면, Finder, TextEdit, 설치되지 않은 번들 ID 모두 참입니다. 그래서 전체 권한 사용자는 27.3에서도 자동 붙여넣기가 막히지 않습니다 |
+| V45 | 26.6.2 | 종료 시간 | 2.2.0으로 올린 직후 첫 실행을 종료할 때 한 번 64초 걸렸습니다. Rig의 정리 작업은 바로 끝났고("App termination approved"), AppKit의 "Termination commencing"에서 "Termination complete"까지가 길었습니다. 같은 조건으로 다시 해 본 2.2.0 두 번과 2.1.0 한 번은 6초 안에 끝났습니다. 원인은 찾지 못했습니다 |
