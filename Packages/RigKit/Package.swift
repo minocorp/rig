@@ -119,6 +119,14 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "RecoveryKitTests",
+            dependencies: ["RecoveryKit"],
+            path: "Tests/RecoveryKitTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
             name: "ModulesTests",
             dependencies: ["Modules", "MenuBarManager"],
             path: "Tests/ModulesTests",
