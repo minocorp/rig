@@ -45,6 +45,7 @@ final class Supervisor {
 
     let env: SupervisorEnvironment
     private let policy = RecoveryPolicy.standard
+    private let ledgerFile: CrashLedgerFile
     private var sessions: [pid_t: Session] = [:]
     private var analyses = 0
     private var pendingRelaunch: DispatchWorkItem?
@@ -56,6 +57,7 @@ final class Supervisor {
 
     init(env: SupervisorEnvironment) {
         self.env = env
+        self.ledgerFile = CrashLedgerFile(url: env.paths.crashLedger)
     }
 
     // MARK: Startup
@@ -118,7 +120,7 @@ final class Supervisor {
             log.notice("Rig came back on its own (pid \(pid)); cancelled the pending relaunch")
         }
 
-        let ledger = CrashLedgerStore.load(env.paths.crashLedger)
+        let ledger = ledgerFile.load()
         let state = policy.effectiveState(of: ledger, build: build)
         let quarantined = state.quarantined.values
             .sorted { $0.module < $1.module }
@@ -150,7 +152,7 @@ final class Supervisor {
     }
 
     func clearQuarantine(moduleID: String) -> Bool {
-        var ledger = CrashLedgerStore.load(env.paths.crashLedger)
+        var ledger = ledgerFile.load()
         policy.clearQuarantine(moduleID, in: &ledger, at: Date())
         let saved = save(ledger)
         log.notice("quarantine of \(moduleID, privacy: .public) cleared by the user")
@@ -158,7 +160,7 @@ final class Supervisor {
     }
 
     func exitSafeMode() -> Bool {
-        var ledger = CrashLedgerStore.load(env.paths.crashLedger)
+        var ledger = ledgerFile.load()
         policy.exitSafeMode(in: &ledger, at: Date())
         let saved = save(ledger)
         log.notice("safe mode cleared by the user")
@@ -274,7 +276,7 @@ final class Supervisor {
             log.notice("pid \(pid) left no crash report in \(Int(Self.reportWait)) s (kill -9, Force Quit or Activity Monitor); recorded as killed, no relaunch")
         }
 
-        var ledger = CrashLedgerStore.load(env.paths.crashLedger)
+        var ledger = ledgerFile.load()
         let decision = policy.apply(record, to: &ledger)
         if let quarantined = decision.quarantined {
             log.notice("quarantined \(quarantined.module, privacy: .public) for build \(quarantined.build, privacy: .public) after \(quarantined.crashCount) crashes in 24 h")
@@ -312,7 +314,7 @@ final class Supervisor {
             scheduleIdleExit(after: Self.idleGrace)
             return
         }
-        var ledger = CrashLedgerStore.load(env.paths.crashLedger)
+        var ledger = ledgerFile.load()
         ledger.lastRecovery = RecoveryNote(crashID: record.id, module: record.module, confidence: record.confidence, exitedAt: exitedAt, relaunchedAt: Date())
         _ = save(ledger)
         open(arguments: ["--recovered", record.id], activates: false) { [weak self] in
@@ -375,7 +377,7 @@ final class Supervisor {
     @discardableResult
     private func save(_ ledger: CrashLedger) -> Bool {
         do {
-            try CrashLedgerStore.save(ledger, to: env.paths.crashLedger)
+            try ledgerFile.save(ledger)
             return true
         } catch {
             log.error("could not write the crash ledger: \(error.localizedDescription, privacy: .public)")
