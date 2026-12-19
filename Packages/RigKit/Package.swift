@@ -114,6 +114,14 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
+        ),
+        .testTarget(
+            name: "ScreenCaptureTests",
+            dependencies: ["ScreenCapture", "CoreKit"],
+            path: "Tests/ScreenCaptureTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ] + moduleTargets
 )
