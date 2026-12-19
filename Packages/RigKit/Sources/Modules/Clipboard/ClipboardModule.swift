@@ -286,6 +286,8 @@ public final class ClipboardUIState {
     public var selectedFilter: ClipboardFilter = .all
     public var selectedItemID: UUID?
     public var totalStrippedCount: Int = 0
+    /// Why recent copies were not recorded, for Settings (C2).
+    public var readIssue: String?
 }
 
 @MainActor
@@ -325,10 +327,12 @@ public final class ClipboardModule: UtilityModule {
     private var settingsConfig: ModuleConfigStore?
     private let popupController = FloatingPanelController<ClipboardPopupView>()
     private var lastChangeCount: Int = 0
+    private var readHealth = PasteboardReadHealth()
     private var previousFrontmostApp: NSRunningApplication?
     private var popupKeyMonitor: Any?
 
     private static let pollInterval: Duration = .milliseconds(400)
+    private static let readHealthKey = "pasteboard.read"
     private static let saveHealthKey = "history.write"
 
     private static let concealedPasteboardTypes: Set<String> = [
@@ -351,6 +355,8 @@ public final class ClipboardModule: UtilityModule {
 
     public func start(_ rt: ModuleRuntime) async throws {
         runtime = rt
+        readHealth = PasteboardReadHealth()
+        uiState.readIssue = nil
         loadConfig(rt.config)
 
         store.onSaveResult = { [weak rt] failure in
@@ -378,6 +384,9 @@ public final class ClipboardModule: UtilityModule {
         }
 
         lastChangeCount = NSPasteboard.general.changeCount
+        if NSPasteboard.general.accessBehavior == .alwaysDeny {
+            reportReadIssue(rt)
+        }
 
         // History loads off the main actor; polling starts once it is in, so nothing
         // copied meanwhile is lost (the first tick sees the changed count).
@@ -426,7 +435,33 @@ public final class ClipboardModule: UtilityModule {
         let currentCount = pb.changeCount
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
-        _ = capture(pb)
+        noteCapture(capture(pb))
+    }
+
+    /// Feeds the read-failure counter into module health (C2).
+    private func noteCapture(_ outcome: PasteboardCaptureOutcome) {
+        guard let rt = runtime else { return }
+        readHealth.record(outcome)
+        if readHealth.isDegraded {
+            if readHealth.consecutiveFailures == PasteboardReadHealth.threshold {
+                rt.log.error("\(self.readHealth.consecutiveFailures) clipboard changes in a row could not be read (access: \(NSPasteboard.general.accessBehavior.rawValue))")
+            }
+            reportReadIssue(rt)
+        } else if outcome == .recorded, uiState.readIssue != nil {
+            uiState.readIssue = nil
+            rt.recover(key: Self.readHealthKey)
+        }
+    }
+
+    private func reportReadIssue(_ rt: ModuleRuntime) {
+        let message: String
+        if NSPasteboard.general.accessBehavior == .alwaysDeny {
+            message = "Rig is not allowed to read the clipboard. Allow it in System Settings > Privacy & Security > Paste from Other Apps."
+        } else {
+            message = "The last \(readHealth.consecutiveFailures) clipboard changes could not be read, so they are not in the history."
+        }
+        uiState.readIssue = message
+        rt.degrade(message, key: Self.readHealthKey)
     }
 
     private func capture(_ pb: NSPasteboard) -> PasteboardCaptureOutcome {
@@ -1276,6 +1311,12 @@ private struct ClipboardSettingsView: View {
     var body: some View {
         let cfg = module.uiState.config
         let store = module.store
+
+        if let readIssue = module.uiState.readIssue {
+            Section {
+                SettingsNotice(readIssue, severity: .error)
+            }
+        }
 
         if store.loadIssue != nil || store.writeError != nil || store.pinnedImagesOverBudget {
             Section {

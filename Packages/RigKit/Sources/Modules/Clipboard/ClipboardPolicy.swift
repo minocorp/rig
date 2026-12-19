@@ -101,6 +101,32 @@ public enum PasteboardCaptureOutcome: Equatable, Sendable {
     }
 }
 
+/// Counts pasteboard changes that could not be read, so a silent stop shows up as module
+/// health instead of an unchanged history (C2).
+public struct PasteboardReadHealth: Equatable, Sendable {
+    /// Consecutive unreadable changes before the module reports itself degraded.
+    public static let threshold = 3
+
+    public private(set) var consecutiveFailures = 0
+    public private(set) var totalFailures = 0
+
+    public init() {}
+
+    public var isDegraded: Bool { consecutiveFailures >= Self.threshold }
+
+    public mutating func record(_ outcome: PasteboardCaptureOutcome) {
+        switch outcome {
+        case .unreadable:
+            consecutiveFailures += 1
+            totalFailures += 1
+        case .recorded:
+            consecutiveFailures = 0
+        case .ignored, .tooLarge:
+            break
+        }
+    }
+}
+
 /// FNV-1a, the content hash history entries have always used, so dedupe keeps matching
 /// items written by earlier versions.
 public enum ClipboardHash {
