@@ -130,7 +130,10 @@ public final class WindowSwitcherModule: UtilityModule {
         rt.task("commands") { [weak self] in
             for await command in commands {
                 guard rt.isOpen, let self else { return }
-                self.apply(command)
+                // Attributes a main-thread hang here to this module (§10.3).
+                ActivityTracker.main.run(moduleID: rt.id, label: "switcher.command") {
+                    self.apply(command)
+                }
             }
         }
 
@@ -230,7 +233,9 @@ public final class WindowSwitcherModule: UtilityModule {
                 )
             }
             guard rt.isOpen, let self else { return }
-            self.finishCollection(collection, sessionID: sessionID, reverse: reverse)
+            ActivityTracker.main.run(moduleID: rt.id, label: "switcher.showWindows") {
+                self.finishCollection(collection, sessionID: sessionID, reverse: reverse)
+            }
         }
     }
 
