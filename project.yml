@@ -43,6 +43,11 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchDaemons
+      - path: Workers/RigSupervisor/ai.minocorp.rig.supervisor.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
     entitlements:
       path: App/Rig.entitlements
     settings:
@@ -76,6 +81,10 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Library/HelperTools
+      - target: RigSupervisor
+        embed: true
+        copy:
+          destination: executables
 
   RigMonitorWorker:
     type: xpc-service
@@ -132,3 +141,26 @@ targets:
         product: PlatformCBridge
       - package: RigKit
         product: RigIPC
+
+  RigSupervisor:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Workers/RigSupervisor
+        excludes:
+          - ai.minocorp.rig.supervisor.plist
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.minocorp.rig.supervisor
+        PRODUCT_NAME: RigSupervisor
+        INFOPLIST_FILE: Workers/RigSupervisor/Info.plist
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: RigKit
+        product: RecoveryKit
+      - package: RigKit
+        product: RigIPC
+      - package: RigKit
+        product: PlatformCBridge
