@@ -28,7 +28,11 @@ final class RecoveryCenter {
             recoveredCrashID = arguments[index + 1]
         }
         supervisor.setAutoRecoveryHandler { [weak self] status in
-            Task { @MainActor [weak self] in self?.autoRecovery = status }
+            Task { @MainActor [weak self] in
+                self?.autoRecovery = status
+                // The agent coming or going changes what opens Rig at login.
+                self?.reconcileLoginItems()
+            }
         }
     }
 
@@ -43,6 +47,15 @@ final class RecoveryCenter {
         let wanted = SupervisorAgent.syncLaunchAtLogin(configValue: store.config.launchAtLogin)
         if wanted != store.config.launchAtLogin {
             store.setLaunchAtLogin(wanted)
+        }
+        reconcileLoginItems()
+    }
+
+    private func reconcileLoginItems() {
+        do {
+            try SupervisorAgent.reconcileLoginItems(launchAtLogin: host.configStore.config.launchAtLogin)
+        } catch {
+            RigLog.host.error("open at login: \(error.localizedDescription, privacy: .public)")
         }
     }
 

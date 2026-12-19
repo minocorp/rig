@@ -109,17 +109,44 @@ struct SupervisorAgentMigrationTests {
         #expect(mainApp.status == .notRegistered)
         #expect(SupervisorPolicyStore.load(paths.supervisorPolicy).launchAtLogin == false)
 
-        // Turning it on removes it only once the agent is enabled.
+        // Turning it on with the agent enabled leaves login launch to the agent.
         let kept = FakeLoginItem(.enabled)
-        #expect(throws: (any Error).self) {
-            try SupervisorAgent.setLaunchAtLogin(true, paths: paths, mainApp: kept, agent: FakeLoginItem(.requiresApproval, registerFails: true))
-        }
-        #expect(kept.status == .enabled)
-
-        let agent = FakeLoginItem(.notRegistered)
-        try SupervisorAgent.setLaunchAtLogin(true, paths: paths, mainApp: kept, agent: agent)
-        #expect(agent.status == .enabled)
+        try SupervisorAgent.setLaunchAtLogin(true, paths: paths, mainApp: kept, agent: FakeLoginItem(.enabled))
         #expect(kept.status == .notRegistered)
         #expect(SupervisorPolicyStore.load(paths.supervisorPolicy).launchAtLogin)
+    }
+
+    @Test func theToggleNeverTurnsAutomaticRecoveryOn() throws {
+        let paths = try temporaryPaths()
+        defer { try? FileManager.default.removeItem(at: paths.applicationSupport) }
+        let mainApp = FakeLoginItem(.notRegistered)
+        let agent = FakeLoginItem(.notRegistered)
+
+        try SupervisorAgent.setLaunchAtLogin(true, paths: paths, mainApp: mainApp, agent: agent)
+        #expect(agent.registers == 0)
+        #expect(mainApp.status == .enabled, "a plain login item opens Rig while the agent is off")
+    }
+
+    @Test func turningTheAgentOffFallsBackToALoginItem() throws {
+        let mainApp = FakeLoginItem(.notRegistered)
+        let agent = FakeLoginItem(.enabled)
+        try SupervisorAgent.reconcileLoginItems(launchAtLogin: true, mainApp: mainApp, agent: agent)
+        #expect(mainApp.registers == 0)
+
+        // The user switched Rig off under Allow in the Background.
+        let agentOff = FakeLoginItem(.requiresApproval)
+        try SupervisorAgent.reconcileLoginItems(launchAtLogin: true, mainApp: mainApp, agent: agentOff)
+        #expect(mainApp.status == .enabled)
+
+        // Back on: the agent takes over again and the login item goes.
+        try SupervisorAgent.reconcileLoginItems(launchAtLogin: true, mainApp: mainApp, agent: agent)
+        #expect(mainApp.status == .notRegistered)
+    }
+
+    @Test func aLoginItemTheUserSwitchedOffIsLeftAlone() throws {
+        let mainApp = FakeLoginItem(.requiresApproval)
+        try SupervisorAgent.reconcileLoginItems(launchAtLogin: true, mainApp: mainApp, agent: FakeLoginItem(.notRegistered))
+        #expect(mainApp.registers == 0)
+        #expect(mainApp.unregisters == 0)
     }
 }

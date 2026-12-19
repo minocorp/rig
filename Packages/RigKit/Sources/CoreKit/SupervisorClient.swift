@@ -93,10 +93,9 @@ public enum SupervisorAgent {
         return configValue
     }
 
-    /// The "Open at login" toggle. Turning it on also registers the agent, since the agent
-    /// is what opens Rig at login. An old `SMAppService.mainApp` item that the migration
-    /// had to keep goes away here: when turning off, and when turning on once the agent is
-    /// enabled.
+    /// The "Open at login" toggle. It never turns automatic recovery on by itself: the
+    /// agent opens Rig at login when it is enabled, and a plain login item does otherwise
+    /// (`reconcileLoginItems`).
     public static func setLaunchAtLogin(
         _ enabled: Bool,
         paths: RigPaths = .standard,
@@ -106,15 +105,28 @@ public enum SupervisorAgent {
         var policy = SupervisorPolicyStore.load(paths.supervisorPolicy)
         policy.launchAtLogin = enabled
         try SupervisorPolicyStore.save(policy, to: paths.supervisorPolicy)
-        if enabled, agent.status != .enabled {
-            try agent.register()
-        }
-        if mainApp.status == .enabled, !enabled || agent.status == .enabled {
-            do {
-                try mainApp.unregister()
-            } catch {
-                log.error("could not unregister the old login item: \(error.localizedDescription, privacy: .public)")
-            }
+        try reconcileLoginItems(launchAtLogin: enabled, mainApp: mainApp, agent: agent)
+    }
+
+    /// Keeps one way of opening Rig at login while the setting is on (§13): the agent when it
+    /// is enabled, otherwise an `SMAppService.mainApp` login item. Without the fallback,
+    /// turning automatic recovery off (in Settings or under Allow in the Background) would
+    /// also end Open at login without saying so. A login item the user switched off in
+    /// System Settings (`requiresApproval`) is left alone.
+    public static func reconcileLoginItems(
+        launchAtLogin: Bool,
+        mainApp: any LoginItemService = SMAppService.mainApp,
+        agent: any LoginItemService = SupervisorAgent.service
+    ) throws {
+        let useMainApp = launchAtLogin && agent.status != .enabled
+        switch (useMainApp, mainApp.status) {
+        case (true, .notRegistered), (true, .notFound):
+            try mainApp.register()
+            log.notice("Rig opens at login through a login item while the supervisor agent is off")
+        case (false, .enabled):
+            try mainApp.unregister()
+        default:
+            break
         }
     }
 

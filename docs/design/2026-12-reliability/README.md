@@ -582,7 +582,9 @@ public final class ModuleRuntime {
 
 ## 13. 마이그레이션 (기존 사용자)
 
-- **로그인 시 실행**: 첫 실행 때 `SMAppService.mainApp`이 enabled면 unregister하고 supervisor agent를 등록한다. 정책 파일의 `launchAtLogin`은 true로 둔다.
+- **로그인 시 실행**: 첫 실행 때 supervisor agent를 먼저 등록하고, agent가 enabled가 된 뒤에만 `SMAppService.mainApp`을 unregister한다. 정책 파일의 `launchAtLogin`은 true로 둔다.
+  - agent가 꺼져 있으면(사용자가 끔, 승인 필요, 등록 실패) "로그인 시 열기"는 `SMAppService.mainApp` 항목으로 대신한다. 부팅 때와 자동 복구 상태가 바뀔 때마다 맞춘다. 사용자가 시스템 설정에서 끈 항목(`requiresApproval`)은 건드리지 않는다.
+  - "로그인 시 열기" 토글은 자동 복구를 켜지 않는다. 두 설정은 따로 움직인다.
 - **백그라운드 항목 알림**: 새 백그라운드 항목 알림이 한 번 뜬다. 릴리스 노트에 적는다.
 - **센티넬 정리**: `sentinels/`를 삭제하고 `CircuitBreaker`를 제거한다.
 - **Hyperkey**: UserDefaults 키 `rig.input.hyperkeyHIDActive`를 삭제한다. 현재 hidutil 매핑에 Rig의 Caps→F18 쌍이 정확히 있으면 InputControl 소유로 저널에 넣은 뒤 일반 reconcile을 한다.
