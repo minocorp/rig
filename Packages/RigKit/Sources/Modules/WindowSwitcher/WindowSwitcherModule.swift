@@ -1,55 +1,32 @@
 import AppKit
 @preconcurrency import ApplicationServices
-@preconcurrency import Carbon
-@preconcurrency import ScreenCaptureKit
-import SwiftUI
+import Carbon.HIToolbox
 import CoreKit
 import CoreUI
-import PlatformCBridge
 import os
+@preconcurrency import ScreenCaptureKit
+import SwiftUI
 
-public struct SwitchableWindow: Identifiable {
-    public let id: String
-    public let windowID: CGWindowID?
-    public let pid: pid_t
-    public let appName: String
-    public let title: String
-    public let isMinimized: Bool
-    public let appIcon: NSImage?
-    public let axElement: AXUIElement
-    public var thumbnail: NSImage?
-}
-
-private struct SendableAXElement: @unchecked Sendable {
-    let element: AXUIElement
-}
-
-private struct RawWindowRecord: Sendable {
+struct SwitchableWindow: Identifiable {
     let id: String
     let windowID: CGWindowID?
     let pid: pid_t
     let appName: String
     let title: String
     let isMinimized: Bool
-    let isOnScreen: Bool
-    let zOrderRank: Int
-    let appMRUTimestamp: CFAbsoluteTime
-    let windowMRUTimestamp: CFAbsoluteTime
-    let axBox: SendableAXElement
+    let appIcon: NSImage?
+    let ref: AXRef
+    var thumbnail: NSImage?
 }
 
-private struct WindowSwitcherConfig: Codable, Equatable, Sendable {
-    var currentSpaceOnly: Bool
-    var showMinimized: Bool
-    var liveThumbnails: Bool
+struct WindowSwitcherConfig: ModuleConfig {
+    var currentSpaceOnly = false
+    var showMinimized = true
+    var liveThumbnails = false
 
-    static let defaultValue = WindowSwitcherConfig(
-        currentSpaceOnly: false,
-        showMinimized: true,
-        liveThumbnails: false
-    )
+    init() {}
 
-    init(currentSpaceOnly: Bool = false, showMinimized: Bool = true, liveThumbnails: Bool = false) {
+    init(currentSpaceOnly: Bool, showMinimized: Bool, liveThumbnails: Bool) {
         self.currentSpaceOnly = currentSpaceOnly
         self.showMinimized = showMinimized
         self.liveThumbnails = liveThumbnails
@@ -61,16 +38,6 @@ private struct WindowSwitcherConfig: Codable, Equatable, Sendable {
         self.showMinimized = try c.decodeIfPresent(Bool.self, forKey: .showMinimized) ?? true
         self.liveThumbnails = try c.decodeIfPresent(Bool.self, forKey: .liveThumbnails) ?? false
     }
-}
-
-private struct SwitcherTapState: Sendable {
-    var isActive: Bool = false
-    var isLoaded: Bool = false
-    var sessionID: UInt64 = 0
-    var pendingSteps: Int = 0
-    var pendingCommitOnLoad: Bool = false
-    var hasSearchQuery: Bool = false
-    var cycleSpec: HotkeySpec? = HotkeySpec(keyCode: UInt32(kVK_Tab), modifiers: ["option"])
 }
 
 private struct CachedThumbnail {
@@ -92,9 +59,7 @@ public final class WindowSwitcherModule: UtilityModule {
     )
 
     public var defaultHotkeys: [String: HotkeySpec] {
-        [
-            Self.cycleActionID: HotkeySpec(keyCode: UInt32(kVK_Tab), modifiers: ["option"])
-        ]
+        [Self.cycleActionID: SwitcherKeyMachine.defaultCycleSpec]
     }
 
     public var hotkeyDescriptors: [HotkeyDescriptor] {
@@ -109,308 +74,126 @@ public final class WindowSwitcherModule: UtilityModule {
         ]
     }
 
-    private let axQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.windowSwitcher, "ax"), qos: .userInteractive)
+    private static let thumbnailMaxAge: CFAbsoluteTime = 15
+    private static let thumbnailCacheLimit = 48
+    private static let thumbnailCacheKeep = 40
+
     private let panelController = FloatingPanelController<WindowSwitcherHUDView>()
-    private let tapState = OSAllocatedUnfairLock(initialState: SwitcherTapState())
+    /// The key handler's state. The handler runs on the keyboard lane thread and only
+    /// locks, decides and queues a command (§4).
+    private let keyState = OSAllocatedUnfairLock(initialState: SwitcherKeyMachine())
 
-    private var config: WindowSwitcherConfig = .defaultValue
+    private var runtime: ModuleRuntime?
+    private var config = WindowSwitcherConfig()
     private var allWindows: [SwitchableWindow] = []
-    private var selectedIndex: Int = 0
-    private var searchQuery: String = ""
+    private var selectedIndex = 0
+    private var searchQuery = ""
     private var activeSessionID: UInt64 = 0
-    private var thumbnailTask: Task<Void, Never>?
+    private var showsThumbnails = false
+    private var thumbnailTask: RuntimeHandle?
     private var thumbnailCache: [CGWindowID: CachedThumbnail] = [:]
-
-    private var appMRUTimestamps: [pid_t: CFAbsoluteTime] = [:]
-    private var windowMRUTimestamps: [CGWindowID: CFAbsoluteTime] = [:]
-    private var activateObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
-
-    private weak var moduleContext: ModuleContext?
-    private var cycleRegistration: InputRegistration?
+    /// Icons of apps that had windows in the switcher, by pid (W5).
+    private var iconCache: [pid_t: NSImage] = [:]
+    private var history = SwitcherHistory()
 
     public init() {}
 
     public func start(_ rt: ModuleRuntime) async throws {
-        let context = rt.context
-        moduleContext = context
-        loadConfig(from: context.configStore)
-        installWorkspaceObservers()
-
+        runtime = rt
+        config = rt.config.load(WindowSwitcherConfig.self)
+        // A session left over from the previous run must not swallow keys in this one.
+        _ = keyState.withLock { $0.laneDidReset() }
         if let front = NSWorkspace.shared.frontmostApplication {
-            appMRUTimestamps[front.processIdentifier] = CFAbsoluteTimeGetCurrent()
+            history.appActivated(front.processIdentifier, at: CFAbsoluteTimeGetCurrent())
         }
 
-        let stateLock = tapState
-        context.hotkeyRegistry.observeTapShortcut(id: Self.cycleActionID) { spec in
-            stateLock.withLock { $0.cycleSpec = spec }
+        rt.observe(.workspace, NSWorkspace.didActivateApplicationNotification, "appActivated") { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self?.history.appActivated(app.processIdentifier, at: CFAbsoluteTimeGetCurrent())
+        }
+        rt.observe(.workspace, NSWorkspace.didTerminateApplicationNotification, "appTerminated") { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self?.history.appTerminated(app.processIdentifier)
+            self?.iconCache.removeValue(forKey: app.processIdentifier)
+        }
+        rt.every(.seconds(120), "pruneHistory") { [weak self] in
+            self?.pruneHistory()
         }
 
-        cycleRegistration = rt.input.key("cycle", priority: 20, onReset: { [weak self] _ in
-            self?.resetTapState()
-        }) { [weak self] type, keyCode, flags, _ in
-            guard let self else { return .passThrough }
-            return self.handleTapEvent(type: type, keyCode: keyCode, flags: flags)
+        let keyState = self.keyState
+        rt.hotkeys.observeTapShortcut(Self.cycleActionID) { spec in
+            keyState.withLock { $0.cycleSpec = spec }
+        }
+
+        // Commands reach the main actor in the order the key handler sent them.
+        let (commands, sink) = AsyncStream.makeStream(of: SwitcherCommand.self, bufferingPolicy: .bufferingOldest(512))
+        rt.task("commands") { [weak self] in
+            for await command in commands {
+                guard rt.isOpen, let self else { return }
+                self.apply(command)
+            }
+        }
+
+        rt.input.key("cycle", priority: 20, onReset: { _ in
+            // The lane was reset and key-ups may be lost: never keep swallowing keys (W3).
+            if let session = keyState.withLock({ $0.laneDidReset() }) {
+                sink.yield(.cancel(sessionID: session))
+            }
+        }) { type, keyCode, flags, _ in
+            let output = keyState.withLock { state in
+                state.handle(type: type, keyCode: keyCode, flags: flags) { code in
+                    // The cached layout, never TIS, on the lane thread (W2).
+                    KeyboardLayoutCache.shared.character(for: code)
+                }
+            }
+            if let command = output.command {
+                sink.yield(command)
+            }
+            return output.decision
         }
     }
 
     public func willStop(_ rt: ModuleRuntime) async {
-        moduleContext?.hotkeyRegistry.removeTapShortcutObserver(id: Self.cycleActionID)
-        cycleRegistration?.cancel()
-        cycleRegistration = nil
-        removeWorkspaceObservers()
-        thumbnailTask?.cancel()
-        thumbnailTask = nil
-        dismiss(commit: false)
+        _ = keyState.withLock { $0.laneDidReset() }
+        closePanel()
+        runtime = nil
     }
 
     public func configDidChange(_ rt: ModuleRuntime) async {
-        let context = rt.context
-        loadConfig(from: context.configStore)
+        config = rt.config.load(WindowSwitcherConfig.self)
     }
 
-    private func loadConfig(from store: ConfigStore) {
-        config = store.decodeModuleConfig(WindowSwitcherConfig.self, moduleID: id, default: .defaultValue)
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
+        AnyView(WindowSwitcherSettingsView(context: context))
     }
 
-    private func installWorkspaceObservers() {
-        removeWorkspaceObservers()
-        let nc = NSWorkspace.shared.notificationCenter
-        activateObserver = nc.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            let pid = app.processIdentifier
-            let now = CFAbsoluteTimeGetCurrent()
-            Task { @MainActor [weak self] in
-                self?.appMRUTimestamps[pid] = now
-            }
-        }
+    // MARK: Commands
 
-        terminateObserver = nc.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            let pid = app.processIdentifier
-            Task { @MainActor [weak self] in
-                self?.appMRUTimestamps.removeValue(forKey: pid)
-            }
-        }
-    }
-
-    private func removeWorkspaceObservers() {
-        let nc = NSWorkspace.shared.notificationCenter
-        if let obs = activateObserver { nc.removeObserver(obs); activateObserver = nil }
-        if let obs = terminateObserver { nc.removeObserver(obs); terminateObserver = nil }
-    }
-
-    /// The keyboard lane was reset and key-ups may have been lost: end any cycle in
-    /// progress so the switcher never keeps swallowing keys (W3).
-    private nonisolated func resetTapState() {
-        let wasActive = tapState.withLock { state -> Bool in
-            let was = state.isActive
-            state.isActive = false
-            state.pendingCommitOnLoad = false
-            state.pendingSteps = 0
-            state.sessionID &+= 1
-            return was
-        }
-        if wasActive {
-            Task { @MainActor [weak self] in
-                self?.dismiss(commit: false)
-            }
-        }
-    }
-
-    private nonisolated func handleTapEvent(
-        type: CGEventType,
-        keyCode: UInt32,
-        flags: CGEventFlags
-    ) -> InputDecision {
-        let modMask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
-        let activeMods = flags.intersection(modMask)
-
-        if type == .flagsChanged {
-            let commitSession: UInt64? = tapState.withLock { state in
-                guard state.isActive, let spec = state.cycleSpec else { return nil }
-                let holdMods = spec.cgEventFlags.subtracting(.maskShift)
-                guard !holdMods.isEmpty else { return nil }
-                if !activeMods.contains(holdMods) {
-                    state.isActive = false
-                    if !state.isLoaded {
-                        state.pendingCommitOnLoad = true
-                    }
-                    return state.sessionID
-                }
-                return nil
-            }
-            if let sid = commitSession {
-                Task { @MainActor [weak self] in
-                    self?.commitFromRelease(sessionID: sid)
-                }
-                return .swallow
-            }
-            return .passThrough
-        }
-
-        if type == .keyUp {
-            let isActive = tapState.withLock { $0.isActive }
-            return isActive ? .swallow : .passThrough
-        }
-
-        guard type == .keyDown else { return .passThrough }
-
-        // A lost flagsChanged must not leave the switcher active (W3): if the hold
-        // modifiers are no longer down at a keyDown, the user has already let go.
-        let staleSession: UInt64? = tapState.withLock { state in
-            guard state.isActive, let spec = state.cycleSpec else { return nil }
-            let holdMods = spec.cgEventFlags.subtracting(.maskShift)
-            guard !holdMods.isEmpty, !activeMods.contains(holdMods) else { return nil }
-            state.isActive = false
-            if !state.isLoaded {
-                state.pendingCommitOnLoad = true
-            }
-            return state.sessionID
-        }
-        if let sid = staleSession {
-            Task { @MainActor [weak self] in
-                self?.commitFromRelease(sessionID: sid)
-            }
-            return .passThrough
-        }
-
-        enum CycleAction {
-            case none
-            case begin(sessionID: UInt64, reverse: Bool)
-            case step(reverse: Bool)
-        }
-
-        let cycleAction: CycleAction = tapState.withLock { state in
-            guard let spec = state.cycleSpec, keyCode == spec.keyCode else { return .none }
-            let required = spec.cgEventFlags
-            let forwardMatch = activeMods == required
-            let reverseMatch = !required.contains(.maskShift) && activeMods == required.union(.maskShift)
-            let reverseTabWhileActive = state.isActive
-                && keyCode == UInt32(kVK_Tab)
-                && activeMods.contains(.maskShift)
-
-            guard forwardMatch || reverseMatch || reverseTabWhileActive else {
-                return .none
-            }
-            let reverse = reverseMatch || reverseTabWhileActive
-            if !state.isActive {
-                state.sessionID &+= 1
-                state.isActive = true
-                state.isLoaded = false
-                state.pendingSteps = reverse ? -1 : 1
-                state.pendingCommitOnLoad = false
-                state.hasSearchQuery = false
-                return .begin(sessionID: state.sessionID, reverse: reverse)
-            } else {
-                if !state.isLoaded {
-                    state.pendingSteps += (reverse ? -1 : 1)
-                }
-                return .step(reverse: reverse)
-            }
-        }
-
-        switch cycleAction {
-        case .begin(let sid, let reverse):
-            Task { @MainActor [weak self] in
-                self?.beginCycle(sessionID: sid, reverse: reverse)
-            }
-            return .swallow
+    private func apply(_ command: SwitcherCommand) {
+        switch command {
+        case .begin(let sessionID, let reverse):
+            beginCycle(sessionID: sessionID, reverse: reverse)
         case .step(let reverse):
-            Task { @MainActor [weak self] in
-                self?.stepSelection(reverse: reverse)
-            }
-            return .swallow
-        case .none:
-            break
+            stepSelection(reverse: reverse)
+        case .commit(let sessionID):
+            commitFromRelease(sessionID: sessionID)
+        case .cancel(let sessionID):
+            keyState.withLock { $0.didDismiss(session: sessionID) }
+            closePanel()
+        case .clearSearch:
+            setSearchQuery("")
+        case .appendSearch(let character):
+            setSearchQuery(searchQuery + character)
+        case .backspace:
+            guard !searchQuery.isEmpty else { return }
+            setSearchQuery(String(searchQuery.dropLast()))
+        case .closeSelected:
+            closeSelectedWindow()
+        case .quitSelected:
+            quitSelectedApp()
+        case .toggleMinimizeSelected:
+            toggleMinimizeSelectedWindow()
         }
-
-        let snapshot = tapState.withLock { $0 }
-        guard snapshot.isActive else { return .passThrough }
-
-        switch keyCode {
-        case UInt32(kVK_Escape):
-            if snapshot.hasSearchQuery {
-                tapState.withLock { $0.hasSearchQuery = false }
-                Task { @MainActor [weak self] in self?.clearSearchQuery() }
-            } else {
-                tapState.withLock {
-                    $0.isActive = false
-                    $0.pendingCommitOnLoad = false
-                }
-                Task { @MainActor [weak self] in self?.dismiss(commit: false) }
-            }
-            return .swallow
-
-        case UInt32(kVK_Return), UInt32(kVK_ANSI_KeypadEnter):
-            tapState.withLock {
-                $0.isActive = false
-                if !$0.isLoaded { $0.pendingCommitOnLoad = true }
-            }
-            let sid = snapshot.sessionID
-            Task { @MainActor [weak self] in self?.commitFromRelease(sessionID: sid) }
-            return .swallow
-
-        case UInt32(kVK_Tab):
-            let reverse = activeMods.contains(.maskShift)
-            Task { @MainActor [weak self] in self?.stepSelection(reverse: reverse) }
-            return .swallow
-
-        case UInt32(kVK_DownArrow), UInt32(kVK_RightArrow):
-            Task { @MainActor [weak self] in self?.stepSelection(reverse: false) }
-            return .swallow
-
-        case UInt32(kVK_UpArrow), UInt32(kVK_LeftArrow):
-            Task { @MainActor [weak self] in self?.stepSelection(reverse: true) }
-            return .swallow
-
-        case UInt32(kVK_Delete):
-            Task { @MainActor [weak self] in self?.backspaceSearchQuery() }
-            return .swallow
-
-        case UInt32(kVK_ANSI_W) where !snapshot.hasSearchQuery || activeMods.contains(.maskCommand):
-            Task { @MainActor [weak self] in self?.closeSelectedWindow() }
-            return .swallow
-
-        case UInt32(kVK_ANSI_Q) where !snapshot.hasSearchQuery || activeMods.contains(.maskCommand):
-            Task { @MainActor [weak self] in self?.quitSelectedApp() }
-            return .swallow
-
-        case UInt32(kVK_ANSI_M) where !snapshot.hasSearchQuery || activeMods.contains(.maskCommand):
-            Task { @MainActor [weak self] in self?.toggleMinimizeSelectedWindow() }
-            return .swallow
-
-        default:
-            if let char = Self.translateSearchChar(keyCode: keyCode) {
-                tapState.withLock { $0.hasSearchQuery = true }
-                Task { @MainActor [weak self] in self?.appendSearchChar(char) }
-            }
-            return .swallow
-        }
-    }
-
-    private nonisolated static func translateSearchChar(keyCode: UInt32) -> String? {
-        if keyCode == UInt32(kVK_Space) {
-            return " "
-        }
-        // Runs on the keyboard lane thread: only the cached layout, never TIS (W2).
-        guard let raw = KeyboardLayoutCache.shared.character(for: keyCode)?.lowercased() else { return nil }
-        guard let first = raw.first, first.isLetter || first.isNumber || "-_./".contains(first) else {
-            return nil
-        }
-        return String(first)
     }
 
     private var filteredWindows: [SwitchableWindow] {
@@ -422,117 +205,122 @@ public final class WindowSwitcherModule: UtilityModule {
     }
 
     private func beginCycle(sessionID: UInt64, reverse: Bool) {
+        guard let rt = runtime, rt.isOpen else { return }
         activeSessionID = sessionID
         searchQuery = ""
-        thumbnailTask?.cancel()
-        thumbnailTask = nil
+        selectedIndex = 0
+        allWindows = []
+        cancelThumbnails()
 
-        let currentConfig = config
-        let wantThumbnails = currentConfig.liveThumbnails && (moduleContext?.permissionCenter.screenRecordingGranted ?? false)
-        let myPID = getpid()
-        let myBundleID = Bundle.main.bundleIdentifier
+        let options = SwitcherCollectOptions(
+            currentSpaceOnly: config.currentSpaceOnly,
+            showMinimized: config.showMinimized,
+            wantThumbnails: config.liveThumbnails
+        )
+        let apps = switchableApps()
+        let lastFocused = history.windowLastFocused
 
-        let appSnapshots: [(pid: pid_t, name: String)] = NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular,
-                  !app.isTerminated,
-                  app.processIdentifier != myPID,
-                  app.bundleIdentifier != myBundleID else {
-                return nil
+        rt.task("collectWindows") { [weak self] in
+            let collection = await rt.ax.perform(deadline: SwitcherWindowCollector.deadline) { session in
+                SwitcherWindowCollector.collect(
+                    session: session,
+                    apps: apps,
+                    options: options,
+                    windowLastFocused: lastFocused
+                )
             }
-            return (app.processIdentifier, app.localizedName ?? "App")
-        }
-
-        // pid -1 can appear more than once; uniqueKeysWithValues trapped here (W1).
-        let iconsByPID: [pid_t: NSImage] = RunningApps.map { $0.icon }
-
-        let appMRU = appMRUTimestamps
-        let winMRU = windowMRUTimestamps
-
-        axQueue.async { [weak self] in
-            let rawWindows = Self.collectWindowsInMRUOrder(
-                apps: appSnapshots,
-                currentSpaceOnly: currentConfig.currentSpaceOnly,
-                showMinimized: currentConfig.showMinimized,
-                appMRU: appMRU,
-                windowMRU: winMRU
-            )
-
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let state = self.tapState.withLock { st -> SwitcherTapState in
-                    if st.sessionID == sessionID && st.isActive {
-                        st.isLoaded = true
-                    }
-                    return st
-                }
-
-                guard state.sessionID == sessionID else { return }
-
-                let now = CFAbsoluteTimeGetCurrent()
-                let discovered: [SwitchableWindow] = rawWindows.map { item in
-                    var cachedThumb: NSImage? = nil
-                    if wantThumbnails, let wid = item.windowID, let cached = self.thumbnailCache[wid],
-                       now - cached.capturedAt < 15.0 {
-                        cachedThumb = cached.image
-                    }
-                    return SwitchableWindow(
-                        id: item.id,
-                        windowID: item.windowID,
-                        pid: item.pid,
-                        appName: item.appName,
-                        title: item.title,
-                        isMinimized: item.isMinimized,
-                        appIcon: iconsByPID[item.pid],
-                        axElement: item.axBox.element,
-                        thumbnail: cachedThumb
-                    )
-                }
-
-                guard !discovered.isEmpty else {
-                    self.tapState.withLock {
-                        if $0.sessionID == sessionID {
-                            $0.isActive = false
-                            $0.pendingCommitOnLoad = false
-                        }
-                    }
-                    return
-                }
-
-                let count = discovered.count
-                let steps = state.pendingSteps != 0 ? state.pendingSteps : (reverse ? -1 : 1)
-                let resolvedIndex = count > 1
-                    ? ((steps % count) + count) % count
-                    : 0
-
-                if !state.isActive {
-                    if state.pendingCommitOnLoad {
-                        self.tapState.withLock {
-                            if $0.sessionID == sessionID { $0.pendingCommitOnLoad = false }
-                        }
-                        self.focusWindow(discovered[resolvedIndex])
-                    }
-                    return
-                }
-
-                self.allWindows = discovered
-                self.selectedIndex = resolvedIndex
-                self.renderHUD(thumbnails: wantThumbnails)
-
-                if wantThumbnails {
-                    self.startThumbnailCapture(sessionID: sessionID)
-                }
-            }
+            guard rt.isOpen, let self else { return }
+            self.finishCollection(collection, sessionID: sessionID, reverse: reverse)
         }
     }
 
-    private func commitFromRelease(sessionID: UInt64) {
-        let wasLoaded = tapState.withLock { state -> Bool in
-            guard state.sessionID == sessionID else { return false }
-            return state.isLoaded
+    /// Regular apps other than Rig. `RunningApps` skips pid -1 and duplicate pids (W1).
+    private func switchableApps() -> [SwitcherApp] {
+        let ownPID = getpid()
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let lastActivated = history.appLastActivated
+        return RunningApps.map { app -> SwitcherApp? in
+            guard app.activationPolicy == .regular,
+                  !app.isTerminated,
+                  app.processIdentifier != ownPID,
+                  app.bundleIdentifier != ownBundleID else {
+                return nil
+            }
+            return SwitcherApp(
+                pid: app.processIdentifier,
+                name: app.localizedName ?? "App",
+                lastActivated: lastActivated[app.processIdentifier] ?? 0
+            )
         }
-        guard wasLoaded, activeSessionID == sessionID else {
+        .values
+        .sorted { $0.pid < $1.pid }
+    }
+
+    private func finishCollection(_ collection: SwitcherCollection, sessionID: UInt64, reverse: Bool) {
+        if collection.hitDeadline || collection.failedApps > 0 {
+            runtime?.log.info("window list: \(collection.failedApps) app(s) did not answer, \(collection.skippedApps) skipped at the deadline")
+        }
+        guard let state = keyState.withLock({ $0.collectionDidLoad(session: sessionID) }) else { return }
+
+        let wantThumbnails = collection.screenCaptureAllowed
+        let now = CFAbsoluteTimeGetCurrent()
+        let windows: [SwitchableWindow] = collection.windows.map { item in
+            var thumbnail: NSImage?
+            if wantThumbnails, let id = item.windowID, let cached = thumbnailCache[id],
+               now - cached.capturedAt < Self.thumbnailMaxAge {
+                thumbnail = cached.image
+            }
+            return SwitchableWindow(
+                id: item.id,
+                windowID: item.windowID,
+                pid: item.pid,
+                appName: item.appName,
+                title: item.title,
+                isMinimized: item.isMinimized,
+                appIcon: icon(for: item.pid),
+                ref: item.ref,
+                thumbnail: thumbnail
+            )
+        }
+
+        guard !windows.isEmpty else {
+            keyState.withLock { $0.collectionWasEmpty(session: sessionID) }
             return
         }
+
+        let steps = state.pendingSteps != 0 ? state.pendingSteps : (reverse ? -1 : 1)
+        let index = SwitcherWindowCollector.selectionIndex(steps: steps, count: windows.count)
+
+        guard state.isActive else {
+            // Released (or Return) before the windows arrived: focus without showing.
+            if keyState.withLock({ $0.consumePendingCommit(session: sessionID) }) {
+                focusWindow(windows[index])
+            }
+            return
+        }
+
+        allWindows = windows
+        selectedIndex = index
+        showsThumbnails = wantThumbnails
+        renderHUD()
+        if wantThumbnails {
+            startThumbnailCapture(sessionID: sessionID)
+        }
+    }
+
+    /// Only apps with windows in the list, cached until the app quits (W5).
+    private func icon(for pid: pid_t) -> NSImage? {
+        if let cached = iconCache[pid] {
+            return cached
+        }
+        guard let icon = NSRunningApplication(processIdentifier: pid)?.icon else { return nil }
+        iconCache[pid] = icon
+        return icon
+    }
+
+    private func commitFromRelease(sessionID: UInt64) {
+        let loaded = keyState.withLock { $0.isLoaded(session: sessionID) }
+        guard loaded, activeSessionID == sessionID else { return }
         dismiss(commit: true)
     }
 
@@ -541,60 +329,36 @@ public final class WindowSwitcherModule: UtilityModule {
         guard !visible.isEmpty else { return }
         let delta = reverse ? -1 : 1
         selectedIndex = (selectedIndex + delta + visible.count) % visible.count
-        renderHUD(thumbnails: shouldShowThumbnails)
+        renderHUD()
     }
 
-    private func appendSearchChar(_ char: String) {
-        searchQuery.append(char)
-        let hasQuery = !searchQuery.isEmpty
-        tapState.withLock { $0.hasSearchQuery = hasQuery }
+    private func setSearchQuery(_ query: String) {
+        searchQuery = query
+        let hasQuery = !query.isEmpty
+        keyState.withLock { $0.hasSearchQuery = hasQuery }
         selectedIndex = 0
-        renderHUD(thumbnails: shouldShowThumbnails)
+        renderHUD()
     }
 
-    private func backspaceSearchQuery() {
-        guard !searchQuery.isEmpty else { return }
-        searchQuery.removeLast()
-        let hasQuery = !searchQuery.isEmpty
-        tapState.withLock { $0.hasSearchQuery = hasQuery }
-        selectedIndex = 0
-        renderHUD(thumbnails: shouldShowThumbnails)
-    }
-
-    private func clearSearchQuery() {
-        searchQuery = ""
-        tapState.withLock { $0.hasSearchQuery = false }
-        selectedIndex = 0
-        renderHUD(thumbnails: shouldShowThumbnails)
-    }
-
-    private var shouldShowThumbnails: Bool {
-        config.liveThumbnails && (moduleContext?.permissionCenter.screenRecordingGranted ?? false)
+    private var selectedWindow: SwitchableWindow? {
+        let visible = filteredWindows
+        return visible.indices.contains(selectedIndex) ? visible[selectedIndex] : nil
     }
 
     private func closeSelectedWindow() {
-        let visible = filteredWindows
-        guard visible.indices.contains(selectedIndex) else { return }
-        let target = visible[selectedIndex]
-        let axBox = SendableAXElement(element: target.axElement)
-
-        axQueue.async {
-            AXUIElementSetMessagingTimeout(axBox.element, 0.25)
-            var closeButtonRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(axBox.element, kAXCloseButtonAttribute as CFString, &closeButtonRef) == .success,
-               let btn = closeButtonRef {
-                AXUIElementPerformAction(unsafeDowncast(btn, to: AXUIElement.self), kAXPressAction as CFString)
+        guard let target = selectedWindow else { return }
+        let ref = target.ref
+        axTask("closeWindow") { session in
+            if case .value(let button) = session.element(ref, kAXCloseButtonAttribute) {
+                session.perform(button, kAXPressAction)
             }
         }
-
         allWindows.removeAll { $0.id == target.id }
         adjustSelectionAfterMutation()
     }
 
     private func quitSelectedApp() {
-        let visible = filteredWindows
-        guard visible.indices.contains(selectedIndex) else { return }
-        let target = visible[selectedIndex]
+        guard let target = selectedWindow else { return }
         if let app = NSRunningApplication(processIdentifier: target.pid) {
             _ = app.terminate()
         }
@@ -603,22 +367,15 @@ public final class WindowSwitcherModule: UtilityModule {
     }
 
     private func toggleMinimizeSelectedWindow() {
-        let visible = filteredWindows
-        guard visible.indices.contains(selectedIndex) else { return }
-        let target = visible[selectedIndex]
-        let newState = !target.isMinimized
-        let axBox = SendableAXElement(element: target.axElement)
-
-        axQueue.async {
-            AXUIElementSetMessagingTimeout(axBox.element, 0.25)
-            AXUIElementSetAttributeValue(
-                axBox.element,
-                kAXMinimizedAttribute as CFString,
-                newState ? kCFBooleanTrue : kCFBooleanFalse
-            )
+        guard let target = selectedWindow else { return }
+        let minimize = !target.isMinimized
+        let ref = target.ref
+        axTask("minimizeWindow") { session in
+            let value: CFBoolean = minimize ? kCFBooleanTrue : kCFBooleanFalse
+            session.set(ref, kAXMinimizedAttribute, value)
         }
 
-        if newState && !config.showMinimized {
+        if minimize && !config.showMinimized {
             allWindows.removeAll { $0.id == target.id }
         } else if let idx = allWindows.firstIndex(where: { $0.id == target.id }) {
             let old = allWindows[idx]
@@ -628,9 +385,9 @@ public final class WindowSwitcherModule: UtilityModule {
                 pid: old.pid,
                 appName: old.appName,
                 title: old.title,
-                isMinimized: newState,
+                isMinimized: minimize,
                 appIcon: old.appIcon,
-                axElement: old.axElement,
+                ref: old.ref,
                 thumbnail: old.thumbnail
             )
         }
@@ -638,48 +395,42 @@ public final class WindowSwitcherModule: UtilityModule {
     }
 
     private func adjustSelectionAfterMutation() {
-        let visible = filteredWindows
         if allWindows.isEmpty {
             dismiss(commit: false)
             return
         }
-        if visible.isEmpty {
-            selectedIndex = 0
-        } else {
-            selectedIndex = min(selectedIndex, visible.count - 1)
-        }
-        renderHUD(thumbnails: shouldShowThumbnails)
+        let visible = filteredWindows
+        selectedIndex = visible.isEmpty ? 0 : min(selectedIndex, visible.count - 1)
+        renderHUD()
     }
 
     private func dismiss(commit: Bool) {
-        tapState.withLock {
-            $0.isActive = false
-            $0.isLoaded = false
-            $0.pendingSteps = 0
-            $0.pendingCommitOnLoad = false
-            $0.hasSearchQuery = false
-        }
-        thumbnailTask?.cancel()
-        thumbnailTask = nil
-        panelController.hide()
-
-        let visible = filteredWindows
-        if commit, visible.indices.contains(selectedIndex) {
-            let chosen = visible[selectedIndex]
+        let chosen = commit ? selectedWindow : nil
+        let session = activeSessionID
+        keyState.withLock { $0.didDismiss(session: session) }
+        closePanel()
+        if let chosen {
             focusWindow(chosen)
         }
+    }
+
+    private func closePanel() {
+        cancelThumbnails()
+        panelController.hide()
         allWindows.removeAll()
         searchQuery = ""
         selectedIndex = 0
     }
 
-    private func renderHUD(thumbnails: Bool) {
-        let isStillActive = tapState.withLock { $0.isActive }
+    private func renderHUD() {
+        let session = activeSessionID
+        let isStillActive = keyState.withLock { $0.isActive && $0.sessionID == session }
         guard isStillActive else { return }
 
         let visible = filteredWindows
         let clampedIndex = visible.isEmpty ? 0 : min(max(0, selectedIndex), visible.count - 1)
         selectedIndex = clampedIndex
+        let thumbnails = showsThumbnails
 
         let view = WindowSwitcherHUDView(
             windows: visible,
@@ -710,194 +461,95 @@ public final class WindowSwitcherModule: UtilityModule {
 
     private func focusWindow(_ item: SwitchableWindow) {
         let now = CFAbsoluteTimeGetCurrent()
-        appMRUTimestamps[item.pid] = now
-        if let wid = item.windowID {
-            windowMRUTimestamps[wid] = now
-        }
+        history.appActivated(item.pid, at: now)
+        history.windowFocused(item.windowID, at: now)
 
-        if let app = NSRunningApplication(processIdentifier: item.pid) {
-            app.activate()
-        }
+        NSRunningApplication(processIdentifier: item.pid)?.activate()
 
-        let axBox = SendableAXElement(element: item.axElement)
+        let ref = item.ref
         let pid = item.pid
         let wasMinimized = item.isMinimized
-        axQueue.async {
-            let appEl = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(appEl, 0.3)
-            AXUIElementSetMessagingTimeout(axBox.element, 0.3)
+        axTask("focusWindow") { session in
             if wasMinimized {
-                AXUIElementSetAttributeValue(axBox.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                session.set(ref, kAXMinimizedAttribute, kCFBooleanFalse)
             }
-            AXUIElementSetAttributeValue(axBox.element, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementSetAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, axBox.element)
-            AXUIElementPerformAction(axBox.element, kAXRaiseAction as CFString)
+            session.set(ref, kAXMainAttribute, kCFBooleanTrue)
+            session.set(session.application(pid), kAXFocusedWindowAttribute, ref.element)
+            session.perform(ref, kAXRaiseAction)
         }
     }
 
-    private nonisolated static func collectWindowsInMRUOrder(
-        apps: [(pid: pid_t, name: String)],
-        currentSpaceOnly: Bool,
-        showMinimized: Bool,
-        appMRU: [pid_t: CFAbsoluteTime],
-        windowMRU: [CGWindowID: CFAbsoluteTime]
-    ) -> [RawWindowRecord] {
-        var zOrderByWindowID: [CGWindowID: Int] = [:]
-        if let infoList = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements],
-            kCGNullWindowID
-        ) as? [[String: Any]] {
-            var rank = 0
-            for dict in infoList {
-                let layer = (dict[kCGWindowLayer as String] as? Int) ?? -1
-                guard layer == 0 else { continue }
-                guard let num = dict[kCGWindowNumber as String] as? UInt32 else { continue }
-                let wid = CGWindowID(num)
-                if zOrderByWindowID[wid] == nil {
-                    zOrderByWindowID[wid] = rank
-                    rank += 1
-                }
+    /// Fire-and-forget AX work on the module's AX queue.
+    private func axTask(_ label: StaticString, _ body: @escaping @Sendable (AXSession) -> Void) {
+        guard let rt = runtime, rt.isOpen else { return }
+        rt.task(label) {
+            await rt.ax.perform(body)
+        }
+    }
+
+    // MARK: Housekeeping
+
+    /// Drops history, icons and thumbnails of apps and windows that are gone (W7).
+    private func pruneHistory() {
+        guard let rt = runtime, rt.isOpen else { return }
+        rt.task("pruneHistory") { [weak self] in
+            let live = try? await rt.blocking("liveWindowIDs", coalesce: true) {
+                SwitcherWindowCollector.liveWindowIDs()
+            }
+            guard rt.isOpen, let self else { return }
+            let livePIDs = Set(RunningApps.byPID().keys)
+            self.history.prune(liveWindowIDs: live, livePIDs: livePIDs)
+            self.iconCache = self.iconCache.filter { livePIDs.contains($0.key) }
+            if let live {
+                self.thumbnailCache = self.thumbnailCache.filter { live.contains($0.key) }
             }
         }
+    }
 
-        var list: [RawWindowRecord] = []
-        for app in apps {
-            let appEl = AXUIElementCreateApplication(app.pid)
-            AXUIElementSetMessagingTimeout(appEl, 0.22)
+    // MARK: Thumbnails
 
-            var windowsRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-                  let axWindows = windowsRef as? [AXUIElement] else {
-                continue
-            }
-
-            let appTimestamp = appMRU[app.pid] ?? 0
-
-            for (index, winEl) in axWindows.enumerated() {
-                AXUIElementSetMessagingTimeout(winEl, 0.18)
-
-                var roleRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(winEl, kAXRoleAttribute as CFString, &roleRef) == .success,
-                   let role = roleRef as? String, role != (kAXWindowRole as String) {
-                    continue
-                }
-
-                var subroleRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(winEl, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-                   let subrole = subroleRef as? String,
-                   subrole != (kAXStandardWindowSubrole as String) && subrole != (kAXDialogSubrole as String) {
-                    continue
-                }
-
-                var minRef: CFTypeRef?
-                let isMinimized: Bool = (AXUIElementCopyAttributeValue(winEl, kAXMinimizedAttribute as CFString, &minRef) == .success)
-                    && ((minRef as? Bool) == true)
-
-                if isMinimized && !showMinimized {
-                    continue
-                }
-
-                var sizeRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(winEl, kAXSizeAttribute as CFString, &sizeRef) == .success,
-                   let sv = sizeRef {
-                    var sz = CGSize.zero
-                    if AXValueGetValue(unsafeDowncast(sv, to: AXValue.self), .cgSize, &sz),
-                       (sz.width < 60 || sz.height < 40) {
-                        continue
-                    }
-                }
-
-                var wid: CGWindowID = kCGNullWindowID
-                let hasWid = RigAXGetWindowID(winEl, &wid)
-                let resolvedWid: CGWindowID? = hasWid ? wid : nil
-                let zRank = resolvedWid.flatMap { zOrderByWindowID[$0] }
-                let isOnScreen = (zRank != nil) && !isMinimized
-
-                if currentSpaceOnly && !isOnScreen {
-                    continue
-                }
-
-                var titleRef: CFTypeRef?
-                _ = AXUIElementCopyAttributeValue(winEl, kAXTitleAttribute as CFString, &titleRef)
-                let trimmedTitle = (titleRef as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolvedTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle! : app.name
-
-                let winTimestamp = resolvedWid.flatMap { windowMRU[$0] } ?? 0
-
-                list.append(RawWindowRecord(
-                    id: "\(app.pid)-\(hasWid ? Int(wid) : index)-\(index)",
-                    windowID: resolvedWid,
-                    pid: app.pid,
-                    appName: app.name,
-                    title: resolvedTitle,
-                    isMinimized: isMinimized,
-                    isOnScreen: isOnScreen,
-                    zOrderRank: zRank ?? Int.max,
-                    appMRUTimestamp: appTimestamp,
-                    windowMRUTimestamp: winTimestamp,
-                    axBox: SendableAXElement(element: winEl)
-                ))
-            }
-        }
-
-        return list.sorted { a, b in
-            if a.isMinimized != b.isMinimized {
-                return !a.isMinimized
-            }
-            if a.isOnScreen != b.isOnScreen {
-                return a.isOnScreen
-            }
-            if a.isOnScreen && b.isOnScreen && a.zOrderRank != b.zOrderRank {
-                return a.zOrderRank < b.zOrderRank
-            }
-            if a.windowMRUTimestamp != b.windowMRUTimestamp {
-                return a.windowMRUTimestamp > b.windowMRUTimestamp
-            }
-            if a.appMRUTimestamp != b.appMRUTimestamp {
-                return a.appMRUTimestamp > b.appMRUTimestamp
-            }
-            return a.appName.localizedCaseInsensitiveCompare(b.appName) == .orderedAscending
-        }
+    private func cancelThumbnails() {
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
     }
 
     private func startThumbnailCapture(sessionID: UInt64) {
-        guard config.liveThumbnails,
-              moduleContext?.permissionCenter.screenRecordingGranted == true else {
-            return
-        }
-
-        let targetIDs = allWindows.compactMap { $0.windowID }
+        guard let rt = runtime, rt.isOpen else { return }
+        let targetIDs = allWindows.compactMap(\.windowID)
         guard !targetIDs.isEmpty else { return }
 
-        thumbnailTask?.cancel()
-        thumbnailTask = Task { [weak self] in
+        cancelThumbnails()
+        thumbnailTask = rt.task("thumbnails") { [weak self] in
             let captured = await Self.captureThumbnails(windowIDs: targetIDs)
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                let stillActive = self.tapState.withLock { $0.isActive && $0.sessionID == sessionID }
-                let now = CFAbsoluteTimeGetCurrent()
-                for (wid, cgImage) in captured {
-                    let nsImg = NSImage(cgImage: cgImage, size: NSSize(width: 160, height: 100))
-                    self.thumbnailCache[wid] = CachedThumbnail(image: nsImg, capturedAt: now)
-                }
-                self.pruneThumbnailCache()
-
-                guard stillActive else { return }
-                for idx in self.allWindows.indices {
-                    if let wid = self.allWindows[idx].windowID, let cached = self.thumbnailCache[wid] {
-                        self.allWindows[idx].thumbnail = cached.image
-                    }
-                }
-                self.renderHUD(thumbnails: true)
-            }
+            guard !Task.isCancelled, let self else { return }
+            self.applyThumbnails(captured, sessionID: sessionID)
         }
     }
 
+    private func applyThumbnails(_ captured: [CGWindowID: CGImage], sessionID: UInt64) {
+        let now = CFAbsoluteTimeGetCurrent()
+        for (id, image) in captured {
+            thumbnailCache[id] = CachedThumbnail(
+                image: NSImage(cgImage: image, size: NSSize(width: 160, height: 100)),
+                capturedAt: now
+            )
+        }
+        pruneThumbnailCache()
+
+        let stillActive = keyState.withLock { $0.isActive && $0.sessionID == sessionID }
+        guard stillActive else { return }
+        for idx in allWindows.indices {
+            if let id = allWindows[idx].windowID, let cached = thumbnailCache[id] {
+                allWindows[idx].thumbnail = cached.image
+            }
+        }
+        renderHUD()
+    }
+
     private func pruneThumbnailCache() {
-        guard thumbnailCache.count > 48 else { return }
-        let sortedKeys = thumbnailCache.sorted { $0.value.capturedAt < $1.value.capturedAt }.map(\.key)
-        for key in sortedKeys.prefix(thumbnailCache.count - 40) {
+        guard thumbnailCache.count > Self.thumbnailCacheLimit else { return }
+        let oldest = thumbnailCache.sorted { $0.value.capturedAt < $1.value.capturedAt }.map(\.key)
+        for key in oldest.prefix(thumbnailCache.count - Self.thumbnailCacheKeep) {
             thumbnailCache.removeValue(forKey: key)
         }
     }
@@ -916,240 +568,10 @@ public final class WindowSwitcherModule: UtilityModule {
             cfg.width = 320
             cfg.height = 200
             cfg.showsCursor = false
-            if let cgImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
-                result[wid] = cgImg
+            if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
+                result[wid] = image
             }
         }
         return result
-    }
-
-    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(WindowSwitcherSettingsView(context: context))
-    }
-}
-
-private struct WindowSwitcherHUDView: View {
-    let windows: [SwitchableWindow]
-    let selectedIndex: Int
-    let showThumbnails: Bool
-    let searchQuery: String
-    let onSelect: (Int) -> Void
-
-    private var selectedID: String? {
-        windows.indices.contains(selectedIndex) ? windows[selectedIndex].id : nil
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            searchField
-            Divider()
-            if windows.isEmpty {
-                Text("No matching windows")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(20)
-            } else {
-                windowList
-            }
-            Divider()
-            KeyHintBar([
-                KeyHint("↩", "Switch"),
-                KeyHint("W", "Close"),
-                KeyHint("M", "Minimize"),
-                KeyHint("Q", "Quit")
-            ])
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-        }
-        .panelSurface()
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            if searchQuery.isEmpty {
-                Text("Type to filter windows")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(searchQuery)
-                    .lineLimit(1)
-            }
-            Spacer()
-        }
-        .font(.callout)
-        .padding(.horizontal, 14)
-        .frame(height: 38)
-    }
-
-    private var windowList: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showThumbnails ? .horizontal : .vertical, showsIndicators: false) {
-                if showThumbnails {
-                    LazyHStack(spacing: 10) { rows }
-                        .padding(10)
-                } else {
-                    LazyVStack(spacing: 2) { rows }
-                        .padding(8)
-                }
-            }
-            .onAppear { scroll(proxy) }
-            .onChange(of: selectedID) { _, _ in scroll(proxy) }
-        }
-    }
-
-    private func scroll(_ proxy: ScrollViewProxy) {
-        if let selectedID {
-            proxy.scrollTo(selectedID, anchor: .center)
-        }
-    }
-
-    @ViewBuilder
-    private var rows: some View {
-        ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-            let isSelected = index == selectedIndex
-            Button { onSelect(index) } label: {
-                Group {
-                    if showThumbnails {
-                        WindowCard(window: window, isSelected: isSelected)
-                    } else {
-                        WindowRow(window: window, isSelected: isSelected)
-                    }
-                }
-                .background(isSelected ? Color.accentColor : Color.clear, in: .rect(cornerRadius: 8, style: .continuous))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-            }
-            .buttonStyle(.plain)
-            .id(window.id)
-        }
-    }
-}
-
-private struct MinimizedIndicator: View {
-    var body: some View {
-        Image(systemName: "arrow.down.right.and.arrow.up.left")
-            .font(.caption2)
-            .accessibilityLabel("Minimized")
-    }
-}
-
-private struct WindowCard: View {
-    let window: SwitchableWindow
-    let isSelected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .bottomTrailing) {
-                Rectangle().fill(.quaternary)
-                if let thumbnail = window.thumbnail {
-                    Image(nsImage: thumbnail)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .clipped()
-                } else if let icon = window.appIcon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 40, height: 40)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if window.isMinimized {
-                    MinimizedIndicator()
-                        .padding(4)
-                        .background(.regularMaterial, in: .circle)
-                        .padding(5)
-                }
-            }
-            .frame(width: 156, height: 96)
-            .clipShape(.rect(cornerRadius: 8, style: .continuous))
-
-            HStack(spacing: 5) {
-                if let icon = window.appIcon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 14, height: 14)
-                }
-                Text(window.appName)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-            }
-            Text(window.title)
-                .font(.caption2)
-                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                .lineLimit(1)
-        }
-        .padding(8)
-        .frame(width: 172)
-    }
-}
-
-private struct WindowRow: View {
-    let window: SwitchableWindow
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let icon = window.appIcon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .frame(width: 22, height: 22)
-            }
-            Text(window.title)
-                .font(.body)
-                .lineLimit(1)
-            if window.isMinimized {
-                MinimizedIndicator()
-            }
-            Spacer(minLength: 8)
-            Text(window.appName)
-                .font(.caption)
-                .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-}
-
-private struct WindowSwitcherSettingsView: View {
-    let context: ModuleContext
-
-    private var config: WindowSwitcherConfig {
-        context.configStore.decodeModuleConfig(
-            WindowSwitcherConfig.self,
-            moduleID: RigModuleID.windowSwitcher,
-            default: .defaultValue
-        )
-    }
-
-    private func updateConfig(_ mutate: (inout WindowSwitcherConfig) -> Void) {
-        var copy = config
-        mutate(&copy)
-        context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.windowSwitcher)
-    }
-
-    var body: some View {
-        Section {
-            SettingsToggle("Show windows from current Space only", isOn: Binding(
-                get: { config.currentSpaceOnly },
-                set: { enabled in updateConfig { $0.currentSpaceOnly = enabled } }
-            ))
-            SettingsToggle("Include minimized windows", isOn: Binding(
-                get: { config.showMinimized },
-                set: { enabled in updateConfig { $0.showMinimized = enabled } }
-            ))
-            SettingsToggle("Show window previews", isOn: Binding(
-                get: { config.liveThumbnails },
-                set: { enabled in
-                    updateConfig { $0.liveThumbnails = enabled }
-                    if enabled && !context.permissionCenter.screenRecordingGranted {
-                        context.permissionCenter.request(.screenRecording)
-                    }
-                }
-            ))
-            if config.liveThumbnails && !context.permissionCenter.screenRecordingGranted {
-                PermissionNotice(.screenRecording, center: context.permissionCenter)
-            }
-        }
     }
 }
