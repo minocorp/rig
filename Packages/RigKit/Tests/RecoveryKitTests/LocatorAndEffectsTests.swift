@@ -34,11 +34,30 @@ struct CrashReportLocatorTests {
     @Test func findsReadableJetsamEvents() throws {
         let root = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let text = "{\"bug_type\":\"298\"}\n{\"processes\":[{\"pid\":77,\"name\":\"Rig\"}]}"
+        let text = "{\"bug_type\":\"298\"}\n{\"processes\":[{\"pid\":77,\"name\":\"Rig\",\"reason\":\"per-process-limit\"},{\"pid\":78,\"name\":\"Rig\"}],\"largestProcess\":\"Rig\"}"
         try Data(text.utf8).write(to: root.appendingPathComponent("JetsamEvent-2026-12-17-152634.ips"))
         let locator = CrashReportLocator(directories: [root])
         #expect(locator.findJetsamEvent(pid: 77, notBefore: Date()) != nil)
-        #expect(locator.findJetsamEvent(pid: 78, notBefore: Date()) == nil)
+        #expect(locator.findJetsamEvent(pid: 78, notBefore: Date()) == nil, "listed but not killed: a kill -9 after a jetsam event is not jetsam")
+        #expect(locator.findJetsamEvent(pid: 79, notBefore: Date()) == nil)
+    }
+
+    @Test func jetsamEventsAreReadFromTheSystemFolder() throws {
+        let root = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let user = root.appendingPathComponent("user", isDirectory: true)
+        let system = root.appendingPathComponent("system", isDirectory: true)
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: system, withIntermediateDirectories: true)
+        let text = "{\"bug_type\":\"298\"}\n{\"processes\":[{\"pid\":77,\"name\":\"Rig\",\"reason\":\"vm-pageshortage\"}]}"
+        try Data(text.utf8).write(to: system.appendingPathComponent("JetsamEvent-2026-12-17-152634.ips"))
+
+        let locator = CrashReportLocator(directories: [user], jetsamDirectories: [system, user])
+        #expect(locator.findJetsamEvent(pid: 77, notBefore: Date()) != nil)
+        #expect(CrashReportLocator(directories: [user]).findJetsamEvent(pid: 77, notBefore: Date()) == nil)
+        // JetsamEvent reports are system-wide; crash reports of a user process are not.
+        #expect(CrashReportLocator.standard().jetsamDirectories.map(\.path).contains("/Library/Logs/DiagnosticReports"))
+        #expect(!CrashReportLocator.standard().directories.map(\.path).contains("/Library/Logs/DiagnosticReports"))
     }
 
     @Test func diagnosticsKeepTheNewestCopies() throws {
