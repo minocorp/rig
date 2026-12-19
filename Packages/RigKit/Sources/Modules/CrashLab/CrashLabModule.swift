@@ -41,6 +41,7 @@ public enum CrashLabAction: String, CaseIterable, Identifiable, Sendable {
         case .slowKeyHandler:
             return "Adds a keyboard handler that sleeps 2 seconds on every key press until Crash Lab stops. The input router should pause it."
         case .effectThenTrap:
+            // rig-allow: hidutil description text only; the mapping goes through rt.effects
             return "Holds an identity mapping of F24 through hidutil, then traps. The supervisor should remove the mapping."
         }
     }
