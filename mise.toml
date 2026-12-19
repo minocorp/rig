@@ -1,0 +1,23 @@
+# Developer tasks. Run with `mise run <task>`.
+
+[tasks.lint]
+description = "Reliability lint (design 2026-12-reliability 11.1), warning mode"
+run = "scripts/lint-reliability.sh"
+
+[tasks.test]
+description = "Build and test the RigKit package"
+dir = "Packages/RigKit"
+run = "swift test"
+
+[tasks.build]
+description = "Debug build of Rig.app without code signing"
+run = """
+xcodebuild \
+  -project Rig.xcodeproj \
+  -scheme Rig \
+  -configuration Debug \
+  -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  build
+"""

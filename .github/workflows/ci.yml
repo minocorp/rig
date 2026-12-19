@@ -11,6 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Warning mode while modules are ported to the runtime API; switch to --strict after.
+      - name: Reliability lint
+        continue-on-error: true
+        run: |
+          command -v rg >/dev/null || brew install ripgrep
+          scripts/lint-reliability.sh --list
+
       - name: Check UI conventions
         run: |
           if grep -rnE '\.font\(\.system\(size:' App Packages/RigKit/Sources --exclude=CaptureAnnotationWindow.swift; then
