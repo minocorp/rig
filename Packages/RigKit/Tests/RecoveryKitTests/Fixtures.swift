@@ -78,7 +78,8 @@ enum IPSFixture {
         signal: String = "SIGTRAP",
         faultingThread: Int = 0,
         threads: [Thread],
-        lastExceptionBacktrace: [(Int, UInt64)]? = nil
+        lastExceptionBacktrace: [(Int, UInt64)]? = nil,
+        asiBacktraces: [String]? = nil
     ) -> Data {
         let header: [String: Any] = [
             "app_name": "Rig", "bug_type": "309", "build_version": build, "app_version": "2.3.0",
@@ -110,6 +111,9 @@ enum IPSFixture {
         ]
         if let lastExceptionBacktrace {
             body["lastExceptionBacktrace"] = frames(lastExceptionBacktrace)
+        }
+        if let asiBacktraces {
+            body["asiBacktraces"] = asiBacktraces
         }
         let headerData = (try? JSONSerialization.data(withJSONObject: header)) ?? Data()
         let bodyData = (try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted])) ?? Data()
