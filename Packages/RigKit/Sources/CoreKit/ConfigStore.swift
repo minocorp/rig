@@ -90,7 +90,8 @@ public final class ConfigStore {
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var writesInFlight = 0
     @ObservationIgnored private var lastWrittenData: Data?
-    @ObservationIgnored private var watcher: FileWatcher?
+    @ObservationIgnored private var lastCorruptData: Data?
+    @ObservationIgnored private var watchers: [FileWatcher] = []
     @ObservationIgnored private let watchQueue = DispatchQueue(label: RigQueueLabel.core("config-watch"), qos: .utility)
     @ObservationIgnored private let debounce: Duration
 
@@ -173,6 +174,10 @@ public final class ConfigStore {
                     onConfigChanged?(nil)
                 }
             case .failure(let error):
+                // Keeping the copy changes the folder, which brings us back here; the same
+                // bytes are already kept.
+                if case .corrupt = loadIssue, data == lastCorruptData { return }
+                lastCorruptData = data
                 let backup = await io.preserveCorrupt(url)
                 RigLog.config.error("config corrupt, started with defaults: \(String(describing: error), privacy: .public)")
                 loadIssue = .corrupt(backup: backup, detail: String(describing: error))
@@ -190,16 +195,19 @@ public final class ConfigStore {
     }
 
     private func startWatching() {
-        watcher?.cancel()
+        watchers.forEach { $0.cancel() }
         let dir = configFileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let watcher = FileWatcher(url: dir, queue: watchQueue) { [weak self] in
-            Task { @MainActor [weak self] in
-                await self?.externalChange()
+        // The folder sees config.json created, deleted or replaced atomically; the file
+        // itself sees edits written in place, which leave the folder unchanged.
+        watchers = [dir, configFileURL].map { url in
+            FileWatcher(url: url, queue: watchQueue) { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.externalChange()
+                }
             }
         }
-        self.watcher = watcher
-        watcher.start()
+        watchers.forEach { $0.start() }
     }
 
     public func registerDefaultHotkeys(_ defaults: [String: HotkeySpec]) {

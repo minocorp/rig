@@ -116,6 +116,36 @@ struct ConfigStoreTests {
         #expect(contents(url)?.contains("clipboard") == true)
     }
 
+    /// An edit written into the same file (`echo > config.json`, editors that save in
+    /// place) changes nothing in the folder, so the file itself is watched too.
+    @Test func aCorruptingEditInPlaceIsNoticed() async throws {
+        let url = Self.tempURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"enabledModules": ["display"]}"#.write(to: url, atomically: true, encoding: .utf8)
+        let store = ConfigStore(configFileURL: url, debounce: .milliseconds(1))
+        await store.load()
+        #expect(store.loadIssue == nil)
+
+        let broken = #"{"enabledModules": ["#
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(broken.utf8))
+        try handle.close()
+
+        #expect(await eventually { store.loadIssue != nil })
+        guard case .corrupt(let backup?, _) = store.loadIssue else {
+            Issue.record("expected a corrupt load issue, got \(String(describing: store.loadIssue))")
+            return
+        }
+        #expect(contents(backup) == broken)
+        #expect(contents(url) == broken)
+        // The copy lands in the watched folder; it must not lead to more copies.
+        try await Task.sleep(for: .milliseconds(1500))
+        let copies = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            .filter { $0.hasPrefix("config.corrupt-") }
+        #expect(copies.count == 1)
+    }
+
     @Test func malformedFieldsDoNotMakeTheFileCorrupt() async throws {
         let url = Self.tempURL()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

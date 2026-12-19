@@ -118,7 +118,8 @@ public struct CrashAttributionResult: Codable, Sendable, Equatable {
 /// Decides which module crashed Rig (§2.3). Pure; never traps.
 public enum CrashAttributor {
     /// 1. When the map's UUID matches an image in the report, walk the frames of
-    ///    `lastExceptionBacktrace` (Objective-C exceptions) and then the crashed thread.
+    ///    `lastExceptionBacktrace` (Objective-C exceptions, including AppKit's
+    ///    `asiBacktraces`) and then the crashed thread.
     ///    The first Rig frame inside a module range names the module (high).
     /// 2. Rig frames that are all core give `core` (high).
     /// 3. With no usable Rig frame, a queue or thread label

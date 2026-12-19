@@ -63,7 +63,8 @@ public struct CrashReport: Sendable, Equatable {
     public var faultingThread: Int?
     public var threads: [Thread] = []
     public var images: [Image] = []
-    /// Present for uncaught Objective-C exceptions.
+    /// Present for uncaught Objective-C exceptions. For an exception AppKit catches and
+    /// crashes on (`NSApplicationCrashOnExceptions`), read from the text `asiBacktraces`.
     public var lastExceptionBacktrace: [Frame] = []
     public var procLaunch: Date?
     public var captureTime: Date?
@@ -128,6 +129,12 @@ public enum CrashReportParser {
             )
         }
         report.lastExceptionBacktrace = frames(body["lastExceptionBacktrace"])
+        if report.lastExceptionBacktrace.isEmpty {
+            // With NSApplicationCrashOnExceptions, -[NSApplication run] catches the exception
+            // and +[NSApplication _crashOnException:] traps after the stack has unwound. The
+            // exception's own stack is then only in `asiBacktraces`, as text [VM 27.2].
+            report.lastExceptionBacktrace = textFrames(body["asiBacktraces"], images: report.images)
+        }
         report.procLaunch = string(body["procLaunch"]).flatMap(parseDate)
         report.captureTime = string(body["captureTime"]).flatMap(parseDate)
         return report
@@ -171,6 +178,34 @@ public enum CrashReportParser {
 
     private static func jsonObject(_ data: Data) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any]
+    }
+
+    /// Frames of text backtraces such as `asiBacktraces`, one per line:
+    /// `3   Rig    0x0000000104f7228c symbol + 68`. Each address is resolved against the
+    /// image of that name with the nearest base below it; lines that do not resolve are
+    /// skipped.
+    static func textFrames(_ value: Any?, images: [CrashReport.Image]) -> [CrashReport.Frame] {
+        var result: [CrashReport.Frame] = []
+        for case let text as String in value as? [Any] ?? [] {
+            for line in text.split(whereSeparator: \.isNewline) {
+                let fields = line.split(separator: " ", omittingEmptySubsequences: true)
+                guard fields.count >= 3, fields[0].allSatisfy(\.isNumber),
+                      let at = fields.indices.dropFirst(2).first(where: { fields[$0].hasPrefix("0x") }),
+                      let address = UInt64(fields[at].dropFirst(2), radix: 16) else {
+                    continue
+                }
+                let name = fields[1..<at].joined(separator: " ")
+                let match = images.indices
+                    .compactMap { index -> (index: Int, base: UInt64)? in
+                        guard images[index].name == name, let base = images[index].base, base <= address else { return nil }
+                        return (index, base)
+                    }
+                    .max { $0.base < $1.base }
+                guard let match else { continue }
+                result.append(CrashReport.Frame(imageIndex: match.index, imageOffset: address - match.base))
+            }
+        }
+        return result
     }
 
     private static func frames(_ value: Any?) -> [CrashReport.Frame] {

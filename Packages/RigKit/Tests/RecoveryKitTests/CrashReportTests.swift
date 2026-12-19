@@ -144,6 +144,38 @@ struct CrashAttributionTests {
         #expect(report.signal == "SIGABRT")
     }
 
+    /// NSApplicationCrashOnExceptions: AppKit catches the exception in -[NSApplication run]
+    /// and traps in _crashOnException:, so the crashed thread has only core frames and the
+    /// exception's stack is text in `asiBacktraces` (seen on macOS 27.2).
+    @Test func appKitCrashOnExceptionUsesTheTextBacktrace() throws {
+        // The Rig image's base is 4344594432 (0x102F54000).
+        let text = """
+        0   CoreFoundation                      0x000000018c8557b0 __exceptionPreprocess + 176
+        1   libobjc.A.dylib                     0x00000001884b065c objc_exception_throw + 88
+        2   Rig                                 0x0000000102f59100 core + 4
+        3   Rig                                 0x0000000102f56000 $s8CrashLab0aB5TrapsO14raiseExceptionyyFZ + 128
+        4   Rig                                 0x0000000102f59200 core + 8
+        5   not a frame
+        """
+        let data = IPSFixture.make(
+            threads: [
+                .init(queue: "com.apple.main-thread", triggered: true, frames: [(2, 1), (0, 0x5100), (0, 0x10)]),
+            ],
+            asiBacktraces: [text]
+        )
+        let report = try #require(IPSFixture.parse(data))
+        #expect(report.lastExceptionBacktrace == [
+            CrashReport.Frame(imageIndex: 2, imageOffset: 0x1_884b_065c - 6_100_000_000),
+            CrashReport.Frame(imageIndex: 0, imageOffset: 0x5100),
+            CrashReport.Frame(imageIndex: 0, imageOffset: 0x2000),
+            CrashReport.Frame(imageIndex: 0, imageOffset: 0x5200),
+        ])
+        let result = CrashAttributor.attribute(report, map: IPSFixture.map())
+        #expect(result.module == "audioControl")
+        #expect(result.confidence == .high)
+        #expect(result.evidence == .exceptionBacktrace)
+    }
+
     @Test func uuidMismatchSkipsFramesAndFallsBackToLabels() throws {
         let data = IPSFixture.make(rigImageUUID: IPSFixture.otherUUID, threads: [
             .init(queue: "ai.minocorp.rig.windowSwitcher.work", triggered: true, frames: [(0, 0x1234)]),
