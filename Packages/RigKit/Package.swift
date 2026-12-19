@@ -18,6 +18,13 @@ let moduleNames = [
     "AppUninstaller"
 ]
 
+/// Module targets that exist only for development. Their sources are wrapped in
+/// `#if DEBUG`, so Release builds link an empty object, and ModuleRegistry registers them
+/// only in Debug builds.
+let debugModuleNames = [
+    "CrashLab"
+]
+
 let moduleFrameworks: [LinkerSetting] = [
     .linkedFramework("ScreenCaptureKit"),
     .linkedFramework("CoreAudio"),
@@ -27,7 +34,7 @@ let moduleFrameworks: [LinkerSetting] = [
     .linkedFramework("IOKit")
 ]
 
-let moduleTargets: [Target] = moduleNames.map { name in
+let moduleTargets: [Target] = (moduleNames + debugModuleNames).map { name in
     .target(
         name: name,
         dependencies: ["PlatformCBridge", "RigIPC", "CoreKit", "CoreUI"],
@@ -47,6 +54,7 @@ let package = Package(
     products: [
         .library(name: "PlatformCBridge", targets: ["PlatformCBridge"]),
         .library(name: "RigIPC", targets: ["RigIPC"]),
+        .library(name: "RecoveryKit", targets: ["RecoveryKit"]),
         .library(name: "CoreKit", targets: ["CoreKit"]),
         .library(name: "CoreUI", targets: ["CoreUI"]),
         .library(name: "Modules", targets: ["Modules"])
@@ -71,9 +79,19 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // Foundation-only code shared by CoreKit and RigSupervisor: the effects journal,
+        // runtime paths, queue labels, the crash ledger, .ips parsing, crash attribution
+        // and the recovery policy (§2.3, §2.4, §5.2).
+        .target(
+            name: "RecoveryKit",
+            path: "Sources/RecoveryKit",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .target(
             name: "CoreKit",
-            dependencies: ["PlatformCBridge", "RigIPC"],
+            dependencies: ["PlatformCBridge", "RigIPC", "RecoveryKit"],
             path: "Sources/CoreKit",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -91,9 +109,9 @@ let package = Package(
         // depends on every module target, so `import Modules` keeps working.
         .target(
             name: "Modules",
-            dependencies: ["CoreKit"] + moduleNames.map { .target(name: $0) },
+            dependencies: ["CoreKit"] + (moduleNames + debugModuleNames).map { .target(name: $0) },
             path: "Sources/Modules",
-            exclude: moduleNames,
+            exclude: moduleNames + debugModuleNames,
             sources: ["ModuleRegistry.swift"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -103,6 +121,14 @@ let package = Package(
             name: "CoreKitTests",
             dependencies: ["CoreKit"],
             path: "Tests/CoreKitTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
+            name: "RecoveryKitTests",
+            dependencies: ["RecoveryKit"],
+            path: "Tests/RecoveryKitTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

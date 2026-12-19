@@ -96,9 +96,27 @@ jobs:
           sign_with_dr "${APP_PATH}/Contents/XPCServices/RigMonitorWorker.xpc" "ai.minocorp.rig.monitor-worker"
           sign_with_dr "${APP_PATH}/Contents/XPCServices/RigDisplayWorker.xpc" "ai.minocorp.rig.display-worker"
           sign_with_dr "${APP_PATH}/Contents/Library/HelperTools/RigSystemHelper" "ai.minocorp.rig.system-helper"
+          sign_with_dr "${APP_PATH}/Contents/MacOS/RigSupervisor" "ai.minocorp.rig.supervisor"
           sign_with_dr "${APP_PATH}" "ai.minocorp.rig"
 
           codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+      # Crash attribution (design 2026-12-reliability 2.3) only works when the map was
+      # built from this exact binary, and symbolication needs the matching dSYMs.
+      - name: Check crash attribution and package dSYMs
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          python3 scripts/gen-crash-attribution.py --verify-app dist/Rig.app --configuration Release
+
+          APP_UUID="$(xcrun dwarfdump --uuid dist/Rig.app/Contents/MacOS/Rig | awk '{print $2}')"
+          DSYM_UUID="$(xcrun dwarfdump --uuid dist/Rig.xcarchive/dSYMs/Rig.app.dSYM | awk '{print $2}')"
+          if [[ -z "$APP_UUID" || "$APP_UUID" != "$DSYM_UUID" ]]; then
+            echo "Rig.app.dSYM UUID ($DSYM_UUID) does not match Contents/MacOS/Rig ($APP_UUID)" >&2
+            exit 1
+          fi
+
+          (cd dist/Rig.xcarchive && ditto -c -k --keepParent dSYMs "../Rig-${VERSION}-dSYMs.zip")
+          echo "dist/Rig-${VERSION}-dSYMs.zip for ${APP_UUID}"
 
       - name: Package and notarize DMG
         env:
@@ -164,7 +182,8 @@ jobs:
             dist/Rig.app/Contents/MacOS/Rig \
             dist/Rig.app/Contents/XPCServices/RigMonitorWorker.xpc/Contents/MacOS/RigMonitorWorker \
             dist/Rig.app/Contents/XPCServices/RigDisplayWorker.xpc/Contents/MacOS/RigDisplayWorker \
-            dist/Rig.app/Contents/Library/HelperTools/RigSystemHelper; do
+            dist/Rig.app/Contents/Library/HelperTools/RigSystemHelper \
+            dist/Rig.app/Contents/MacOS/RigSupervisor; do
             ARCHS="$(lipo -archs "$BIN")"
             if [[ "$ARCHS" != "arm64" ]]; then
               echo "$BIN must be arm64 only, got: $ARCHS" >&2
@@ -198,6 +217,7 @@ jobs:
           name: Rig-${{ steps.meta.outputs.version }}-dry-run
           path: |
             dist/Rig-${{ steps.meta.outputs.version }}.dmg
+            dist/Rig-${{ steps.meta.outputs.version }}-dSYMs.zip
             dist/appcast.xml
             dist/SHA256SUMS.txt
           retention-days: 7
@@ -210,12 +230,13 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
           DMG="dist/Rig-${VERSION}.dmg"
+          DSYMS="dist/Rig-${VERSION}-dSYMs.zip"
           SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG" dist/appcast.xml --clobber
+            gh release upload "$TAG" "$DMG" "$DSYMS" dist/appcast.xml --clobber
           else
-            gh release create "$TAG" "$DMG" dist/appcast.xml \
+            gh release create "$TAG" "$DMG" "$DSYMS" dist/appcast.xml \
               --title "Rig ${VERSION}" \
               --generate-notes \
               --notes "SHA-256 (\`Rig-${VERSION}.dmg\`): \`${SHA}\`"

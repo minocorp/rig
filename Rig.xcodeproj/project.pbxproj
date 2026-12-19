@@ -7,9 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		07529A529F911A8A69991A2E /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 7C2C08CB45C52A676CF5ABAE /* PlatformCBridge */; };
 		1037454FAB8B9EFAA4994C55 /* ControlCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF40F0E71BAEAA270DF13A21 /* ControlCenterView.swift */; };
+		13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = CCD06982A182F5F974D3CCE5 /* ai.minocorp.rig.supervisor.plist */; };
 		1ACF7AD2D54A4BBFA06BA4CC /* CoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = B8DF7533487949F40F05389E /* CoreKit */; };
 		29AE62353957AC67DBD3DEF7 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = 1EC693C0AAA359DE65FF341F /* RigIPC */; };
+		2DFCB774103C36A783ECA33D /* RecoveryKit in Frameworks */ = {isa = PBXBuildFile; productRef = B6652347C6F032173632B8AC /* RecoveryKit */; };
 		2E18BEEF9C64380CC5691462 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = DC95B2BAB2B288D234FCBE3D /* RigIPC */; };
 		2F4CD5AD34AA375108637139 /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E27EF66A57BEFE0954B02701 /* StatusBarController.swift */; };
 		3108BA45723B46D962C540A3 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4F58C68EB9003158470E312 /* SettingsWindowController.swift */; };
@@ -18,21 +21,32 @@
 		4F7CC1D893C9B431C9C4F329 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = C2D78580AFEC03DDE650895A /* RigIPC */; };
 		54DF057D3E6FD5F0734EC233 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4B7AFB0650F3951AAE46F4 /* main.swift */; };
 		5DA04E78C90C0FDB6BD54A11 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29EE88F4D0CA3E0E4D0FA11A /* main.swift */; };
+		5E63A656FF99B08C0CF90B94 /* Supervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C7695D0589338FB737673B0 /* Supervisor.swift */; };
+		5F4CC9F6C9CE701B87942F5A /* DiagnosticsExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E7FB6CF34C311F6C592F65 /* DiagnosticsExporter.swift */; };
+		678AEFDC27A1B50833E5C6A8 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = 3A37612356BAC6343ED88440 /* RigIPC */; };
 		6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = AA1EF3B2BA5B7A217DF4F22A /* RigDisplayWorker.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		77864CDEB3ECDF63F30E9A11 /* RigSystemHelper in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 9913C2A489E9787659E3BF97 /* RigSystemHelper */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7A99A88D5269FA01C1C2AD02 /* CrashLabTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C6676894EAD8D20FB3C580 /* CrashLabTrigger.swift */; };
 		7E07B5596E2BA06B7A5C0EE2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1730348B25692ECE2C6F94BA /* Assets.xcassets */; };
 		8548A5399E5788A02AF5A892 /* SparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199C6480FB3D905F4E0FFB5A /* SparkleUpdater.swift */; };
 		8A004D8CB4FEE91FA2D28B46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2C8F31EB193F6173D65B35 /* SettingsView.swift */; };
 		8FAE0710790311D18842E898 /* Modules in Frameworks */ = {isa = PBXBuildFile; productRef = 4B008594E7E42F8D20B52456 /* Modules */; };
 		926044B4AC06F321938302C8 /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = A8F75E0BF871BE2D726B1AA3 /* PlatformCBridge */; };
+		9C30AFA84A93A2E2A02AD7D2 /* RecoveryPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE32F7DCAC93666EF5DDA98 /* RecoveryPane.swift */; };
 		A7FAA031374C7FE2F7451809 /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3836B7E5B0B74EBA5BFE95B0 /* OnboardingWindowController.swift */; };
 		B1E26616891D5B201CEC5824 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = 8FF92C2F1D044F2FB9047A80 /* RigIPC */; };
 		B2610D45F3AC0F2B1DBBB74F /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 966CFD049F8090709906488C /* PlatformCBridge */; };
+		B603A98386411EA85E58A136 /* RecoveryCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA9F9A041CD73E1DE075F30E /* RecoveryCenter.swift */; };
 		B7E492CAF4CE117656E0B624 /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 5EF65811D2D2C85A2C493458 /* PlatformCBridge */; };
+		BC94C5387D5404762196A559 /* RecoveryBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0133142615448BE354ED4D7 /* RecoveryBanner.swift */; };
+		C64C51B4E9939647FB2C8E38 /* RigSupervisor in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = A7E82511D026920981C17F69 /* RigSupervisor */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		CB82A51C62A75512050A9A14 /* SupervisorEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC99171D8294A86D079FB54 /* SupervisorEnvironment.swift */; };
 		D9386A472F3F29E4662AAE51 /* RigApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F880DD7C305C4485B9D63413 /* RigApp.swift */; };
 		DD8CBBF68006D5B9B9DDD4FB /* RigMonitorWorker.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = 8EA521257E46BDF57733BF43 /* RigMonitorWorker.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		E2B19954385E320FB6667BE3 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 808A615EE384E94F8E9DF1B9 /* main.swift */; };
 		F52533E5C17A114FBE21A7F8 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 0CF570E9F17D5B34CFE49DE6 /* Sparkle */; };
+		F9C063092B1131740D313C58 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FF071F59544E600ED43E757 /* main.swift */; };
+		FF4008A4A42F0E0604A66E43 /* SupervisorEffectsBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46E1D048BA24BB70040DD34F /* SupervisorEffectsBackend.swift */; };
 		FFB40C05EB2BCBC6149311E9 /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = C479528D0D7499E8F11238E3 /* PlatformCBridge */; };
 /* End PBXBuildFile section */
 
@@ -51,6 +65,13 @@
 			remoteGlobalIDString = 2D368428F3C77A1057A97ED3;
 			remoteInfo = RigDisplayWorker;
 		};
+		62E835BF7018C9397C7F3C3B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6787FE5484378E95B77D662A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B70908D5DD9F6A40185CFDD8;
+			remoteInfo = RigSupervisor;
+		};
 		DA89F4C6163ADEC3AAF2EAA4 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 6787FE5484378E95B77D662A /* Project object */;
@@ -61,13 +82,35 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		17A0864F22D6D381F8D552BE /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchAgents;
+			dstSubfolderSpec = 1;
+			files = (
+				13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5CCC855BA53CA4E99481C985 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				C64C51B4E9939647FB2C8E38 /* RigSupervisor in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		806825861CAAE8704B3887B0 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Library/LaunchDaemons;
-			dstSubfolderSpec = 1;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
 			files = (
-				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
+				DD8CBBF68006D5B9B9DDD4FB /* RigMonitorWorker.xpc in CopyFiles */,
+				6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,11 +128,10 @@
 		EC3250244014C5FB1963959C /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
-			dstSubfolderSpec = 16;
+			dstPath = Contents/Library/LaunchDaemons;
+			dstSubfolderSpec = 1;
 			files = (
-				DD8CBBF68006D5B9B9DDD4FB /* RigMonitorWorker.xpc in CopyFiles */,
-				6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */,
+				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -101,21 +143,42 @@
 		29EE88F4D0CA3E0E4D0FA11A /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		2B2C8F31EB193F6173D65B35 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3836B7E5B0B74EBA5BFE95B0 /* OnboardingWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindowController.swift; sourceTree = "<group>"; };
+		46E1D048BA24BB70040DD34F /* SupervisorEffectsBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupervisorEffectsBackend.swift; sourceTree = "<group>"; };
 		4A4B7AFB0650F3951AAE46F4 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		4DE32F7DCAC93666EF5DDA98 /* RecoveryPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryPane.swift; sourceTree = "<group>"; };
+		69E7FB6CF34C311F6C592F65 /* DiagnosticsExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsExporter.swift; sourceTree = "<group>"; };
 		6DB00471C4065AFB7DFA7E13 /* Rig.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rig.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6FC99171D8294A86D079FB54 /* SupervisorEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupervisorEnvironment.swift; sourceTree = "<group>"; };
 		808A615EE384E94F8E9DF1B9 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		8EA521257E46BDF57733BF43 /* RigMonitorWorker.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = RigMonitorWorker.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		8FF071F59544E600ED43E757 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		95A4633AD0B9FB1938CEA3F4 /* ai.minocorp.rig.system-helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "ai.minocorp.rig.system-helper.plist"; sourceTree = "<group>"; };
 		9913C2A489E9787659E3BF97 /* RigSystemHelper */ = {isa = PBXFileReference; includeInIndex = 0; path = RigSystemHelper; sourceTree = BUILT_PRODUCTS_DIR; };
+		9C7695D0589338FB737673B0 /* Supervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Supervisor.swift; sourceTree = "<group>"; };
+		A7E82511D026920981C17F69 /* RigSupervisor */ = {isa = PBXFileReference; includeInIndex = 0; path = RigSupervisor; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA1EF3B2BA5B7A217DF4F22A /* RigDisplayWorker.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = RigDisplayWorker.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		B2C6676894EAD8D20FB3C580 /* CrashLabTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashLabTrigger.swift; sourceTree = "<group>"; };
 		B6012E312C4B5AF8AFB2D94A /* RigKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RigKit; path = Packages/RigKit; sourceTree = SOURCE_ROOT; };
+		CCD06982A182F5F974D3CCE5 /* ai.minocorp.rig.supervisor.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = ai.minocorp.rig.supervisor.plist; sourceTree = "<group>"; };
 		D4F58C68EB9003158470E312 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		DF40F0E71BAEAA270DF13A21 /* ControlCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlCenterView.swift; sourceTree = "<group>"; };
 		E27EF66A57BEFE0954B02701 /* StatusBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarController.swift; sourceTree = "<group>"; };
+		EA9F9A041CD73E1DE075F30E /* RecoveryCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryCenter.swift; sourceTree = "<group>"; };
+		F0133142615448BE354ED4D7 /* RecoveryBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryBanner.swift; sourceTree = "<group>"; };
 		F880DD7C305C4485B9D63413 /* RigApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RigApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		113E189A1E9BCE62B7792860 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2DFCB774103C36A783ECA33D /* RecoveryKit in Frameworks */,
+				678AEFDC27A1B50833E5C6A8 /* RigIPC in Frameworks */,
+				07529A529F911A8A69991A2E /* PlatformCBridge in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		1EC9EC2ACC4D5C13C5B6F75F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -165,9 +228,22 @@
 				6DB00471C4065AFB7DFA7E13 /* Rig.app */,
 				AA1EF3B2BA5B7A217DF4F22A /* RigDisplayWorker.xpc */,
 				8EA521257E46BDF57733BF43 /* RigMonitorWorker.xpc */,
+				A7E82511D026920981C17F69 /* RigSupervisor */,
 				9913C2A489E9787659E3BF97 /* RigSystemHelper */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		1E9B8BDCB8EAC5060FBA7CED /* RigSupervisor */ = {
+			isa = PBXGroup;
+			children = (
+				CCD06982A182F5F974D3CCE5 /* ai.minocorp.rig.supervisor.plist */,
+				8FF071F59544E600ED43E757 /* main.swift */,
+				9C7695D0589338FB737673B0 /* Supervisor.swift */,
+				46E1D048BA24BB70040DD34F /* SupervisorEffectsBackend.swift */,
+				6FC99171D8294A86D079FB54 /* SupervisorEnvironment.swift */,
+			);
+			path = RigSupervisor;
 			sourceTree = "<group>";
 		};
 		3944399E7DE73531149E2D90 /* Updater */ = {
@@ -176,6 +252,17 @@
 				199C6480FB3D905F4E0FFB5A /* SparkleUpdater.swift */,
 			);
 			path = Updater;
+			sourceTree = "<group>";
+		};
+		4451753C3BF4A41943F51243 /* Recovery */ = {
+			isa = PBXGroup;
+			children = (
+				69E7FB6CF34C311F6C592F65 /* DiagnosticsExporter.swift */,
+				F0133142615448BE354ED4D7 /* RecoveryBanner.swift */,
+				EA9F9A041CD73E1DE075F30E /* RecoveryCenter.swift */,
+				4DE32F7DCAC93666EF5DDA98 /* RecoveryPane.swift */,
+			);
+			path = Recovery;
 			sourceTree = "<group>";
 		};
 		534AA8955DDE428EA708F50D /* ControlCenter */ = {
@@ -203,7 +290,9 @@
 				1730348B25692ECE2C6F94BA /* Assets.xcassets */,
 				F880DD7C305C4485B9D63413 /* RigApp.swift */,
 				534AA8955DDE428EA708F50D /* ControlCenter */,
+				B430CDA05234829937DA0946 /* Debug */,
 				E425894FDA0A85F3DCF7620C /* Onboarding */,
+				4451753C3BF4A41943F51243 /* Recovery */,
 				D0FE068F7531B47A31BC902B /* Settings */,
 				3944399E7DE73531149E2D90 /* Updater */,
 			);
@@ -216,6 +305,14 @@
 				4A4B7AFB0650F3951AAE46F4 /* main.swift */,
 			);
 			path = RigDisplayWorker;
+			sourceTree = "<group>";
+		};
+		B430CDA05234829937DA0946 /* Debug */ = {
+			isa = PBXGroup;
+			children = (
+				B2C6676894EAD8D20FB3C580 /* CrashLabTrigger.swift */,
+			);
+			path = Debug;
 			sourceTree = "<group>";
 		};
 		C58336FE154326254CF52233 /* RigSystemHelper */ = {
@@ -249,6 +346,7 @@
 			children = (
 				A0B61DB8EB6E092B5D92ADEA /* RigDisplayWorker */,
 				F6F835E203EE704E4418704F /* RigMonitorWorker */,
+				1E9B8BDCB8EAC5060FBA7CED /* RigSupervisor */,
 				C58336FE154326254CF52233 /* RigSystemHelper */,
 			);
 			path = Workers;
@@ -281,8 +379,11 @@
 				DD2AD12AA7BC909124AEFB64 /* Resources */,
 				EC3250244014C5FB1963959C /* CopyFiles */,
 				806825861CAAE8704B3887B0 /* CopyFiles */,
+				17A0864F22D6D381F8D552BE /* CopyFiles */,
 				A86F5902E901B84A8AEE1548 /* Frameworks */,
 				B3D1E4A540B1757BB7C7CAFB /* Embed Dependencies */,
+				5CCC855BA53CA4E99481C985 /* Embed Dependencies */,
+				460C6E19C05BEF01D4B365DC /* Generate Crash Attribution */,
 			);
 			buildRules = (
 			);
@@ -290,6 +391,7 @@
 				5FA56EA204B2B3D5C5313750 /* PBXTargetDependency */,
 				E4A5D510D32AD211AEBAC93C /* PBXTargetDependency */,
 				5BFEDEB47EA1FC654C9CFD7C /* PBXTargetDependency */,
+				1633B68424D196A505B63442 /* PBXTargetDependency */,
 			);
 			name = Rig;
 			packageProductDependencies = (
@@ -344,6 +446,27 @@
 			productReference = 8EA521257E46BDF57733BF43 /* RigMonitorWorker.xpc */;
 			productType = "com.apple.product-type.xpc-service";
 		};
+		B70908D5DD9F6A40185CFDD8 /* RigSupervisor */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1E62E473399B8B8CE91C5BBF /* Build configuration list for PBXNativeTarget "RigSupervisor" */;
+			buildPhases = (
+				6CBB0AF035A9B98FD6417C1C /* Sources */,
+				113E189A1E9BCE62B7792860 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RigSupervisor;
+			packageProductDependencies = (
+				B6652347C6F032173632B8AC /* RecoveryKit */,
+				3A37612356BAC6343ED88440 /* RigIPC */,
+				7C2C08CB45C52A676CF5ABAE /* PlatformCBridge */,
+			);
+			productName = RigSupervisor;
+			productReference = A7E82511D026920981C17F69 /* RigSupervisor */;
+			productType = "com.apple.product-type.tool";
+		};
 		C23DC0CDA3E312276A19CC87 /* RigSystemHelper */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 61D27555BD8348971C7979A2 /* Build configuration list for PBXNativeTarget "RigSystemHelper" */;
@@ -382,6 +505,9 @@
 					3E3047DE91D971B4532858BB = {
 						DevelopmentTeam = 6M2785TSD2;
 					};
+					B70908D5DD9F6A40185CFDD8 = {
+						DevelopmentTeam = 6M2785TSD2;
+					};
 					C23DC0CDA3E312276A19CC87 = {
 						DevelopmentTeam = 6M2785TSD2;
 					};
@@ -409,6 +535,7 @@
 				3E3047DE91D971B4532858BB /* RigMonitorWorker */,
 				2D368428F3C77A1057A97ED3 /* RigDisplayWorker */,
 				C23DC0CDA3E312276A19CC87 /* RigSystemHelper */,
+				B70908D5DD9F6A40185CFDD8 /* RigSupervisor */,
 			);
 		};
 /* End PBXProject section */
@@ -424,6 +551,31 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		460C6E19C05BEF01D4B365DC /* Generate Crash Attribution */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/gen-crash-attribution.py",
+				"$(LD_MAP_FILE_PATH)",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			name = "Generate Crash Attribution";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/CrashAttribution.json",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n/usr/bin/python3 \"${SRCROOT}/scripts/gen-crash-attribution.py\" \\\n  --map \"${LD_MAP_FILE_PATH}\" \\\n  --binary \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \\\n  --output \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CrashAttribution.json\" \\\n  --configuration \"${CONFIGURATION}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		07106A0456AAF7951077E015 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -438,12 +590,28 @@
 			buildActionMask = 2147483647;
 			files = (
 				1037454FAB8B9EFAA4994C55 /* ControlCenterView.swift in Sources */,
+				7A99A88D5269FA01C1C2AD02 /* CrashLabTrigger.swift in Sources */,
+				5F4CC9F6C9CE701B87942F5A /* DiagnosticsExporter.swift in Sources */,
 				A7FAA031374C7FE2F7451809 /* OnboardingWindowController.swift in Sources */,
+				BC94C5387D5404762196A559 /* RecoveryBanner.swift in Sources */,
+				B603A98386411EA85E58A136 /* RecoveryCenter.swift in Sources */,
+				9C30AFA84A93A2E2A02AD7D2 /* RecoveryPane.swift in Sources */,
 				D9386A472F3F29E4662AAE51 /* RigApp.swift in Sources */,
 				8A004D8CB4FEE91FA2D28B46 /* SettingsView.swift in Sources */,
 				3108BA45723B46D962C540A3 /* SettingsWindowController.swift in Sources */,
 				8548A5399E5788A02AF5A892 /* SparkleUpdater.swift in Sources */,
 				2F4CD5AD34AA375108637139 /* StatusBarController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6CBB0AF035A9B98FD6417C1C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E63A656FF99B08C0CF90B94 /* Supervisor.swift in Sources */,
+				FF4008A4A42F0E0604A66E43 /* SupervisorEffectsBackend.swift in Sources */,
+				CB82A51C62A75512050A9A14 /* SupervisorEnvironment.swift in Sources */,
+				F9C063092B1131740D313C58 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -466,6 +634,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		1633B68424D196A505B63442 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B70908D5DD9F6A40185CFDD8 /* RigSupervisor */;
+			targetProxy = 62E835BF7018C9397C7F3C3B /* PBXContainerItemProxy */;
+		};
 		5BFEDEB47EA1FC654C9CFD7C /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = C23DC0CDA3E312276A19CC87 /* RigSystemHelper */;
@@ -641,6 +814,23 @@
 			};
 			name = Release;
 		};
+		B8917B4F8267D2AAC784AF7B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = Workers/RigSupervisor/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.minocorp.rig.supervisor;
+				PRODUCT_NAME = RigSupervisor;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 		BF32B7692E1AB7676C13E22A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -648,7 +838,10 @@
 				CODE_SIGN_ENTITLEMENTS = App/Rig.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 6;
+				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				LD_GENERATE_MAP_FILE = YES;
+				LD_MAP_FILE_PATH = "$(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap.txt";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -659,6 +852,23 @@
 				SDKROOT = macosx;
 			};
 			name = Release;
+		};
+		BF82DDCD9500BBBBEF5A4963 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = Workers/RigSupervisor/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.minocorp.rig.supervisor;
+				PRODUCT_NAME = RigSupervisor;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
 		};
 		E04E690B9A18AE4FB27AE331 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -735,7 +945,10 @@
 				CODE_SIGN_ENTITLEMENTS = App/Rig.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 6;
+				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				LD_GENERATE_MAP_FILE = YES;
+				LD_MAP_FILE_PATH = "$(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap.txt";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -755,6 +968,15 @@
 			buildConfigurations = (
 				E04E690B9A18AE4FB27AE331 /* Debug */,
 				11713AC38FED9843B6D60FB2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1E62E473399B8B8CE91C5BBF /* Build configuration list for PBXNativeTarget "RigSupervisor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BF82DDCD9500BBBBEF5A4963 /* Debug */,
+				B8917B4F8267D2AAC784AF7B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -825,11 +1047,19 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = RigIPC;
 		};
+		3A37612356BAC6343ED88440 /* RigIPC */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RigIPC;
+		};
 		4B008594E7E42F8D20B52456 /* Modules */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Modules;
 		};
 		5EF65811D2D2C85A2C493458 /* PlatformCBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PlatformCBridge;
+		};
+		7C2C08CB45C52A676CF5ABAE /* PlatformCBridge */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PlatformCBridge;
 		};
@@ -848,6 +1078,10 @@
 		A8F75E0BF871BE2D726B1AA3 /* PlatformCBridge */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PlatformCBridge;
+		};
+		B6652347C6F032173632B8AC /* RecoveryKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RecoveryKit;
 		};
 		B8DF7533487949F40F05389E /* CoreKit */ = {
 			isa = XCSwiftPackageProductDependency;

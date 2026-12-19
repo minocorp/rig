@@ -7,6 +7,7 @@ enum SettingsPane: Int, CaseIterable {
     case modules
     case shortcuts
     case permissions
+    case recovery
 
     var title: String {
         switch self {
@@ -14,6 +15,7 @@ enum SettingsPane: Int, CaseIterable {
         case .modules: return "Modules"
         case .shortcuts: return "Shortcuts"
         case .permissions: return "Permissions"
+        case .recovery: return "Recovery"
         }
     }
 
@@ -23,6 +25,7 @@ enum SettingsPane: Int, CaseIterable {
         case .modules: return "square.grid.2x2"
         case .shortcuts: return "command"
         case .permissions: return "hand.raised"
+        case .recovery: return "bandage"
         }
     }
 }
@@ -44,13 +47,15 @@ final class SettingsNavigator {
 final class SettingsWindowController {
     private let host: ModuleHost
     private let updater: SparkleUpdater
+    private let recovery: RecoveryCenter
     private let navigator = SettingsNavigator()
     private var window: NSWindow?
     private var tabs: SettingsTabViewController?
 
-    init(host: ModuleHost, updater: SparkleUpdater) {
+    init(host: ModuleHost, updater: SparkleUpdater, recovery: RecoveryCenter) {
         self.host = host
         self.updater = updater
+        self.recovery = recovery
         navigator.selectedModuleID = host.modules.first?.id
     }
 
@@ -96,6 +101,7 @@ final class SettingsWindowController {
         case .modules: return AnyView(ModulesPane(host: host, navigator: navigator))
         case .shortcuts: return AnyView(ShortcutsPane(host: host, navigator: navigator))
         case .permissions: return AnyView(PermissionsPane(host: host))
+        case .recovery: return AnyView(RecoveryPane(recovery: recovery))
         }
     }
 }

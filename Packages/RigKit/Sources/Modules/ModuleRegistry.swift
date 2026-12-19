@@ -11,6 +11,9 @@ import SystemMonitor
 import InputControl
 import MacOSTweaks
 import AppUninstaller
+#if DEBUG
+import CrashLab
+#endif
 
 @MainActor
 public enum RigModules {
@@ -29,5 +32,14 @@ public enum RigModules {
             MacOSTweaksModule(),
             AppUninstallerModule()
         ]
+    }
+
+    /// Modules that exist only in Debug builds (Crash Lab, §11.3). Empty in Release.
+    public static func debugModules() -> [any UtilityModule] {
+        #if DEBUG
+        [CrashLabModule()]
+        #else
+        []
+        #endif
     }
 }
