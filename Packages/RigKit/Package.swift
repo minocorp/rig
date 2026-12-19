@@ -109,7 +109,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ModulesTests",
-            dependencies: ["Modules", "MenuBarManager"],
+            dependencies: ["Modules", "MenuBarManager", "Clipboard", "KeepAwake", "InputControl"],
             path: "Tests/ModulesTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
