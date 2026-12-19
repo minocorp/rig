@@ -84,8 +84,9 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             // Goodbye first: from here on the exit is deliberate, even if stopping a module
             // goes wrong, so the supervisor must not relaunch (§2.2).
-            await self?.supervisor.goodbye(reason)
-            await self?.host.shutdown()
+            // Optional chaining: a quit can arrive before launch finished creating these.
+            await self?.supervisor?.goodbye(reason)
+            await self?.host?.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
