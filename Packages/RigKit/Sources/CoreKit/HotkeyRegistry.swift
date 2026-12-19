@@ -38,6 +38,9 @@ public final class HotkeyRegistry {
     public private(set) var descriptors: [HotkeyDescriptor] = []
     public private(set) var systemHotkeys: [SystemHotkeyConflict] = []
     public private(set) var isSuspended: Bool = false
+    /// Actions whose Carbon registration was refused, usually because another app owns the
+    /// shortcut (K13). Settings shows these as conflicts.
+    public private(set) var registrationFailures: Set<String> = []
 
     private let configStore: ConfigStore
     private let carbonEngine: CarbonHotkeyEngine
@@ -79,6 +82,12 @@ public final class HotkeyRegistry {
             carbonEngine.unregister(id: cid)
         }
         actionHandlers.removeValue(forKey: id)
+        registrationFailures.remove(id)
+    }
+
+    /// Whether the shortcut for `actionID` failed to register.
+    public func registrationFailed(for actionID: String) -> Bool {
+        registrationFailures.contains(actionID)
     }
 
     public func observeTapShortcut(id: String, onChange: @escaping (HotkeySpec?) -> Void) {
@@ -132,7 +141,18 @@ public final class HotkeyRegistry {
     public func resumeAfterRecording() {
         guard isSuspended else { return }
         isSuspended = false
-        carbonEngine.resume()
+        let failed = carbonEngine.resume()
+        updateFailures(failedCarbonIDs: failed)
+    }
+
+    private func updateFailures(failedCarbonIDs: Set<UInt32>) {
+        var next: Set<String> = []
+        for (actionID, cid) in carbonIDs where failedCarbonIDs.contains(cid) {
+            next.insert(actionID)
+        }
+        if next != registrationFailures {
+            registrationFailures = next
+        }
     }
 
     private func rebindCarbon(id: String) {
@@ -141,15 +161,23 @@ public final class HotkeyRegistry {
         }
         guard let handler = actionHandlers[id],
               let spec = configStore.hotkey(for: id) else {
+            registrationFailures.remove(id)
             return
         }
-        if let cid = carbonEngine.register(spec: spec, handler: handler) {
-            carbonIDs[id] = cid
+        let cid = carbonEngine.register(spec: spec, handler: handler)
+        carbonIDs[id] = cid
+        if carbonEngine.didFail(cid) {
+            registrationFailures.insert(id)
+        } else {
+            registrationFailures.remove(id)
         }
     }
 
     public func conflictDescription(for actionID: String) -> String? {
         guard let spec = configStore.hotkey(for: actionID) else { return nil }
+        if registrationFailures.contains(actionID) {
+            return "Conflicts with another app; macOS refused this shortcut"
+        }
         return conflictDescription(for: spec, excludingActionID: actionID)
     }
 
