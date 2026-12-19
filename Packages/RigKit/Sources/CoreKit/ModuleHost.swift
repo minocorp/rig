@@ -347,14 +347,12 @@ public final class ModuleHost {
         await reconcileAll()
     }
 
+    /// Login launch is the supervisor's job (§2.1, §13): the toggle writes
+    /// `runtime/supervisor-policy.json` and, when turned on, registers the agent.
     public func setLaunchAtLogin(_ enabled: Bool) {
         configStore.setLaunchAtLogin(enabled)
         do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            try SupervisorAgent.setLaunchAtLogin(enabled)
             launchAtLoginError = nil
         } catch {
             RigLog.host.error("launch at login: \(error.localizedDescription, privacy: .public)")

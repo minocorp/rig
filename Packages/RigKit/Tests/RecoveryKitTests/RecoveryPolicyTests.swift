@@ -186,7 +186,7 @@ struct CrashLedgerTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("supervisor-policy.json")
         #expect(SupervisorPolicyStore.load(url) == SupervisorPolicy())
-        let policy = SupervisorPolicy(launchAtLogin: true, agentMigratedAt: t0, migratedFromMainApp: true)
+        let policy = SupervisorPolicy(launchAtLogin: true, agentMigratedAt: t0, migratedAppPaths: ["/Applications/Rig.app"], migratedFromMainApp: true)
         try SupervisorPolicyStore.save(policy, to: url)
         #expect(SupervisorPolicyStore.load(url) == policy)
         try Data("{}".utf8).write(to: url)

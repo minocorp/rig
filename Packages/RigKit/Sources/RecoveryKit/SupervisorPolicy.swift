@@ -5,27 +5,38 @@ import Foundation
 public struct SupervisorPolicy: Codable, Sendable, Equatable {
     /// At login the supervisor opens Rig when this is true and exits otherwise.
     public var launchAtLogin: Bool
-    /// When the app registered the supervisor agent on its first run with one (§13). The
-    /// app registers it automatically only that once; later only the user's toggle does.
+    /// When the app last registered the supervisor agent on its own (§13).
     public var agentMigratedAt: Date?
-    /// Whether that migration found Rig registered as a login item through
+    /// App bundles that already did that first-run registration. Registration belongs to a
+    /// bundle, and the runtime folder is shared by every copy of Rig (a Debug build next to
+    /// the installed one, for example), so the marker is kept per bundle path. After it,
+    /// only the user's toggle registers or unregisters the agent.
+    public var migratedAppPaths: [String]
+    /// Whether a migration found Rig registered as a login item through
     /// `SMAppService.mainApp` (and unregistered it).
     public var migratedFromMainApp: Bool?
 
-    public init(launchAtLogin: Bool = false, agentMigratedAt: Date? = nil, migratedFromMainApp: Bool? = nil) {
+    public init(
+        launchAtLogin: Bool = false,
+        agentMigratedAt: Date? = nil,
+        migratedAppPaths: [String] = [],
+        migratedFromMainApp: Bool? = nil
+    ) {
         self.launchAtLogin = launchAtLogin
         self.agentMigratedAt = agentMigratedAt
+        self.migratedAppPaths = migratedAppPaths
         self.migratedFromMainApp = migratedFromMainApp
     }
 
     enum CodingKeys: String, CodingKey {
-        case launchAtLogin, agentMigratedAt, migratedFromMainApp
+        case launchAtLogin, agentMigratedAt, migratedAppPaths, migratedFromMainApp
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         launchAtLogin = (try? c.decodeIfPresent(Bool.self, forKey: .launchAtLogin)) ?? false
         agentMigratedAt = try? c.decodeIfPresent(Date.self, forKey: .agentMigratedAt)
+        migratedAppPaths = (try? c.decodeIfPresent([String].self, forKey: .migratedAppPaths)) ?? []
         migratedFromMainApp = try? c.decodeIfPresent(Bool.self, forKey: .migratedFromMainApp)
     }
 }
