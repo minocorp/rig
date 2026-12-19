@@ -225,13 +225,7 @@ public enum KeyCodeTable {
         case UInt32(kVK_ANSI_Slash): return "/"
         case UInt32(kVK_ANSI_Grave): return "`"
         default:
-            var buf = [CChar](repeating: 0, count: 16)
-            if RigTranslateKeyCode(keyCode, &buf, 16) {
-                let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-                let s = String(decoding: bytes, as: UTF8.self)
-                if !s.isEmpty { return s }
-            }
-            return "#\(keyCode)"
+            return KeyboardLayoutCache.shared.character(for: keyCode) ?? "#\(keyCode)"
         }
     }
 }
