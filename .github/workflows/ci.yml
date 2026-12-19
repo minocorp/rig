@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Warning mode while modules are ported to the runtime API; switch to --strict after.
+      # Every module is on the runtime API; a new finding fails the build.
+      # Exempt a justified line with: // rig-allow: <rule> <reason>
       - name: Reliability lint
-        continue-on-error: true
         run: |
           command -v rg >/dev/null || brew install ripgrep
-          scripts/lint-reliability.sh --list
+          scripts/lint-reliability.sh --list --strict
 
       - name: Check UI conventions
         run: |

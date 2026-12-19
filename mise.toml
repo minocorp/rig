@@ -1,8 +1,8 @@
 # Developer tasks. Run with `mise run <task>`.
 
 [tasks.lint]
-description = "Reliability lint (design 2026-12-reliability 11.1), warning mode"
-run = "scripts/lint-reliability.sh"
+description = "Reliability lint (design 2026-12-reliability 11.1); fails on any finding, as in CI"
+run = "scripts/lint-reliability.sh --list --strict"
 
 [tasks.test]
 description = "Build and test the RigKit package"
