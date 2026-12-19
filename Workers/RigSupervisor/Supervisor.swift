@@ -50,6 +50,9 @@ final class Supervisor {
     private var pendingRelaunch: DispatchWorkItem?
     private var idleExit: DispatchWorkItem?
     private var exiting = false
+    /// A Rig said hello or goodbye since this supervisor started, so it was not started at
+    /// login and `startupCheck` must not open Rig.
+    private var heardFromRig = false
 
     init(env: SupervisorEnvironment) {
         self.env = env
@@ -69,26 +72,30 @@ final class Supervisor {
     /// Rig if the policy asks for it at login; otherwise get out of the way (§2.1).
     private func startupCheck() {
         guard sessions.isEmpty, analyses == 0, pendingRelaunch == nil else { return }
-        if isRigRunning(except: nil) {
+        let launchAtLogin = SupervisorPolicyStore.load(env.paths.supervisorPolicy).launchAtLogin
+        switch SupervisorStartupAction.decide(heardFromRig: heardFromRig, rigRunning: isRigRunning(except: nil), launchAtLogin: launchAtLogin) {
+        case .waitForHello:
             log.notice("Rig is running but has not said hello yet; waiting")
             scheduleIdleExit(after: Self.relaunchHelloWait)
-            return
-        }
-        let supervisorPolicy = SupervisorPolicyStore.load(env.paths.supervisorPolicy)
-        guard supervisorPolicy.launchAtLogin else {
-            log.notice("launch at login is off and Rig is not running; exiting")
+        case .exit:
+            if heardFromRig {
+                log.notice("Rig quit since this supervisor started on demand; not opening it; exiting")
+            } else {
+                log.notice("launch at login is off and Rig is not running; exiting")
+            }
             exitNow()
-            return
-        }
-        log.notice("launch at login is on; opening Rig")
-        open(arguments: [], activates: false) { [weak self] in
-            self?.scheduleIdleExit(after: Self.relaunchHelloWait)
+        case .openRig:
+            log.notice("launch at login is on; opening Rig")
+            open(arguments: [], activates: false) { [weak self] in
+                self?.scheduleIdleExit(after: Self.relaunchHelloWait)
+            }
         }
     }
 
     // MARK: XPC requests
 
     func hello(pid: pid_t, claimedPID: Int32, build: String) -> RigSupervisorHelloReply {
+        heardFromRig = true
         guard build == env.build else {
             log.notice("hello from pid \(pid) with build \(build, privacy: .public), supervisor is build \(self.env.build, privacy: .public): replying and exiting so launchd starts the current binary")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -131,6 +138,7 @@ final class Supervisor {
     }
 
     func goodbye(pid: pid_t, reason: String) -> Bool {
+        heardFromRig = true
         guard let session = sessions[pid] else {
             log.error("goodbye from pid \(pid), which never said hello")
             return false

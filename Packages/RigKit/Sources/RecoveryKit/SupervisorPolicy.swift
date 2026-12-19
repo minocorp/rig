@@ -41,6 +41,26 @@ public struct SupervisorPolicy: Codable, Sendable, Equatable {
     }
 }
 
+/// What the supervisor does a few seconds after it starts, when no Rig is being watched,
+/// analyzed or relaunched (§2.1).
+public enum SupervisorStartupAction: Sendable, Equatable {
+    /// A Rig is running but has not said hello yet.
+    case waitForHello
+    /// Started at login (`RunAtLoad`) with launch at login on.
+    case openRig
+    /// Nothing to do; launchd starts the supervisor again on the next connection.
+    case exit
+
+    /// - Parameter heardFromRig: a Rig said hello or goodbye to this supervisor. Then it was
+    ///   started on demand, not at login, and a Rig that is gone by now quit on purpose:
+    ///   opening it would undo the user's quit.
+    public static func decide(heardFromRig: Bool, rigRunning: Bool, launchAtLogin: Bool) -> SupervisorStartupAction {
+        if rigRunning { return .waitForHello }
+        if heardFromRig || !launchAtLogin { return .exit }
+        return .openRig
+    }
+}
+
 public enum SupervisorPolicyStore {
     /// The default policy (no login launch, not migrated) when missing or unreadable.
     public static func load(_ url: URL) -> SupervisorPolicy {

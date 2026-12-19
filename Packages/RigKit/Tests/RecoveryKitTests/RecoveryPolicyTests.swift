@@ -192,4 +192,14 @@ struct CrashLedgerTests {
         try Data("{}".utf8).write(to: url)
         #expect(SupervisorPolicyStore.load(url).launchAtLogin == false)
     }
+
+    @Test func theSupervisorOpensRigOnlyWhenStartedAtLogin() {
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: false, launchAtLogin: true) == .openRig)
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: false, launchAtLogin: false) == .exit)
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: true, launchAtLogin: true) == .waitForHello)
+        // Started on demand by a hello, then Rig quit with a goodbye within the startup
+        // grace: the quit was deliberate, so launch at login must not reopen it.
+        #expect(SupervisorStartupAction.decide(heardFromRig: true, rigRunning: false, launchAtLogin: true) == .exit)
+        #expect(SupervisorStartupAction.decide(heardFromRig: true, rigRunning: true, launchAtLogin: true) == .waitForHello)
+    }
 }
