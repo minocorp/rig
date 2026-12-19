@@ -133,6 +133,25 @@ private final class OverlayKeyPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Keeps the cursor stack balanced (S7): the crosshair is pushed only once a panel exists,
+/// and popped only if this overlay pushed it.
+@MainActor
+private struct OverlayCursor {
+    private var pushed = false
+
+    mutating func pushCrosshair() {
+        guard !pushed else { return }
+        NSCursor.crosshair.push()
+        pushed = true
+    }
+
+    mutating func pop() {
+        guard pushed else { return }
+        NSCursor.pop()
+        pushed = false
+    }
+}
+
 public struct AreaSelectionResult: Sendable {
     public let appKitRect: NSRect
     public let displayID: CGDirectDisplayID
@@ -143,6 +162,7 @@ public final class AreaSelectionOverlayController {
     private var panels: [NSPanel] = []
     private var keyMonitor: Any?
     private var completion: ((AreaSelectionResult?) -> Void)?
+    private var cursor = OverlayCursor()
 
     public init() {}
 
@@ -193,9 +213,13 @@ public final class AreaSelectionOverlayController {
             }
             panels.append(panel)
         }
+        guard !panels.isEmpty else {
+            finish(with: nil)
+            return
+        }
 
         NSApp.activate(ignoringOtherApps: true)
-        NSCursor.crosshair.push()
+        cursor.pushCrosshair()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == UInt16(kVK_Escape) {
@@ -217,9 +241,7 @@ public final class AreaSelectionOverlayController {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
-        if !panels.isEmpty {
-            NSCursor.pop()
-        }
+        cursor.pop()
         for p in panels {
             p.orderOut(nil)
         }
@@ -426,6 +448,7 @@ public final class ColorPickerOverlayController {
     private var completion: ((PickedColor?, CaptureColorFormat) -> Void)?
     private var activeFormat: CaptureColorFormat = .hex
     private var views: [ColorPickerLoupeView] = []
+    private var cursor = OverlayCursor()
 
     public init() {}
 
@@ -478,9 +501,14 @@ public final class ColorPickerOverlayController {
             }
             panels.append(panel)
         }
+        // No snapshot matched a screen: nothing to pick from.
+        guard !panels.isEmpty else {
+            finish(color: nil)
+            return
+        }
 
         NSApp.activate(ignoringOtherApps: true)
-        NSCursor.crosshair.push()
+        cursor.pushCrosshair()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -529,9 +557,7 @@ public final class ColorPickerOverlayController {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
-        if !panels.isEmpty {
-            NSCursor.pop()
-        }
+        cursor.pop()
         for p in panels {
             p.orderOut(nil)
         }
@@ -790,6 +816,7 @@ public final class PixelRulerOverlayController {
     private var views: [PixelRulerView] = []
     private var keyMonitor: Any?
     private var onCopyDimensions: ((String) -> Void)?
+    private var cursor = OverlayCursor()
 
     public init() {}
 
@@ -829,9 +856,13 @@ public final class PixelRulerOverlayController {
             }
             panels.append(panel)
         }
+        guard !panels.isEmpty else {
+            dismiss()
+            return
+        }
 
         NSApp.activate(ignoringOtherApps: true)
-        NSCursor.crosshair.push()
+        cursor.pushCrosshair()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -854,9 +885,7 @@ public final class PixelRulerOverlayController {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
-        if !panels.isEmpty {
-            NSCursor.pop()
-        }
+        cursor.pop()
         for p in panels {
             p.orderOut(nil)
         }
