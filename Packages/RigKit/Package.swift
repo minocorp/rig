@@ -1,6 +1,44 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+/// One SwiftPM target per module folder, so crash attribution (§2.3 of the
+/// reliability design) can map code addresses back to a single module.
+let moduleNames = [
+    "WindowManager",
+    "WindowSwitcher",
+    "ScreenCapture",
+    "Clipboard",
+    "AudioControl",
+    "DisplayControl",
+    "KeepAwake",
+    "MenuBarManager",
+    "SystemMonitor",
+    "InputControl",
+    "MacOSTweaks",
+    "AppUninstaller"
+]
+
+let moduleFrameworks: [LinkerSetting] = [
+    .linkedFramework("ScreenCaptureKit"),
+    .linkedFramework("CoreAudio"),
+    .linkedFramework("AudioToolbox"),
+    .linkedFramework("AVFoundation"),
+    .linkedFramework("Vision"),
+    .linkedFramework("IOKit")
+]
+
+let moduleTargets: [Target] = moduleNames.map { name in
+    .target(
+        name: name,
+        dependencies: ["PlatformCBridge", "RigIPC", "CoreKit", "CoreUI"],
+        path: "Sources/Modules/\(name)",
+        swiftSettings: [
+            .swiftLanguageMode(.v6)
+        ],
+        linkerSettings: moduleFrameworks
+    )
+}
+
 let package = Package(
     name: "RigKit",
     platforms: [
@@ -49,20 +87,16 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // The umbrella the app imports. It holds only ModuleRegistry.swift and
+        // depends on every module target, so `import Modules` keeps working.
         .target(
             name: "Modules",
-            dependencies: ["PlatformCBridge", "RigIPC", "CoreKit", "CoreUI"],
+            dependencies: ["CoreKit"] + moduleNames.map { .target(name: $0) },
             path: "Sources/Modules",
+            exclude: moduleNames,
+            sources: ["ModuleRegistry.swift"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
-            ],
-            linkerSettings: [
-                .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("CoreAudio"),
-                .linkedFramework("AudioToolbox"),
-                .linkedFramework("AVFoundation"),
-                .linkedFramework("Vision"),
-                .linkedFramework("IOKit")
             ]
         ),
         .testTarget(
@@ -75,11 +109,11 @@ let package = Package(
         ),
         .testTarget(
             name: "ModulesTests",
-            dependencies: ["Modules"],
+            dependencies: ["Modules", "MenuBarManager"],
             path: "Tests/ModulesTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
         )
-    ]
+    ] + moduleTargets
 )

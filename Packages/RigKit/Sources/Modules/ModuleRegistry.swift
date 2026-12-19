@@ -1,4 +1,16 @@
 import CoreKit
+import WindowManager
+import WindowSwitcher
+import ScreenCapture
+import Clipboard
+import AudioControl
+import DisplayControl
+import KeepAwake
+import MenuBarManager
+import SystemMonitor
+import InputControl
+import MacOSTweaks
+import AppUninstaller
 
 @MainActor
 public enum RigModules {
