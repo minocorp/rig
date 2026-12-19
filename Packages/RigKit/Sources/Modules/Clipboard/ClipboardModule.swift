@@ -504,12 +504,13 @@ public final class ClipboardUIState {
 
 @MainActor
 public final class ClipboardModule: UtilityModule {
-    public let id = RigModuleID.clipboard
-    public let name = "Clipboard"
-    public let symbolName = "doc.on.clipboard"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter: Bool = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.clipboard,
+        name: "Clipboard",
+        symbolName: "doc.on.clipboard",
+        optionalPermissions: [.accessibility],
+        supportsControlCenter: true
+    )
 
     public enum ActionID {
         public static let togglePopup = "clipboard.togglePopup"
@@ -560,7 +561,8 @@ public final class ClipboardModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         self.moduleContext = context
         loadConfig(from: context.configStore)
 
@@ -580,7 +582,7 @@ public final class ClipboardModule: UtilityModule {
         startPollingTimer()
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         stopPollingTimer()
         removeSleepWakeObservers()
         hidePopup()
@@ -588,7 +590,8 @@ public final class ClipboardModule: UtilityModule {
         moduleContext = nil
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
         store.enforceLimit(maxHistoryCount: uiState.config.maxHistoryCount)
     }
@@ -1064,11 +1067,11 @@ public final class ClipboardModule: UtilityModule {
         return String(format: "%016llx", hash)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(ClipboardSettingsView(module: self, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "clipboard.history") {
                 ControlTile("Clipboard", status: "History", symbolName: "doc.on.clipboard", isOn: false) { [weak self] in

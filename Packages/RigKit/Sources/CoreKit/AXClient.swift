@@ -265,6 +265,12 @@ public final class AXClient: Sendable {
         }
         return hub.add(pid: pid, notifications: notifications, handler: handler)
     }
+
+    /// Cancels every observation made through this client. The runtime calls it on close;
+    /// the observer thread stays for the next generation.
+    public func cancelAllObservations() {
+        hub.withLock { $0 }?.cancelAll()
+    }
 }
 
 /// A live AX observation. Cancel it, or let the runtime that owns it close.
@@ -313,6 +319,8 @@ final class AXObserverHub: @unchecked Sendable {
     private let timeout: Float
     private let ready = DispatchSemaphore(value: 0)
     private var runLoop: CFRunLoop?
+    /// Confined to the observer thread.
+    private var live: [ObjectIdentifier: Registration] = [:]
 
     init(moduleID: String, timeout: Float) {
         self.timeout = timeout
@@ -351,9 +359,21 @@ final class AXObserverHub: @unchecked Sendable {
     func add(pid: pid_t, notifications: [String], handler: @escaping @Sendable (AXRef, String) -> Void) -> AXObservation {
         let registration = Registration(pid: pid, notifications: notifications, handler: handler)
         let box = UncheckedBox(registration)
-        onThread { [weak self] in self?.install(box.value) }
+        onThread { [weak self] in
+            self?.live[ObjectIdentifier(box.value)] = box.value
+            self?.install(box.value)
+        }
         return AXObservation { [weak self] in
             self?.onThread { self?.remove(box.value) }
+        }
+    }
+
+    func cancelAll() {
+        onThread { [weak self] in
+            guard let self else { return }
+            for registration in Array(self.live.values) {
+                self.remove(registration)
+            }
         }
     }
 
@@ -409,6 +429,7 @@ final class AXObserverHub: @unchecked Sendable {
     }
 
     private func remove(_ registration: Registration) {
+        live[ObjectIdentifier(registration)] = nil
         guard !registration.cancelled else { return }
         registration.cancelled = true
         guard let observer = registration.observer, let app = registration.app else { return }

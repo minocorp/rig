@@ -138,12 +138,14 @@ private func rigPowerSourceCallback(_ context: UnsafeMutableRawPointer?) {
 
 @MainActor
 public final class KeepAwakeModule: UtilityModule {
-    public let id = RigModuleID.keepAwake
-    public let name = "Keep Awake"
-    public let symbolName = "cup.and.saucer"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.systemHelper]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.keepAwake,
+        name: "Keep Awake",
+        symbolName: "cup.and.saucer",
+        optionalPermissions: [.systemHelper],
+        effects: [.clamshellSleep],
+        supportsControlCenter: true
+    )
 
     public let defaultHotkeys: [String: HotkeySpec] = [
         "keepAwake.toggle": HotkeySpec(
@@ -187,7 +189,8 @@ public final class KeepAwakeModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
         loadConfig(from: context.configStore)
 
@@ -204,7 +207,7 @@ public final class KeepAwakeModule: UtilityModule {
         evaluateSmartTriggers()
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         removeWorkspaceObservers()
         removePowerSourceObserver()
         stopCountdownTimer()
@@ -223,7 +226,8 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         let previousPreventDisplay = state.preventDisplaySleep
         loadConfig(from: context.configStore)
 
@@ -714,11 +718,11 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(KeepAwakeSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "keepAwake.tile") { KeepAwakeTile(module: self, state: state) }]
     }
 }

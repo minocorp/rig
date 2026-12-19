@@ -99,6 +99,8 @@ public enum SystemEffectError: Error, Sendable, Equatable, CustomStringConvertib
     /// The user maps the same key to something else; Rig leaves it alone.
     case conflictsWithUserMapping(HIDKeyMapping)
     case ownedByAnotherModule(String)
+    /// The module's descriptor does not list this kind of effect.
+    case notDeclared(SystemEffectKind)
 
     public var description: String {
         switch self {
@@ -106,6 +108,7 @@ public enum SystemEffectError: Error, Sendable, Equatable, CustomStringConvertib
         case .writeFailed(let what): return "could not change \(what)"
         case .conflictsWithUserMapping(let mapping): return "another key mapping already uses source \(mapping)"
         case .ownedByAnotherModule(let owner): return "already held by \(owner)"
+        case .notDeclared(let kind): return "\(kind.rawValue) is not declared in the module descriptor"
         }
     }
 }

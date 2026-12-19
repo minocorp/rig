@@ -220,10 +220,12 @@ private struct DragCaptureSnapshot: Sendable {
 @MainActor
 @Observable
 public final class WindowManagerModule: UtilityModule {
-    public let id = RigModuleID.windowManager
-    public let name = "Window Snapping"
-    public let symbolName = "rectangle.split.2x1"
-    public let requiredPermissions: Set<SystemPermission> = [.accessibility]
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.windowManager,
+        name: "Window Snapping",
+        symbolName: "rectangle.split.2x1",
+        requiredPermissions: [.accessibility]
+    )
 
     private static let layoutHotkeyIDs = [
         "windowManager.layout1",
@@ -264,7 +266,7 @@ public final class WindowManagerModule: UtilityModule {
         return list
     }
 
-    private let axQueue = DispatchQueue(label: "ai.minocorp.rig.window-manager.ax", qos: .userInteractive)
+    private let axQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.windowManager, "ax"), qos: .userInteractive)
     private let restoreFrames = OSAllocatedUnfairLock(initialState: [UInt32: RestoreFrameEntry]())
     private let cycleTracker = OSAllocatedUnfairLock(initialState: [UInt32: CycleTrackEntry]())
     private let dragCheckInFlight = OSAllocatedUnfairLock(initialState: false)
@@ -287,7 +289,8 @@ public final class WindowManagerModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
         loadConfig(from: context.configStore)
 
@@ -308,13 +311,14 @@ public final class WindowManagerModule: UtilityModule {
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         removeDragMonitors()
         removeTerminationObserver()
         hideSnapPreview()
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
         if config.snapOnDrag {
             installDragMonitors()
@@ -1273,7 +1277,7 @@ public final class WindowManagerModule: UtilityModule {
         previewWindow?.orderOut(nil)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(WindowManagerSettingsView(module: self, context: context))
     }
 }
@@ -1320,7 +1324,7 @@ private struct WindowManagerSettingsView: View {
                         step: 2
                     )
                     .frame(width: 140)
-                    Text("\(Int(config.gap)) pt")
+                    Text("\(Int(clamping: config.gap, in: 0...100, nanDefault: 0)) pt")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: 44, alignment: .trailing)

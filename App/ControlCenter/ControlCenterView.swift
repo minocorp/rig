@@ -84,7 +84,7 @@ struct ControlCenterView: View {
             guard let module = host.module(id: id),
                   module.supportsControlCenter,
                   host.state(for: id).isRunning else { return [] }
-            return module.makeControls(context: host.context)
+            return module.makeControls(host.context)
         }
         var rows: [[ControlCenterItem]] = []
         var pendingHalf: ControlCenterItem?

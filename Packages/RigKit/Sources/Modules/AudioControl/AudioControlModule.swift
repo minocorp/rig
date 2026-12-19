@@ -905,12 +905,13 @@ private final class AudioStatusBarTarget: NSObject {
 
 @MainActor
 public final class AudioControlModule: UtilityModule {
-    public let id = RigModuleID.audioControl
-    public let name = "Audio"
-    public let symbolName = "speaker.wave.2"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.audioCapture]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.audioControl,
+        name: "Audio",
+        symbolName: "speaker.wave.2",
+        optionalPermissions: [.audioCapture],
+        supportsControlCenter: true
+    )
 
     public let defaultHotkeys: [String: HotkeySpec] = [
         "audioControl.toggleMicMute": HotkeySpec(
@@ -950,7 +951,8 @@ public final class AudioControlModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
         loadConfig(from: context.configStore)
 
@@ -971,7 +973,7 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         processRefreshTimer?.invalidate()
         processRefreshTimer = nil
 
@@ -990,7 +992,8 @@ public final class AudioControlModule: UtilityModule {
         moduleContext?.hotkeyRegistry.unbindCarbonAction(id: "audioControl.toggleMicMute")
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
         syncMicMenuBarItem()
         enforceBluetoothMicLockIfNeeded(showHUD: false)
@@ -1419,11 +1422,11 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(AudioControlSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "audio.microphone") {
                 AudioMicrophoneTile(module: self, state: state)

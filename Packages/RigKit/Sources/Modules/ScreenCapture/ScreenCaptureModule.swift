@@ -71,12 +71,14 @@ public final class ScreenCaptureState {
 
 @MainActor
 public final class ScreenCaptureModule: UtilityModule {
-    public let id = RigModuleID.screenCapture
-    public let name = "Screen Capture"
-    public let symbolName = "camera.viewfinder"
-    public let requiredPermissions: Set<SystemPermission> = [.screenRecording]
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter: Bool = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.screenCapture,
+        name: "Screen Capture",
+        symbolName: "camera.viewfinder",
+        requiredPermissions: [.screenRecording],
+        optionalPermissions: [.accessibility],
+        supportsControlCenter: true
+    )
 
     public enum ActionID {
         public static let area = "screenCapture.area"
@@ -130,7 +132,8 @@ public final class ScreenCaptureModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         self.moduleContext = context
         loadConfig(from: context.configStore)
 
@@ -157,7 +160,7 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         areaSelector.cancel()
         colorPicker.cancel()
         pixelRuler.dismiss()
@@ -177,7 +180,8 @@ public final class ScreenCaptureModule: UtilityModule {
         moduleContext = nil
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
     }
 
@@ -762,11 +766,11 @@ public final class ScreenCaptureModule: UtilityModule {
         return data as Data
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(ScreenCaptureSettingsView(module: self, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "screenCapture.actions", width: .full) {
                 ScreenCaptureControlCard(module: self)

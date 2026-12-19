@@ -1,117 +1,350 @@
+import AppKit
 import Foundation
 import Observation
 import ServiceManagement
 
+/// Pauses the InputRouter and Carbon hotkeys, for recording a shortcut (K6). It ends when
+/// `end()` is called, when `window` closes, or after the timeout, whichever comes first.
+@MainActor
+public final class InputSuspension {
+    private var onEnd: (() -> Void)?
+    private var observer: NSObjectProtocol?
+    private var timeoutTask: Task<Void, Never>?
+
+    init(window: NSWindow?, timeout: Duration, onEnd: @escaping () -> Void) {
+        self.onEnd = onEnd
+        if let window {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                // rig-allow: assume-isolated observer registered with queue: .main
+                MainActor.assumeIsolated { self?.end() }
+            }
+        }
+        timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.end()
+        }
+    }
+
+    public var isActive: Bool { onEnd != nil }
+
+    public func end() {
+        guard let onEnd else { return }
+        self.onEnd = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
+        onEnd()
+    }
+}
+
+/// Runs the modules (§3.3): one serialized reconcile per module, start and stop timeouts,
+/// automatic retries, recovery state from the supervisor, and the boot order that
+/// reconciles persistent effects before any module starts.
 @MainActor
 @Observable
 public final class ModuleHost {
+    /// Start and stop limits and the retry schedule (§3.3). Tests shorten them.
+    public struct Timing: Sendable {
+        public var start: Duration = .seconds(10)
+        public var stop: Duration = .seconds(10)
+        public var quit: Duration = .seconds(5)
+        public var retryDelays: [TimeInterval] = [5, 30, 300]
+
+        public static let standard = Timing()
+    }
+
+    public let timing: Timing
+
     public let configStore: ConfigStore
     public let permissionCenter: PermissionCenter
     public let carbonEngine: CarbonHotkeyEngine
     public let hotkeyRegistry: HotkeyRegistry
-    public let eventTap: EventTapEngine
     public let helperManager: PrivilegedHelperManager
-    public let circuitBreaker: CircuitBreaker
-    public private(set) var context: ModuleContext!
+    public let inputRouter: InputRouter
+    public let systemEffects: SystemEffects
+    public let context: ModuleSettingsContext
 
     public private(set) var modules: [any UtilityModule] = []
     public private(set) var states: [String: ModuleState] = [:]
-    public private(set) var lastTapWarning: String?
+    public private(set) var laneStates: [InputLane: LaneState] = [:]
+    public private(set) var recoveryState: RecoveryState = .none
+    public private(set) var launchAtLoginError: String?
+    public private(set) var lastHang: HangEvent?
+    public private(set) var isInputSuspended = false
 
-    private var stabilityTasks: [String: Task<Void, Never>] = [:]
-    private var activeReconciles: Set<String> = []
-    private var pendingReconciles: Set<String> = []
+    @ObservationIgnored private let recovery: any RecoveryStateProvider
+    @ObservationIgnored private var slots: [String: ModuleSlot] = [:]
+    @ObservationIgnored private var axClients: [String: AXClient] = [:]
+    @ObservationIgnored private let sleepMonitor: SleepMonitor
+    @ObservationIgnored private var suspensions: Set<ObjectIdentifier> = []
+    @ObservationIgnored private var watchdog: MainThreadWatchdog?
+    @ObservationIgnored private var hasBooted = false
+    @ObservationIgnored private var isShuttingDown = false
 
-    public init(modules: [any UtilityModule]) {
-        self.configStore = ConfigStore()
-        self.permissionCenter = PermissionCenter()
-        self.carbonEngine = CarbonHotkeyEngine()
-        self.hotkeyRegistry = HotkeyRegistry(configStore: configStore, carbonEngine: carbonEngine)
-        self.eventTap = EventTapEngine()
-        self.helperManager = PrivilegedHelperManager()
-        self.circuitBreaker = CircuitBreaker(baseDirectory: configStore.configFileURL.deletingLastPathComponent())
-        self.modules = modules
-        self.context = ModuleContext(
+    @MainActor
+    private final class ModuleSlot {
+        var runtime: ModuleRuntime?
+        var generation: UInt64 = 0
+        var isReconciling = false
+        var pending = false
+        var userRequested = false
+        var retryDue = false
+        var retryAttempt = 0
+        var retryTask: Task<Void, Never>?
+        var lastMissing: Set<SystemPermission> = []
+
+        func cancelRetry() {
+            retryTask?.cancel()
+            retryTask = nil
+            retryDue = false
+        }
+    }
+
+    public convenience init(
+        modules: [any UtilityModule],
+        recovery: any RecoveryStateProvider = NoRecoveryStateProvider(),
+        systemEffects: SystemEffects = SystemEffects(),
+        inputRouter: InputRouter = InputRouter()
+    ) {
+        self.init(
+            modules: modules,
+            configStore: ConfigStore(),
+            recovery: recovery,
+            systemEffects: systemEffects,
+            inputRouter: inputRouter,
+            timing: .standard,
+            sleepMonitor: .shared
+        )
+    }
+
+    init(
+        modules: [any UtilityModule],
+        configStore: ConfigStore,
+        recovery: any RecoveryStateProvider,
+        systemEffects: SystemEffects,
+        inputRouter: InputRouter,
+        timing: Timing,
+        sleepMonitor: SleepMonitor
+    ) {
+        let permissionCenter = PermissionCenter()
+        let carbonEngine = CarbonHotkeyEngine()
+        let hotkeyRegistry = HotkeyRegistry(configStore: configStore, carbonEngine: carbonEngine)
+        let helperManager = PrivilegedHelperManager()
+        self.configStore = configStore
+        self.permissionCenter = permissionCenter
+        self.carbonEngine = carbonEngine
+        self.hotkeyRegistry = hotkeyRegistry
+        self.helperManager = helperManager
+        self.inputRouter = inputRouter
+        self.systemEffects = systemEffects
+        self.recovery = recovery
+        self.timing = timing
+        self.sleepMonitor = sleepMonitor
+        self.context = ModuleSettingsContext(
             configStore: configStore,
             permissionCenter: permissionCenter,
             hotkeyRegistry: hotkeyRegistry,
-            eventTap: eventTap,
-            helperManager: helperManager,
-            host: self
+            helperManager: helperManager
         )
+        self.modules = modules
+        context.host = self
 
-        for mod in modules {
-            states[mod.id] = .stopped
-            configStore.registerDefaultHotkeys(mod.defaultHotkeys)
-            hotkeyRegistry.registerDescriptors(mod.hotkeyDescriptors)
+        for module in modules {
+            states[module.id] = .off
+            slots[module.id] = ModuleSlot()
+            axClients[module.id] = AXClient(moduleID: module.id)
+            configStore.registerDefaultHotkeys(module.defaultHotkeys)
+            hotkeyRegistry.registerDescriptors(module.hotkeyDescriptors)
         }
+        laneStates = inputRouter.laneStates
 
         permissionCenter.onAccessibilityRevoked = { [weak self] in
-            self?.handleAccessibilityRevoked()
+            self?.permissionsChanged()
         }
         permissionCenter.onPermissionsChanged = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.helperManager.refreshStatus()
-                await self?.reconcileAll()
-            }
+            self?.permissionsChanged()
         }
         configStore.onConfigChanged = { [weak self] changedModuleID in
             Task { @MainActor [weak self] in
-                await self?.notifyConfigReload(changedModuleID: changedModuleID)
+                await self?.configChanged(changedModuleID)
             }
         }
-        eventTap.onTapFailure = { [weak self] message in
+        inputRouter.setEventHandler { [weak self] event in
             Task { @MainActor [weak self] in
-                self?.lastTapWarning = message
-                self?.permissionCenter.refresh()
+                self?.handleRouterEvent(event)
             }
         }
     }
 
+    // MARK: Boot and quit
+
+    /// The launch order (§2, §5.2): config, recovery state, effect reconcile, then modules.
     public func boot() async {
+        guard !hasBooted else { return }
+        hasBooted = true
         await configStore.load()
+        await Self.removeLegacySentinels([
+            configStore.configFileURL.deletingLastPathComponent(),
+            ConfigStore.defaultConfigDirectory(),
+        ])
+        recoveryState = await recovery.loadRecoveryState()
+        if case .off(let reason) = recoveryState.autoRecovery {
+            RigLog.host.info("automatic recovery is off: \(reason, privacy: .public)")
+        }
+
         permissionCenter.refresh()
         helperManager.refreshStatus()
+        await migrateLegacyEffects()
+        let starting = Set(modules.map(\.id).filter { willStart($0) })
+        let reports = await systemEffects.reconcileAtBoot { starting.contains($0) }
+        for report in reports where !report.succeeded {
+            RigLog.effects.error("could not undo \(report.effect.description, privacy: .public) left by \(report.owner, privacy: .public)")
+        }
+
+        KeyboardLayoutCache.shared.startObserving()
         permissionCenter.startMonitoring()
+        updateInputPermission()
+        startWatchdog()
         await reconcileAll()
     }
 
+    /// Quitting (§3.3): every module stops in parallel within 5 s in total; past that,
+    /// runtimes are closed without waiting and persistent effects are undone directly, so
+    /// quitting (and Sparkle's relaunch) is never blocked by one module (K8).
     public func shutdown() async {
+        guard !isShuttingDown else { return }
+        isShuttingDown = true
         permissionCenter.stopMonitoring()
-        for task in stabilityTasks.values {
-            task.cancel()
+        for slot in slots.values {
+            slot.cancelRetry()
         }
-        stabilityTasks.removeAll()
-
-        eventTap.stopAll()
+        let running = modules.filter { slots[$0.id]?.runtime != nil }
+        do {
+            try await withTimeout(timing.quit) { [weak self] in
+                await withTaskGroup(of: Void.self) { group in
+                    for module in running {
+                        group.addTask { await self?.stopForQuit(module) }
+                    }
+                }
+            }
+        } catch {
+            RigLog.host.error("modules did not stop within \(self.timing.quit); quitting anyway")
+        }
+        for (id, slot) in slots {
+            if let runtime = slot.runtime {
+                RigLog.host.error("\(id, privacy: .public) still running at quit; closing its runtime")
+                slot.runtime = nil
+                runtime.closeResources()
+            }
+        }
+        inputRouter.shutdown()
         carbonEngine.shutdown()
-        for mod in modules where states[mod.id]?.isRunning == true {
-            await mod.stop()
-            states[mod.id] = .stopped
-        }
+        await systemEffects.releaseEverything()
+        watchdog?.stop()
         helperManager.invalidateConnection()
         await configStore.flush()
     }
+
+    private func stopForQuit(_ module: any UtilityModule) async {
+        guard let slot = slots[module.id] else { return }
+        _ = await stop(module, slot)
+        states[module.id] = .off
+    }
+
+    @concurrent
+    private nonisolated static func removeLegacySentinels(_ directories: [URL]) async {
+        for directory in Set(directories) {
+            let sentinels = RigPaths.standard.legacySentinels(in: directory)
+            if FileManager.default.fileExists(atPath: sentinels.path) {
+                try? FileManager.default.removeItem(at: sentinels)
+            }
+        }
+    }
+
+    /// Rig 2.2 kept effect state in UserDefaults (§13).
+    private func migrateLegacyEffects() async {
+        let defaults = UserDefaults.standard
+        let hyperKey = "rig.input.hyperkeyHIDActive"
+        let scalingKey = "rig.input.savedOriginalMouseScaling"
+        guard defaults.object(forKey: hyperKey) != nil || defaults.object(forKey: scalingKey) != nil else { return }
+        let hyperFlag = defaults.bool(forKey: hyperKey)
+        let scaling = defaults.object(forKey: scalingKey) as? Double
+        await systemEffects.migrateLegacy(hyperkeyFlagWasSet: hyperFlag, savedMouseScaling: scaling, owner: RigModuleID.input)
+        defaults.removeObject(forKey: hyperKey)
+        defaults.removeObject(forKey: scalingKey)
+    }
+
+    private func startWatchdog() {
+        let log = DiagnosticsLog(url: RigPaths.standard.hangLog)
+        let watchdog = MainThreadWatchdog { [weak self] event in
+            log.append(event)
+            Task { @MainActor [weak self] in self?.lastHang = event }
+        }
+        watchdog.start()
+        self.watchdog = watchdog
+    }
+
+    // MARK: Queries
 
     public func module(id: String) -> (any UtilityModule)? {
         modules.first { $0.id == id }
     }
 
     public func state(for id: String) -> ModuleState {
-        states[id] ?? .stopped
+        states[id] ?? .off
     }
+
+    /// The running runtime of a module, if any.
+    public func runtime(for id: String) -> ModuleRuntime? {
+        slots[id]?.runtime
+    }
+
+    /// Lanes that are not running although handlers want them, for a Settings warning.
+    public var troubledLanes: [(InputLane, LaneState)] {
+        InputLane.allCases.compactMap { lane in
+            switch laneStates[lane] {
+            case .blocked, .recovering:
+                return (lane, laneStates[lane] ?? .off)
+            default:
+                return nil
+            }
+        }
+    }
+
+    // MARK: User actions
 
     public func setModuleEnabled(_ id: String, enabled: Bool) async {
         configStore.setModuleEnabled(id, enabled: enabled)
-        if enabled {
-            circuitBreaker.reset(moduleID: id)
-        }
-        await reconcile(moduleID: id)
+        slots[id]?.retryAttempt = 0
+        await reconcile(id, userRequested: true)
     }
 
-    public func resetCircuitBreaker(moduleID: String) async {
-        circuitBreaker.reset(moduleID: moduleID)
-        await reconcile(moduleID: moduleID)
+    /// Try Again after a failure: starts now and restarts the retry schedule.
+    public func retry(moduleID: String) async {
+        slots[moduleID]?.retryAttempt = 0
+        await reconcile(moduleID, userRequested: true)
+    }
+
+    public func clearQuarantine(moduleID: String) async {
+        await recovery.clearQuarantine(moduleID: moduleID)
+        recoveryState = await recovery.loadRecoveryState()
+        recoveryState.quarantined[moduleID] = nil
+        await reconcile(moduleID, userRequested: true)
+    }
+
+    public func exitSafeMode() async {
+        await recovery.exitSafeMode()
+        recoveryState = await recovery.loadRecoveryState()
+        recoveryState.safeMode = false
+        await reconcileAll()
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
@@ -122,11 +355,33 @@ public final class ModuleHost {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-        } catch {}
+            launchAtLoginError = nil
+        } catch {
+            RigLog.host.error("launch at login: \(error.localizedDescription, privacy: .public)")
+            launchAtLoginError = error.localizedDescription
+        }
     }
 
-    public func suspendHotkeysForRecording(_ suspended: Bool) {
-        eventTap.setSuspended(suspended)
+    /// Pauses input handling while the user records a shortcut (K6).
+    public func suspendInput(reason: String, window: NSWindow? = nil, timeout: Duration = .seconds(30)) -> InputSuspension {
+        var key: ObjectIdentifier?
+        let suspension = InputSuspension(window: window, timeout: timeout) { [weak self] in
+            guard let self, let key else { return }
+            self.suspensions.remove(key)
+            self.applySuspension()
+        }
+        key = ObjectIdentifier(suspension)
+        suspensions.insert(ObjectIdentifier(suspension))
+        RigLog.host.info("input suspended: \(reason, privacy: .public)")
+        applySuspension()
+        return suspension
+    }
+
+    private func applySuspension() {
+        let suspended = !suspensions.isEmpty
+        guard suspended != isInputSuspended else { return }
+        isInputSuspended = suspended
+        inputRouter.setSuspended(suspended)
         if suspended {
             hotkeyRegistry.suspendForRecording()
         } else {
@@ -134,100 +389,230 @@ public final class ModuleHost {
         }
     }
 
+    // MARK: Reconcile
+
     public func reconcileAll() async {
-        for mod in modules {
-            await reconcile(moduleID: mod.id)
+        let ids = modules.map(\.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask { [weak self] in await self?.reconcile(id, userRequested: false) }
+            }
         }
     }
 
     public func reconcile(moduleID: String) async {
-        if activeReconciles.contains(moduleID) {
-            pendingReconciles.insert(moduleID)
+        await reconcile(moduleID, userRequested: false)
+    }
+
+    /// Serialized per module: a reconcile that arrives while one runs is folded into one
+    /// more pass. Different modules never wait for each other (K8).
+    private func reconcile(_ id: String, userRequested: Bool) async {
+        guard let slot = slots[id], let module = module(id: id), !isShuttingDown else { return }
+        if userRequested {
+            slot.userRequested = true
+        }
+        if slot.isReconciling {
+            slot.pending = true
             return
         }
-        activeReconciles.insert(moduleID)
-        defer {
-            activeReconciles.remove(moduleID)
-            if pendingReconciles.remove(moduleID) != nil {
-                Task { @MainActor [weak self] in
-                    await self?.reconcile(moduleID: moduleID)
-                }
-            }
-        }
+        slot.isReconciling = true
+        defer { slot.isReconciling = false }
+        repeat {
+            slot.pending = false
+            let force = slot.userRequested || slot.retryDue
+            slot.userRequested = false
+            slot.retryDue = false
+            await reconcileOnce(module, slot, force: force)
+        } while slot.pending && !isShuttingDown
+    }
 
-        guard let mod = module(id: moduleID) else { return }
-        let enabled = configStore.isModuleEnabled(moduleID)
-        let currentState = states[moduleID] ?? .stopped
+    private func willStart(_ id: String) -> Bool {
+        guard let module = module(id: id), configStore.isModuleEnabled(id) else { return false }
+        if recoveryState.safeMode || recoveryState.quarantined[id] != nil { return false }
+        return permissionCenter.missingPermissions(for: module.requiredPermissions).isEmpty
+    }
 
+    private func reconcileOnce(_ module: any UtilityModule, _ slot: ModuleSlot, force: Bool) async {
+        let id = module.id
+        let enabled = configStore.isModuleEnabled(id)
+        let missing = permissionCenter.missingPermissions(for: module.requiredPermissions)
+        slot.lastMissing = missing
+
+        let target: ModuleState?
         if !enabled {
-            stabilityTasks.removeValue(forKey: moduleID)?.cancel()
-            if currentState.isRunning {
-                await mod.stop()
+            target = .off
+        } else if let summary = recoveryState.quarantined[id] {
+            target = .quarantined(summary)
+        } else if recoveryState.safeMode {
+            target = .safeMode
+        } else if !missing.isEmpty {
+            target = .needsPermission(missing)
+        } else {
+            target = nil
+        }
+
+        if let target {
+            slot.cancelRetry()
+            if !enabled {
+                slot.retryAttempt = 0
             }
-            hotkeyRegistry.unbindAllForModule(moduleID)
-            eventTap.removeHandlers(prefix: "\(moduleID).")
-            states[moduleID] = .stopped
+            let stopped = slot.runtime == nil ? true : await stop(module, slot)
+            states[id] = stopped ? target : .failed(reason: .stopTimeout, nextRetry: nil)
+            await systemEffects.finishClaims(owner: id)
             return
         }
 
-        if circuitBreaker.isTripped(moduleID: moduleID) {
-            states[moduleID] = .circuitOpen("Disabled after repeated launch crashes")
-            return
-        }
+        if slot.runtime != nil { return }
+        if case .failed = states[id], !force { return }
+        await start(module, slot)
+    }
 
-        let missing = permissionCenter.missingPermissions(for: mod.requiredPermissions)
-        if !missing.isEmpty {
-            stabilityTasks.removeValue(forKey: moduleID)?.cancel()
-            if currentState.isRunning {
-                await mod.stop()
+    private func makeRuntime(for module: any UtilityModule, generation: UInt64) -> ModuleRuntime {
+        let descriptor = module.descriptor
+        let ax = axClients[descriptor.id] ?? AXClient(moduleID: descriptor.id)
+        return ModuleRuntime(
+            descriptor: descriptor,
+            generation: generation,
+            configStore: configStore,
+            settingsContext: context,
+            router: inputRouter,
+            hotkeyRegistry: hotkeyRegistry,
+            effects: systemEffects,
+            ax: ax,
+            helper: helperManager,
+            sleepMonitor: sleepMonitor
+        )
+    }
+
+    private func start(_ module: any UtilityModule, _ slot: ModuleSlot) async {
+        let id = module.id
+        slot.cancelRetry()
+        slot.generation += 1
+        let runtime = makeRuntime(for: module, generation: slot.generation)
+        slot.runtime = runtime
+        states[id] = .starting
+        runtime.onHealthChange = { [weak self, weak slot, weak runtime] health in
+            guard let self, let slot, let runtime, slot.runtime === runtime else { return }
+            if case .running = self.states[id] {
+                self.states[id] = .running(health)
             }
-            hotkeyRegistry.unbindAllForModule(moduleID)
-            eventTap.removeHandlers(prefix: "\(moduleID).")
-            states[moduleID] = .needsPermission(missing)
-            return
         }
 
-        if currentState.isRunning {
-            return
-        }
-
-        circuitBreaker.recordStartAttempt(moduleID: moduleID)
+        let failure: ModuleFailureReason?
         do {
-            try await mod.start(context: context)
-            states[moduleID] = .running
-            lastTapWarning = nil
-            stabilityTasks[moduleID]?.cancel()
-            let cb = circuitBreaker
-            stabilityTasks[moduleID] = Task {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else { return }
-                cb.markStable(moduleID: moduleID)
+            try await withTimeout(timing.start) {
+                try await module.start(runtime)
+            }
+            failure = nil
+        } catch is TimeoutError {
+            failure = .startTimeout
+        } catch {
+            failure = .threw(String(describing: error))
+            // Modules not yet ported clean up raw resources in willStop.
+            _ = try? await withTimeout(timing.stop) {
+                await module.willStop(runtime)
+            }
+        }
+
+        if let failure {
+            RigLog.host.error("\(id, privacy: .public) failed to start: \(failure.description, privacy: .public)")
+            if slot.runtime === runtime {
+                slot.runtime = nil
+            }
+            await runtime.close()
+            states[id] = .failed(reason: failure, nextRetry: scheduleRetry(id, slot))
+        } else if slot.runtime === runtime {
+            slot.retryAttempt = 0
+            states[id] = .running(runtime.health)
+            RigLog.host.info("\(id, privacy: .public) running (generation \(runtime.generation))")
+        }
+        await systemEffects.finishClaims(owner: id)
+    }
+
+    /// Returns false when `willStop` ran past the stop timeout. The runtime is closed either way.
+    private func stop(_ module: any UtilityModule, _ slot: ModuleSlot) async -> Bool {
+        guard let runtime = slot.runtime else { return true }
+        var finished = true
+        do {
+            try await withTimeout(timing.stop) {
+                await module.willStop(runtime)
             }
         } catch {
-            circuitBreaker.markStable(moduleID: moduleID)
-            hotkeyRegistry.unbindAllForModule(moduleID)
-            eventTap.removeHandlers(prefix: "\(moduleID).")
-            states[moduleID] = .error(error.localizedDescription)
+            finished = false
+            RigLog.host.error("\(module.id, privacy: .public) did not stop within \(self.timing.stop)")
         }
+        if slot.runtime === runtime {
+            slot.runtime = nil
+        }
+        await runtime.close()
+        return finished
     }
 
-    private func handleAccessibilityRevoked() {
-        eventTap.stopAll()
-        Task { @MainActor [weak self] in
-            await self?.reconcileAll()
+    private func scheduleRetry(_ id: String, _ slot: ModuleSlot) -> Date? {
+        guard slot.retryAttempt < timing.retryDelays.count else { return nil }
+        let delay = timing.retryDelays[slot.retryAttempt]
+        slot.retryAttempt += 1
+        slot.retryTask?.cancel()
+        slot.retryTask = Task { @MainActor [weak self, weak slot] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, let slot else { return }
+            slot.retryTask = nil
+            slot.retryDue = true
+            await self.reconcile(id, userRequested: false)
         }
+        return Date().addingTimeInterval(delay)
     }
 
-    private func notifyConfigReload(changedModuleID: String?) async {
-        if let targetID = changedModuleID {
-            if states[targetID]?.isRunning == true, let mod = module(id: targetID) {
-                await mod.reloadConfig(context: context)
+    // MARK: Events
+
+    private func configChanged(_ moduleID: String?) async {
+        guard hasBooted, !isShuttingDown else { return }
+        if let moduleID {
+            if configStore.isModuleEnabled(moduleID), let runtime = slots[moduleID]?.runtime, let module = module(id: moduleID) {
+                await module.configDidChange(runtime)
             }
+            await reconcile(moduleID, userRequested: false)
             return
         }
+        // A reload, an import or a new folder: anything may have changed (K10).
         hotkeyRegistry.rebindAllActive()
-        for mod in modules where states[mod.id]?.isRunning == true {
-            await mod.reloadConfig(context: context)
+        await reconcileAll()
+        for module in modules {
+            if let runtime = slots[module.id]?.runtime {
+                await module.configDidChange(runtime)
+            }
+        }
+    }
+
+    /// Restarts only modules whose missing required permissions changed. Event taps
+    /// recover on their own in the InputRouter (§4, K2).
+    private func permissionsChanged() {
+        guard hasBooted, !isShuttingDown else { return }
+        helperManager.refreshStatus()
+        updateInputPermission()
+        for module in modules {
+            guard let slot = slots[module.id] else { continue }
+            let missing = permissionCenter.missingPermissions(for: module.requiredPermissions)
+            if missing != slot.lastMissing {
+                let id = module.id
+                Task { @MainActor [weak self] in await self?.reconcile(id, userRequested: false) }
+            }
+        }
+    }
+
+    private func updateInputPermission() {
+        let granted = permissionCenter.accessibilityGranted || permissionCenter.accessibilityLimitedToSomeApps
+        inputRouter.setPermission(granted: granted)
+    }
+
+    private func handleRouterEvent(_ event: InputRouterEvent) {
+        switch event {
+        case .laneStateChanged(let lane, let state):
+            laneStates[lane] = state
+        case .handlerSuspended(let moduleID, let label, let reason, _):
+            slots[moduleID]?.runtime?.degrade("Input handler \(label) paused: \(reason)", key: "input.\(label)")
+        case .handlerResumed(let moduleID, let label):
+            slots[moduleID]?.runtime?.recover(key: "input.\(label)")
         }
     }
 }

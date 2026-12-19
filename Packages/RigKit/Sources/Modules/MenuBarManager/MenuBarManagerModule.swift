@@ -38,12 +38,13 @@ public final class MenuBarManagerModule: UtilityModule {
     public static let toggleActionID = "menuBar.toggle"
     public static let searchActionID = "menuBar.search"
 
-    public let id = RigModuleID.menuBar
-    public let name = "Menu Bar"
-    public let symbolName = "menubar.rectangle"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.menuBar,
+        name: "Menu Bar",
+        symbolName: "menubar.rectangle",
+        optionalPermissions: [.accessibility],
+        supportsControlCenter: true
+    )
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -117,7 +118,8 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         self.context = context
         loadSettings(from: context.configStore)
         state.hidingMethod = hidingMethod
@@ -180,7 +182,7 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         startupRestoreTask?.cancel()
         startupRestoreTask = nil
         hoverDwellTask?.cancel()
@@ -210,7 +212,8 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         self.context = context
         let previousAutoCollapse = autoCollapseSeconds
         let previousHover = hoverRevealEnabled
@@ -773,11 +776,11 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(MenuBarSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "menuBar") {
             MenuBarControlTile(module: self, state: state)
         }]
@@ -811,7 +814,8 @@ private struct MenuBarSettingsView: View {
     private var configStore: ConfigStore { context.configStore }
 
     private var autoCollapse: Int {
-        Int(configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds")?.doubleValue ?? 10)
+        // M13: a hand-edited NaN or 1e30 must not trap while the settings view renders.
+        Int(clamping: configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds")?.doubleValue ?? 10, in: 0...3600, nanDefault: 10)
     }
 
     private var hoverReveal: Bool {

@@ -144,12 +144,14 @@ public final class MacOSTweaksModule: UtilityModule {
     public static let cleanLockActionID = "macosTweaks.cleanKeyboardLock"
     public static let hideOthersActionID = "macosTweaks.hideOtherApps"
 
-    public let id = RigModuleID.macosTweaks
-    public let name = "Tweaks"
-    public let symbolName = "wand.and.stars"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter: Bool = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.macosTweaks,
+        name: "Tweaks",
+        symbolName: "wand.and.stars",
+        optionalPermissions: [.accessibility],
+        inputLanes: [.keyboard, .media],
+        supportsControlCenter: true
+    )
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -194,7 +196,7 @@ public final class MacOSTweaksModule: UtilityModule {
     private nonisolated static let escUnlockHoldSeconds: Double = 1.5
 
     private let tapState = OSAllocatedUnfairLock(initialState: TweaksTapState())
-    private let axQueue = DispatchQueue(label: "ai.minocorp.rig.macos-tweaks.ax", qos: .userInitiated)
+    private let axQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.macosTweaks, "ax"), qos: .userInitiated)
 
     private var config: MacOSTweaksConfig = .defaultValue
     private weak var moduleContext: ModuleContext?
@@ -216,11 +218,15 @@ public final class MacOSTweaksModule: UtilityModule {
     private var axObservers: [pid_t: AXWindowObserverEntry] = [:]
     private var pidsWithObservedWindows: Set<pid_t> = []
     private var lastWindowCheckTasks: [pid_t: Task<Void, Never>] = [:]
+    private var runtime: ModuleRuntime?
+    private var inputRegistrations: [String: InputRegistration] = [:]
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
+        runtime = rt
         loadConfig(from: context.configStore)
         syncFrontmostAppSnapshot()
         installWorkspaceObservers()
@@ -229,7 +235,7 @@ public final class MacOSTweaksModule: UtilityModule {
         applyDesktopIconOverlay(hidden: config.hideDesktopIcons)
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         deactivateCleanLock(showHUD: false)
         cmdQHoldTask?.cancel()
         cmdQHoldTask = nil
@@ -241,9 +247,11 @@ public final class MacOSTweaksModule: UtilityModule {
             task.cancel()
         }
         lastWindowCheckTasks.removeAll()
+        runtime = nil
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
         reconcileAccessibilityFeatures(context: context)
         if config.hideDesktopIcons != isDesktopIconsHidden {
@@ -287,12 +295,12 @@ public final class MacOSTweaksModule: UtilityModule {
 
         let needCmdQ = config.cmdQGuardEnabled
         if needCmdQ {
-            context.eventTap.setKeyHandler(id: "\(id).cmdQGuard", priority: 50) { [weak self] type, keyCode, flags, event in
+            setKeyHandler("cmdQGuard", priority: 50) { [weak self] type, keyCode, flags, event in
                 guard let self else { return .passThrough }
                 return self.handleCmdQGuardEvent(type: type, keyCode: keyCode, flags: flags, event: event)
             }
         } else {
-            context.eventTap.setKeyHandler(id: "\(id).cmdQGuard", handler: nil)
+            setKeyHandler("cmdQGuard", nil)
         }
 
         let needFinder = config.finderCutMoveEnabled
@@ -300,22 +308,49 @@ public final class MacOSTweaksModule: UtilityModule {
             || config.finderDeleteToTrashEnabled
             || config.finderCopyPathEnabled
         if needFinder {
-            context.eventTap.setKeyHandler(id: "\(id).finderTweaks", priority: 60) { [weak self] type, keyCode, flags, event in
+            setKeyHandler("finderTweaks", priority: 60) { [weak self] type, keyCode, flags, event in
                 guard let self else { return .passThrough }
                 return self.handleFinderTweaksEvent(type: type, keyCode: keyCode, flags: flags, event: event)
             }
         } else {
-            context.eventTap.setKeyHandler(id: "\(id).finderTweaks", handler: nil)
+            setKeyHandler("finderTweaks", nil)
         }
 
         reconcileQuitOnLastWindowObservers()
     }
 
     private func removeEventTapHandlers() {
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cmdQGuard", handler: nil)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).finderTweaks", handler: nil)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cleanLock", handler: nil)
-        moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", handler: nil)
+        for registration in inputRegistrations.values {
+            registration.cancel()
+        }
+        inputRegistrations.removeAll()
+    }
+
+    /// Replaces (or with nil removes) one keyboard handler on the InputRouter.
+    private func setKeyHandler(_ label: String, priority: Int = 100, _ handler: KeyHandler?) {
+        inputRegistrations.removeValue(forKey: label)?.cancel()
+        guard let handler, let runtime else { return }
+        inputRegistrations[label] = runtime.input.key(label, priority: priority, onReset: { [weak self] _ in
+            self?.resetTransientInputState()
+        }, handler)
+    }
+
+    private func setMediaHandler(_ label: String, priority: Int = 100, _ handler: MediaKeyHandler?) {
+        inputRegistrations.removeValue(forKey: label)?.cancel()
+        guard let handler, let runtime else { return }
+        inputRegistrations[label] = runtime.input.media(label, priority: priority, onReset: { [weak self] _ in
+            self?.resetTransientInputState()
+        }, handler)
+    }
+
+    /// The lane was reset: a key-up may have been lost, so pending holds must not fire (§4).
+    private nonisolated func resetTransientInputState() {
+        tapState.withLock { state in
+            state.cmdQHoldActive = false
+            state.cmdQHoldSession &+= 1
+            state.escHoldActive = false
+            state.escHoldSession &+= 1
+        }
     }
 
     private func syncFrontmostAppSnapshot() {
@@ -426,7 +461,7 @@ public final class MacOSTweaksModule: UtilityModule {
         keyCode: UInt32,
         flags: CGEventFlags,
         event: CGEvent
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
@@ -581,7 +616,7 @@ public final class MacOSTweaksModule: UtilityModule {
         keyCode: UInt32,
         flags: CGEventFlags,
         event: CGEvent
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
@@ -934,11 +969,11 @@ public final class MacOSTweaksModule: UtilityModule {
             state.escHoldSession &+= 1
         }
 
-        context.eventTap.setKeyHandler(id: "\(id).cleanLock", priority: 5) { [weak self] type, keyCode, _, _ in
+        setKeyHandler("cleanLock", priority: 5) { [weak self] type, keyCode, _, _ in
             guard let self else { return .passThrough }
             return self.handleCleanLockKey(type: type, keyCode: keyCode)
         }
-        context.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", priority: 5) { [weak self] _, _, _ in
+        setMediaHandler("cleanLockMedia", priority: 5) { [weak self] _, _, _ in
             guard let self else { return .passThrough }
             let active = self.tapState.withLock { $0.cleanLockActive }
             return active ? .swallow : .passThrough
@@ -980,8 +1015,8 @@ public final class MacOSTweaksModule: UtilityModule {
             state.escHoldSession &+= 1
         }
 
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cleanLock", handler: nil)
-        moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", handler: nil)
+        setKeyHandler("cleanLock", nil)
+        setMediaHandler("cleanLockMedia", nil)
 
         if wasActive && showHUD {
             HUDController.shared.show(
@@ -992,7 +1027,7 @@ public final class MacOSTweaksModule: UtilityModule {
         }
     }
 
-    private nonisolated func handleCleanLockKey(type: CGEventType, keyCode: UInt32) -> EventTapDecision {
+    private nonisolated func handleCleanLockKey(type: CGEventType, keyCode: UInt32) -> InputDecision {
         let isActive = tapState.withLock { $0.cleanLockActive }
         guard isActive else { return .passThrough }
 
@@ -1142,11 +1177,11 @@ public final class MacOSTweaksModule: UtilityModule {
         up.post(tap: .cgSessionEventTap)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(MacOSTweaksSettingsView(context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "macosTweaks.desktop") { DesktopTile(module: self) },
             ControlCenterItem(id: "macosTweaks.utilities", width: .full) { UtilitiesCard(module: self) }

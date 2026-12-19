@@ -82,11 +82,14 @@ private struct CachedThumbnail {
 public final class WindowSwitcherModule: UtilityModule {
     public static let cycleActionID = "windowSwitcher.cycle"
 
-    public let id = RigModuleID.windowSwitcher
-    public let name = "Window Switcher"
-    public let symbolName = "rectangle.stack"
-    public let requiredPermissions: Set<SystemPermission> = [.accessibility]
-    public let optionalPermissions: Set<SystemPermission> = [.screenRecording]
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.windowSwitcher,
+        name: "Window Switcher",
+        symbolName: "rectangle.stack",
+        requiredPermissions: [.accessibility],
+        optionalPermissions: [.screenRecording],
+        inputLanes: [.keyboard]
+    )
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -106,7 +109,7 @@ public final class WindowSwitcherModule: UtilityModule {
         ]
     }
 
-    private let axQueue = DispatchQueue(label: "ai.minocorp.rig.window-switcher.ax", qos: .userInteractive)
+    private let axQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.windowSwitcher, "ax"), qos: .userInteractive)
     private let panelController = FloatingPanelController<WindowSwitcherHUDView>()
     private let tapState = OSAllocatedUnfairLock(initialState: SwitcherTapState())
 
@@ -124,10 +127,12 @@ public final class WindowSwitcherModule: UtilityModule {
     private var terminateObserver: NSObjectProtocol?
 
     private weak var moduleContext: ModuleContext?
+    private var cycleRegistration: InputRegistration?
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
         loadConfig(from: context.configStore)
         installWorkspaceObservers()
@@ -141,22 +146,26 @@ public final class WindowSwitcherModule: UtilityModule {
             stateLock.withLock { $0.cycleSpec = spec }
         }
 
-        context.eventTap.setKeyHandler(id: "\(id).cycle", priority: 20) { [weak self] type, keyCode, flags, _ in
+        cycleRegistration = rt.input.key("cycle", priority: 20, onReset: { [weak self] _ in
+            self?.resetTapState()
+        }) { [weak self] type, keyCode, flags, _ in
             guard let self else { return .passThrough }
             return self.handleTapEvent(type: type, keyCode: keyCode, flags: flags)
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         moduleContext?.hotkeyRegistry.removeTapShortcutObserver(id: Self.cycleActionID)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cycle", handler: nil)
+        cycleRegistration?.cancel()
+        cycleRegistration = nil
         removeWorkspaceObservers()
         thumbnailTask?.cancel()
         thumbnailTask = nil
         dismiss(commit: false)
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
     }
 
@@ -203,11 +212,29 @@ public final class WindowSwitcherModule: UtilityModule {
         if let obs = terminateObserver { nc.removeObserver(obs); terminateObserver = nil }
     }
 
+    /// The keyboard lane was reset and key-ups may have been lost: end any cycle in
+    /// progress so the switcher never keeps swallowing keys (W3).
+    private nonisolated func resetTapState() {
+        let wasActive = tapState.withLock { state -> Bool in
+            let was = state.isActive
+            state.isActive = false
+            state.pendingCommitOnLoad = false
+            state.pendingSteps = 0
+            state.sessionID &+= 1
+            return was
+        }
+        if wasActive {
+            Task { @MainActor [weak self] in
+                self?.dismiss(commit: false)
+            }
+        }
+    }
+
     private nonisolated func handleTapEvent(
         type: CGEventType,
         keyCode: UInt32,
         flags: CGEventFlags
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         let modMask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
         let activeMods = flags.intersection(modMask)
 
@@ -240,6 +267,25 @@ public final class WindowSwitcherModule: UtilityModule {
         }
 
         guard type == .keyDown else { return .passThrough }
+
+        // A lost flagsChanged must not leave the switcher active (W3): if the hold
+        // modifiers are no longer down at a keyDown, the user has already let go.
+        let staleSession: UInt64? = tapState.withLock { state in
+            guard state.isActive, let spec = state.cycleSpec else { return nil }
+            let holdMods = spec.cgEventFlags.subtracting(.maskShift)
+            guard !holdMods.isEmpty, !activeMods.contains(holdMods) else { return nil }
+            state.isActive = false
+            if !state.isLoaded {
+                state.pendingCommitOnLoad = true
+            }
+            return state.sessionID
+        }
+        if let sid = staleSession {
+            Task { @MainActor [weak self] in
+                self?.commitFromRelease(sessionID: sid)
+            }
+            return .passThrough
+        }
 
         enum CycleAction {
             case none
@@ -877,7 +923,7 @@ public final class WindowSwitcherModule: UtilityModule {
         return result
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(WindowSwitcherSettingsView(context: context))
     }
 }

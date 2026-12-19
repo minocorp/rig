@@ -14,6 +14,19 @@ struct GeneralPane: View {
 
     var body: some View {
         Form {
+            if let issue = store.loadIssue {
+                Section {
+                    SettingsNotice(issue.message, severity: .error, actionTitle: "Try Again") {
+                        Task { await store.reloadFromDisk() }
+                    }
+                    Button("Use Default Settings") { store.startFresh() }
+                }
+            }
+            if let error = host.launchAtLoginError {
+                Section {
+                    SettingsNotice("Open at login could not be changed: \(error)")
+                }
+            }
             Section {
                 SettingsToggle("Open at login", isOn: Binding(
                     get: { store.config.launchAtLogin },
@@ -182,7 +195,7 @@ private struct ModuleDetail: View {
             statusSection
 
             Group {
-                module.makeSettingsView(context: host.context)
+                module.makeSettingsView(host.context)
             }
             .disabled(!enabled)
 
@@ -210,21 +223,39 @@ private struct ModuleDetail: View {
                     PermissionNotice(permission, center: host.permissionCenter)
                 }
             }
-        case .circuitOpen:
+        case .failed(let reason, let nextRetry):
             Section {
-                SettingsNotice("Stopped after crashing repeatedly", severity: .error, actionTitle: "Restart") {
-                    Task { await host.resetCircuitBreaker(moduleID: module.id) }
+                SettingsNotice(Self.failureMessage(reason, nextRetry: nextRetry), severity: .error, actionTitle: "Try Again") {
+                    Task { await host.retry(moduleID: module.id) }
                 }
             }
-        case .error(let message):
+        case .quarantined(let summary):
             Section {
-                SettingsNotice(message, severity: .error, actionTitle: "Try Again") {
-                    Task { await host.reconcile(moduleID: module.id) }
+                SettingsNotice("Turned off after crashing \(summary.crashCount) times", severity: .error, actionTitle: "Turn On Again") {
+                    Task { await host.clearQuarantine(moduleID: module.id) }
                 }
             }
-        case .running, .stopped:
+        case .safeMode:
+            Section {
+                SettingsNotice("Rig started in safe mode after crashing repeatedly, so this module is off.", severity: .error, actionTitle: "Leave Safe Mode") {
+                    Task { await host.exitSafeMode() }
+                }
+            }
+        case .running(.degraded(let reason)):
+            Section {
+                SettingsNotice(reason)
+            }
+        case .running(.ok), .off, .starting:
             EmptyView()
         }
+    }
+
+    private static func failureMessage(_ reason: ModuleFailureReason, nextRetry: Date?) -> String {
+        guard let nextRetry else {
+            return "\(reason.description). Rig stopped retrying."
+        }
+        let seconds = max(1, Int(nextRetry.timeIntervalSinceNow.rounded()))
+        return "\(reason.description). Rig tries again in \(seconds) s."
     }
 }
 
@@ -304,10 +335,25 @@ private struct ShortcutRow: View {
 struct PermissionsPane: View {
     let host: ModuleHost
 
+    /// Event tap lanes that handlers want but that are not running (§4).
+    private var inputWarning: String? {
+        let lanes = host.troubledLanes
+        guard !lanes.isEmpty else { return nil }
+        let blocked = lanes.contains { _, state in
+            if case .blocked = state { return true }
+            return false
+        }
+        if blocked {
+            return "Keyboard and mouse features are paused until Rig has Accessibility access."
+        }
+        let names = lanes.map { $0.0.rawValue }.joined(separator: ", ")
+        return "Rig is restarting its \(names) event monitoring. Keyboard and mouse features resume on their own."
+    }
+
     var body: some View {
         let permissions = relevantPermissions
         Form {
-            if let warning = host.lastTapWarning {
+            if let warning = inputWarning {
                 Section {
                     SettingsNotice(warning)
                 }
@@ -413,9 +459,9 @@ private struct StateAttention {
 private extension ModuleState {
     var attention: StateAttention? {
         switch self {
-        case .needsPermission: return StateAttention(symbolName: "exclamationmark.triangle.fill", tint: .orange)
-        case .circuitOpen, .error: return StateAttention(symbolName: "xmark.octagon.fill", tint: .red)
-        case .running, .stopped: return nil
+        case .needsPermission, .running(.degraded): return StateAttention(symbolName: "exclamationmark.triangle.fill", tint: .orange)
+        case .failed, .quarantined, .safeMode: return StateAttention(symbolName: "xmark.octagon.fill", tint: .red)
+        case .running(.ok), .off, .starting: return nil
         }
     }
 }

@@ -10,6 +10,7 @@ public struct KeycapRecorder: View {
 
     @State private var isRecording = false
     @State private var monitor: Any?
+    @State private var suspension: InputSuspension?
 
     public init(spec: Binding<HotkeySpec?>, host: ModuleHost? = nil, conflictText: String? = nil) {
         self._spec = spec
@@ -45,7 +46,8 @@ public struct KeycapRecorder: View {
 
     private func startRecording() {
         isRecording = true
-        host?.suspendHotkeysForRecording(true)
+        // Ends by itself after 30 s or when the window closes, if stopRecording never runs (K6).
+        suspension = host?.suspendInput(reason: "recording a shortcut", window: NSApp.keyWindow)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == UInt16(kVK_Escape) {
                 stopRecording()
@@ -77,7 +79,8 @@ public struct KeycapRecorder: View {
         }
         if isRecording {
             isRecording = false
-            host?.suspendHotkeysForRecording(false)
         }
+        suspension?.end()
+        suspension = nil
     }
 }

@@ -7,6 +7,7 @@ import Observation
 @preconcurrency import ScreenCaptureKit
 import SwiftUI
 import UniformTypeIdentifiers
+import CoreKit
 import CoreUI
 
 public enum RecordingFormat: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -420,8 +421,8 @@ private enum RecordingEngineError: LocalizedError {
 }
 
 private final class StreamRecorderCore: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let videoQueue = DispatchQueue(label: "ai.minocorp.rig.recording.video", qos: .userInitiated)
-    let audioQueue = DispatchQueue(label: "ai.minocorp.rig.recording.audio", qos: .userInitiated)
+    let videoQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.screenCapture, "recording.video"), qos: .userInitiated)
+    let audioQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.screenCapture, "recording.audio"), qos: .userInitiated)
 
     private let outputURL: URL
     private let format: RecordingFormat
@@ -431,7 +432,7 @@ private final class StreamRecorderCore: NSObject, SCStreamOutput, SCStreamDelega
     private let includeAudio: Bool
     private let onRuntimeError: @Sendable (Error) -> Void
 
-    private let writerQueue = DispatchQueue(label: "ai.minocorp.rig.recording.writer", qos: .userInitiated)
+    private let writerQueue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.screenCapture, "recording.writer"), qos: .userInitiated)
     private var isClosed = false
     private var frameCount = 0
 

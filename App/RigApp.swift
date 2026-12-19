@@ -33,6 +33,8 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.onboardingController = onboarding
                 onboarding.show()
+            } else if self.host.configStore.loadIssue != nil {
+                self.settingsController.show()
             }
         }
     }

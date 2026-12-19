@@ -328,16 +328,20 @@ private final class EDROverlayWindow {
 
 @MainActor
 public final class DisplayControlModule: UtilityModule {
-    public let id = RigModuleID.display
-    public let name = "Displays"
-    public let symbolName = "display"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.display,
+        name: "Displays",
+        symbolName: "display",
+        optionalPermissions: [.accessibility],
+        inputLanes: [.media],
+        supportsControlCenter: true
+    )
 
     public let state = DisplayControlState()
 
     private weak var moduleContext: ModuleContext?
+    private var runtime: ModuleRuntime?
+    private var mediaKeyRegistration: InputRegistration?
     private let xpcClient = DisplayXPCClient()
     private let routingSnapshot = MediaKeyRoutingSnapshot()
     private var config = DisplayControlConfig()
@@ -363,8 +367,10 @@ public final class DisplayControlModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
+        runtime = rt
         loadConfig(from: context.configStore)
         refreshDisplays()
         reconcileMediaKeyHandler()
@@ -402,8 +408,10 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    public func stop() async {
-        moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", handler: nil)
+    public func willStop(_ rt: ModuleRuntime) async {
+        mediaKeyRegistration?.cancel()
+        mediaKeyRegistration = nil
+        runtime = nil
 
         if let o = screenObserver {
             NotificationCenter.default.removeObserver(o)
@@ -440,7 +448,8 @@ public final class DisplayControlModule: UtilityModule {
         xpcClient.invalidate()
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         loadConfig(from: context.configStore)
         syncRoutingSnapshot()
         reconcileMediaKeyHandler()
@@ -607,13 +616,15 @@ public final class DisplayControlModule: UtilityModule {
         let hasAX = context.permissionCenter.accessibilityGranted
         let wantsAny = state.interceptBrightnessKeys || state.interceptExternalVolumeKeys
 
-        guard hasAX && wantsAny else {
-            context.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", handler: nil)
-                return
+        mediaKeyRegistration?.cancel()
+        mediaKeyRegistration = nil
+        guard hasAX && wantsAny, let runtime else {
+            return
         }
 
         let snapshot = routingSnapshot
-        context.eventTap.setMediaKeyHandler(id: "\(id).mediaKeys", priority: 50) { [weak self] keyCode, isKeyDown, _ in
+        // Stateless: each key is routed on its own, so a lane reset has nothing to clear.
+        mediaKeyRegistration = runtime.input.media("mediaKeys", priority: 50, onReset: { _ in }) { [weak self] keyCode, isKeyDown, _ in
             guard keyCode == 0 || keyCode == 1 || keyCode == 2 || keyCode == 3 || keyCode == 7 else {
                 return .passThrough
             }
@@ -1016,11 +1027,11 @@ public final class DisplayControlModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(DisplayControlSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         guard !state.appleDisplays.isEmpty || !state.externalDisplays.isEmpty else { return [] }
         return [
             ControlCenterItem(id: "display", width: .full) {

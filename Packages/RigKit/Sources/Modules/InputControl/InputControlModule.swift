@@ -186,7 +186,7 @@ private final class SmoothScrollAnimator: @unchecked Sendable {
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
-    private let queue = DispatchQueue(label: "ai.minocorp.rig.input.smooth-scroll", qos: .userInteractive)
+    private let queue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.input, "smooth-scroll"), qos: .userInteractive)
     private var timer: DispatchSourceTimer?
 
     func impulse(dx: Double, dy: Double, flags: CGEventFlags) {
@@ -305,13 +305,15 @@ private final class SmoothScrollAnimator: @unchecked Sendable {
 @MainActor
 @Observable
 public final class InputControlModule: UtilityModule {
-    public let id = RigModuleID.input
-    public let name = "Keyboard & Mouse"
-    public let symbolName = "keyboard"
-    public let requiredPermissions: Set<SystemPermission> = [.accessibility]
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.input,
+        name: "Keyboard & Mouse",
+        symbolName: "keyboard",
+        requiredPermissions: [.accessibility],
+        inputLanes: [.keyboard, .pointer],
+        effects: [.hidKeyMapping, .pointerLinear]
+    )
 
-    private static let savedScalingDefaultsKey = "rig.input.savedOriginalMouseScaling"
-    private static let hyperkeyHIDActiveKey = "rig.input.hyperkeyHIDActive"
     private nonisolated static let syntheticEventTag: Int64 = SmoothScrollAnimator.syntheticTag
 
     public private(set) var availableInputSources: [KeyboardInputSourceInfo] = []
@@ -329,30 +331,38 @@ public final class InputControlModule: UtilityModule {
     private var inputSourceChangedObserver: NSObjectProtocol?
     private var enabledSourcesChangedObserver: NSObjectProtocol?
     private weak var moduleContext: ModuleContext?
+    private var runtime: ModuleRuntime?
+    private var effectTask: Task<Void, Never>?
 
     public init() {
         self.availableInputSources = Self.fetchEnabledKeyboardInputSources()
     }
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         moduleContext = context
+        runtime = rt
         refreshAvailableInputSources()
         lastReportedInputSourceID = Self.currentKeyboardInputSource()?.id
         applyConfiguration(from: context)
-        installEventTapHandlers(context: context)
+        installEventTapHandlers(rt)
         installInputSourceObservers()
+        // Hold the effects before start returns, so the boot reconcile sees them claimed.
+        await effectTask?.value
     }
 
-    public func stop() async {
-        moduleContext?.eventTap.setPointerHandler(id: "\(id).pointer", handler: nil)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).hyperkey", handler: nil)
+    public func willStop(_ rt: ModuleRuntime) async {
         smoothAnimator.stop()
         removeInputSourceObservers()
-        restoreLinearPointerIfNeeded()
-        setHyperkeyHIDMapping(enabled: false)
+        await effectTask?.value
+        effectTask = nil
+        runtime = nil
+        // The runtime removes the input handlers and releases the Caps Lock mapping and the
+        // pointer settings when it closes.
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         applyConfiguration(from: context)
     }
 
@@ -390,73 +400,75 @@ public final class InputControlModule: UtilityModule {
             }
         }
 
-        applyLinearPointer(enabled: cfg.linearPointer)
-        setHyperkeyHIDMapping(enabled: cfg.hyperkeyEnabled)
+        applyEffects(cfg)
     }
 
-    private func applyLinearPointer(enabled: Bool) {
-        let defaults = UserDefaults.standard
-        if enabled {
-            if defaults.object(forKey: Self.savedScalingDefaultsKey) == nil {
-                var current = 0.0
-                if RigGetMouseScaling(&current), current >= 0 {
-                    defaults.set(current, forKey: Self.savedScalingDefaultsKey)
-                }
-            }
-            _ = RigSetPointerLinear(true)
-        } else {
-            restoreLinearPointerIfNeeded()
+    /// Holds or releases the persistent effects through the journal (§5): only Rig's Caps
+    /// Lock pair is added or removed and the user's other mappings stay (C4), the real state
+    /// decides instead of a cached flag (C1), and pointer settings are restored only while
+    /// they are still Rig's (C9). Changes run one after another.
+    private func applyEffects(_ cfg: InputControlConfig) {
+        guard let runtime else { return }
+        let previous = effectTask
+        effectTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, runtime.isOpen else { return }
+            await self.setEffect(.hidKeyMapping(.capsLockToF18), held: cfg.hyperkeyEnabled, title: "Hyper key", runtime)
+            await self.setEffect(.pointerLinear, held: cfg.linearPointer, title: "Linear pointer", runtime)
         }
     }
 
-    private func restoreLinearPointerIfNeeded() {
-        let defaults = UserDefaults.standard
-        _ = RigSetPointerLinear(false)
-        if defaults.object(forKey: Self.savedScalingDefaultsKey) != nil {
-            let original = defaults.double(forKey: Self.savedScalingDefaultsKey)
-            if original >= 0 {
-                _ = RigSetMouseScaling(original)
-            }
-            defaults.removeObject(forKey: Self.savedScalingDefaultsKey)
-        }
-    }
-
-    private func setHyperkeyHIDMapping(enabled: Bool) {
-        let defaults = UserDefaults.standard
-        let currentlyMapped = defaults.bool(forKey: Self.hyperkeyHIDActiveKey)
-        if enabled == currentlyMapped {
+    private func setEffect(_ effect: SystemEffect, held: Bool, title: String, _ runtime: ModuleRuntime) async {
+        let key = "effect.\(effect.kind.rawValue)"
+        guard held else {
+            await runtime.effects.release(effect)
+            runtime.recover(key: key)
             return
         }
-        defaults.set(enabled, forKey: Self.hyperkeyHIDActiveKey)
-
-        let payload = enabled
-            ? #"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":30064771129,"HIDKeyboardModifierMappingDst":30064771181}]}"#
-            : #"{"UserKeyMapping":[]}"#
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-            process.arguments = ["property", "--set", payload]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            try? process.run()
-            process.waitUntilExit()
+        do {
+            try await runtime.effects.hold(effect)
+            runtime.recover(key: key)
+        } catch RuntimeError.closed {
+            return
+        } catch {
+            runtime.degrade("\(title): \(error)", key: key)
         }
     }
 
-    private func installEventTapHandlers(context: ModuleContext) {
-        context.eventTap.setPointerHandler(id: "\(id).pointer", priority: 50) { [weak self] type, event in
+    private func installEventTapHandlers(_ rt: ModuleRuntime) {
+        rt.input.pointer("pointer", priority: 50, onReset: { [weak self] _ in
+            self?.resetPointerState()
+        }) { [weak self] type, event in
             guard let self else { return .passThrough }
             return self.handlePointerEvent(type: type, event: event)
         }
 
-        context.eventTap.setKeyHandler(id: "\(id).hyperkey", priority: 30) { [weak self] type, keyCode, flags, event in
+        rt.input.key("hyperkey", priority: 30, onReset: { [weak self] _ in
+            self?.resetHyperState()
+        }) { [weak self] type, keyCode, flags, event in
             guard let self else { return .passThrough }
             return self.handleHyperkeyEvent(type: type, keyCode: keyCode, flags: flags, event: event)
         }
     }
 
-    private nonisolated func handlePointerEvent(type: CGEventType, event: CGEvent) -> EventTapDecision {
+    /// Lane reset: a button-up may have been lost (§4).
+    private nonisolated func resetPointerState() {
+        pointerState.withLock { state in
+            state.swallowedButtons.removeAll()
+            state.middleDownPoint = nil
+            state.middleGestureFired = false
+        }
+    }
+
+    /// Lane reset: Caps Lock's key-up may have been lost, so Hyper must not stay held (C6).
+    private nonisolated func resetHyperState() {
+        hyperState.withLock { state in
+            state.hyperHeld = false
+            state.usedWithOtherKey = false
+        }
+    }
+
+    private nonisolated func handlePointerEvent(type: CGEventType, event: CGEvent) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
@@ -471,7 +483,7 @@ public final class InputControlModule: UtilityModule {
         }
     }
 
-    private nonisolated func handleScrollWheel(_ event: CGEvent) -> EventTapDecision {
+    private nonisolated func handleScrollWheel(_ event: CGEvent) -> InputDecision {
         guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else {
             return .passThrough
         }
@@ -541,7 +553,7 @@ public final class InputControlModule: UtilityModule {
         return .passThrough
     }
 
-    private nonisolated func handleOtherMouse(type: CGEventType, event: CGEvent) -> EventTapDecision {
+    private nonisolated func handleOtherMouse(type: CGEventType, event: CGEvent) -> InputDecision {
         let button = event.getIntegerValueField(.mouseEventButtonNumber)
 
         if button == 3 || button == 4 {
@@ -637,7 +649,7 @@ public final class InputControlModule: UtilityModule {
         keyCode: UInt32,
         flags: CGEventFlags,
         event: CGEvent
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
@@ -895,7 +907,7 @@ public final class InputControlModule: UtilityModule {
         return String(localizedName.prefix(3)).uppercased()
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(InputControlSettingsView(module: self, context: context))
     }
 }

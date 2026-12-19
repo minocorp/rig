@@ -428,7 +428,7 @@ private final class MonitorXPCClient: @unchecked Sendable {
 }
 
 private final class LocalMetricsFallbackSampler: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "ai.minocorp.rig.monitor.local-fallback", qos: .utility)
+    private let queue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.systemMonitor, "local-fallback"), qos: .utility)
     private var previousRaw: RigRawMetrics?
     private var previousTime: TimeInterval = 0
     private var previousProcessCPUTimes: [Int32: UInt64] = [:]
@@ -548,11 +548,12 @@ private final class LocalMetricsFallbackSampler: @unchecked Sendable {
 
 @MainActor
 public final class SystemMonitorModule: UtilityModule {
-    public let id = RigModuleID.systemMonitor
-    public let name = "System Monitor"
-    public let symbolName = "gauge.with.dots.needle.33percent"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.systemMonitor,
+        name: "System Monitor",
+        symbolName: "gauge.with.dots.needle.33percent",
+        supportsControlCenter: true
+    )
 
     public let state = SystemMonitorState()
 
@@ -580,7 +581,8 @@ public final class SystemMonitorModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         loadSettings(from: context.configStore)
         installSleepObservers()
         updateStatusItemVisibility()
@@ -590,7 +592,7 @@ public final class SystemMonitorModule: UtilityModule {
         sampleOnce()
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         stopTimers()
         removeSleepObservers()
         stopWatchingCustomMetrics()
@@ -599,7 +601,8 @@ public final class SystemMonitorModule: UtilityModule {
         xpcClient.invalidate()
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         let prevInterval = pollIntervalSeconds
         let prevCustomPath = customMetricsPath
 
@@ -862,11 +865,11 @@ public final class SystemMonitorModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(SystemMonitorSettingsView(configStore: context.configStore))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "system", width: .full) {
                 SystemMonitorCard(module: self, state: state)
@@ -1299,7 +1302,7 @@ private struct SystemMonitorSettingsView: View {
             Section {
                 DisclosureGroup("Advanced") {
                     Picker("Update interval", selection: Binding(
-                        get: { Int(configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds")?.doubleValue ?? 2.0) },
+                        get: { Int(clamping: configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds")?.doubleValue ?? 2.0, in: 1...3600, nanDefault: 2) },
                         set: { configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds", value: .number(Double($0))) }
                     )) {
                         Text("1 second").tag(1)

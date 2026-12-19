@@ -452,12 +452,13 @@ public final class AppUninstallerState {
 
 @MainActor
 public final class AppUninstallerModule: UtilityModule {
-    public let id = RigModuleID.appUninstaller
-    public let name = "App Uninstaller"
-    public let symbolName = "trash"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.fullDiskAccess]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.appUninstaller,
+        name: "App Uninstaller",
+        symbolName: "trash",
+        optionalPermissions: [.fullDiskAccess],
+        supportsControlCenter: true
+    )
 
     public static let openActionID = "appUninstaller.open"
 
@@ -488,7 +489,8 @@ public final class AppUninstallerModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
+    public func start(_ rt: ModuleRuntime) async throws {
+        let context = rt.context
         self.context = context
         loadSettings(from: context.configStore)
         context.hotkeyRegistry.bindCarbonAction(id: Self.openActionID) { [weak self] in
@@ -499,7 +501,7 @@ public final class AppUninstallerModule: UtilityModule {
         }
     }
 
-    public func stop() async {
+    public func willStop(_ rt: ModuleRuntime) async {
         stopTrashWatcher()
         sizeCalculationTask?.cancel()
         sizeCalculationTask = nil
@@ -509,7 +511,8 @@ public final class AppUninstallerModule: UtilityModule {
         window = nil
     }
 
-    public func reloadConfig(context: ModuleContext) async {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        let context = rt.context
         let prevEnabled = smartDeleteEnabled
         loadSettings(from: context.configStore)
         if prevEnabled != smartDeleteEnabled {
@@ -844,11 +847,11 @@ public final class AppUninstallerModule: UtilityModule {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(AppUninstallerSettingsView(context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "appUninstaller") {
             ControlTile(
                 "Uninstaller",
