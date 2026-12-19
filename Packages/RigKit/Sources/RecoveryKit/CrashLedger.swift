@@ -201,6 +201,34 @@ public struct CrashLedger: Codable, Sendable, Equatable {
     }
 }
 
+/// The supervisor's handle on `runtime/crash-ledger.json`. A ledger that could not be
+/// written is kept in memory and served to later loads, so the relaunch stop and the
+/// quarantine and safe mode counts keep every exit even while the file cannot be written
+/// (a runtime folder that is not writable, a corrupt file that cannot be moved aside).
+/// Otherwise each crash would be judged as the first and relaunched after 2 s forever.
+public final class CrashLedgerFile {
+    public let url: URL
+    private var unsaved: CrashLedger?
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    public func load() -> CrashLedger {
+        unsaved ?? CrashLedgerStore.load(url)
+    }
+
+    public func save(_ ledger: CrashLedger) throws {
+        do {
+            try CrashLedgerStore.save(ledger, to: url)
+            unsaved = nil
+        } catch {
+            unsaved = ledger
+            throw error
+        }
+    }
+}
+
 public enum CrashLedgerStore {
     /// An empty ledger when the file is missing. An unreadable file is kept as
     /// `crash-ledger.corrupt-<time>.json` and an empty ledger is returned.

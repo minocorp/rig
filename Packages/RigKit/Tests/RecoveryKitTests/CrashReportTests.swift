@@ -60,6 +60,8 @@ struct CrashReportParserTests {
         {"processes":[{"pid":10,"name":"Safari"},{"pid":4242,"name":"Rig","reason":"per-process-limit"}],"largestProcess":"Rig"}
         """
         #expect(CrashReportParser.jetsamEventMentions(pid: 4242, in: Data(text.utf8)))
+        // Every running process is listed; only the killed ones have a reason.
+        #expect(!CrashReportParser.jetsamEventMentions(pid: 10, in: Data(text.utf8)))
         #expect(!CrashReportParser.jetsamEventMentions(pid: 11, in: Data(text.utf8)))
         #expect(!CrashReportParser.jetsamEventMentions(pid: 11, in: Data("garbage".utf8)))
     }

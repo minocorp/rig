@@ -133,16 +133,17 @@ public enum CrashReportParser {
         return report
     }
 
-    /// The pid in a JetsamEvent report's process list, if `pid` is among them.
+    /// Whether a JetsamEvent report says jetsam killed `pid`. The report lists every
+    /// process that was running (about a thousand), each with its pid; only the ones it
+    /// killed carry a `reason` (`per-process-limit`, `vm-pageshortage`, ...). A pid
+    /// that is merely listed was alive then, so a later `kill -9` must not count as jetsam.
     public static func jetsamEventMentions(pid: Int32, in data: Data) -> Bool {
         guard let split = splitHeader(data), let body = jsonObject(split.body) else { return false }
-        var candidates: [Any] = body["processes"] as? [Any] ?? []
-        if let largest = body["largestProcess"] {
-            candidates.append(largest)
-        }
-        return candidates.contains { item in
-            guard let process = item as? [String: Any] else { return false }
-            return int32(process["pid"]) == pid
+        let processes = body["processes"] as? [Any] ?? []
+        return processes.contains { item in
+            guard let process = item as? [String: Any], int32(process["pid"]) == pid,
+                  let reason = string(process["reason"]) else { return false }
+            return !reason.isEmpty
         }
     }
 

@@ -192,4 +192,39 @@ struct CrashLedgerTests {
         try Data("{}".utf8).write(to: url)
         #expect(SupervisorPolicyStore.load(url).launchAtLogin == false)
     }
+
+    @Test func theSupervisorOpensRigOnlyWhenStartedAtLogin() {
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: false, launchAtLogin: true) == .openRig)
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: false, launchAtLogin: false) == .exit)
+        #expect(SupervisorStartupAction.decide(heardFromRig: false, rigRunning: true, launchAtLogin: true) == .waitForHello)
+        // Started on demand by a hello, then Rig quit with a goodbye within the startup
+        // grace: the quit was deliberate, so launch at login must not reopen it.
+        #expect(SupervisorStartupAction.decide(heardFromRig: true, rigRunning: false, launchAtLogin: true) == .exit)
+        #expect(SupervisorStartupAction.decide(heardFromRig: true, rigRunning: true, launchAtLogin: true) == .waitForHello)
+    }
+
+    @Test func theRelaunchStopCountsExitsWhileTheLedgerCannotBeWritten() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A file where the runtime folder should be: every write fails.
+        try Data("x".utf8).write(to: directory)
+        let file = CrashLedgerFile(url: directory.appendingPathComponent("runtime/crash-ledger.json"))
+
+        var decisions: [RecoveryPolicy.Decision] = []
+        for i in 0..<5 {
+            var ledger = file.load()
+            decisions.append(RecoveryPolicy.standard.apply(crash("unknown", at: Double(i) * 30), to: &ledger))
+            #expect(throws: (any Error).self) { try file.save(ledger) }
+        }
+        #expect(decisions.map(\.recentExits) == [1, 2, 3, 4, 5])
+        #expect(decisions.last?.stoppedRelaunching == true)
+        #expect(file.load().safeMode != nil)
+
+        // Once writing works again the kept ledger goes to disk.
+        try FileManager.default.removeItem(at: directory)
+        var ledger = file.load()
+        _ = RecoveryPolicy.standard.apply(crash("unknown", at: 200), to: &ledger)
+        try file.save(ledger)
+        #expect(CrashLedgerStore.load(file.url).records.count == 6)
+    }
 }
