@@ -1259,9 +1259,8 @@ public final class AudioControlModule: UtilityModule {
 
     public func refreshActiveAudioApps() {
         let rawProcesses = CoreAudioHAL.listAudioProcesses()
-        let runningAppsByPID: [pid_t: NSRunningApplication] = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }
-        )
+        // pid -1 can appear more than once; uniqueKeysWithValues trapped here (A0).
+        let runningAppsByPID = RunningApps.byPID()
 
         var seenKeys = Set<String>()
         var list: [ActiveAudioApp] = []
@@ -1355,7 +1354,7 @@ public final class AudioControlModule: UtilityModule {
             return
         }
 
-        let activeByKey = Dictionary(uniqueKeysWithValues: state.activeApps.map { ($0.id, $0) })
+        let activeByKey = Dictionary(firstWins: state.activeApps.map { ($0.id, $0) })
 
         for (key, session) in Array(tapSessions) {
             guard let app = activeByKey[key], !app.profile.isDefault else {

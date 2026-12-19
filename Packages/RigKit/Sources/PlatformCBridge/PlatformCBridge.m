@@ -185,42 +185,6 @@ bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo) {
     return true;
 }
 
-// MARK: - Keyboard Layout Translation (UCKeyTranslate)
-
-bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen) {
-    if (!buffer || bufferLen <= 1) return false;
-    TISInputSourceRef source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
-    if (!source) return false;
-    CFDataRef layoutData = (CFDataRef)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
-    if (!layoutData) {
-        CFRelease(source);
-        return false;
-    }
-    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(layoutData);
-    UInt32 deadKeyState = 0;
-    UniChar chars[4];
-    UniCharCount actualLen = 0;
-    OSStatus status = UCKeyTranslate(
-        layout,
-        (UInt16)keyCode,
-        kUCKeyActionDisplay,
-        0,
-        LMGetKbdType(),
-        kUCKeyTranslateNoDeadKeysBit,
-        &deadKeyState,
-        4,
-        &actualLen,
-        chars
-    );
-    CFRelease(source);
-    if (status != noErr || actualLen == 0) return false;
-    NSString *str = [[NSString stringWithCharacters:chars length:actualLen] uppercaseString];
-    const char *utf8 = [str UTF8String];
-    if (!utf8 || utf8[0] == '\0') return false;
-    strlcpy(buffer, utf8, (size_t)bufferLen);
-    return true;
-}
-
 // MARK: - Mouse Acceleration
 
 #pragma clang diagnostic push

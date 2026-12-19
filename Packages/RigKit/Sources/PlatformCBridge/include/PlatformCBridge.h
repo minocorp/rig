@@ -30,10 +30,6 @@ typedef struct {
 
 bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo);
 
-// MARK: - Keyboard Layout Translation
-
-bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen);
-
 // MARK: - Mouse Acceleration (IOHID)
 
 bool RigGetMouseScaling(double *outScaling);

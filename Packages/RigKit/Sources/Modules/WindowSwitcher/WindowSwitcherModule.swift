@@ -359,10 +359,8 @@ public final class WindowSwitcherModule: UtilityModule {
         if keyCode == UInt32(kVK_Space) {
             return " "
         }
-        var buf = [CChar](repeating: 0, count: 16)
-        guard RigTranslateKeyCode(keyCode, &buf, 16) else { return nil }
-        let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        let raw = String(decoding: bytes, as: UTF8.self).lowercased()
+        // Runs on the keyboard lane thread: only the cached layout, never TIS (W2).
+        guard let raw = KeyboardLayoutCache.shared.character(for: keyCode)?.lowercased() else { return nil }
         guard let first = raw.first, first.isLetter || first.isNumber || "-_./".contains(first) else {
             return nil
         }
@@ -398,12 +396,8 @@ public final class WindowSwitcherModule: UtilityModule {
             return (app.processIdentifier, app.localizedName ?? "App")
         }
 
-        let iconsByPID: [pid_t: NSImage] = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
-                guard let icon = app.icon else { return nil }
-                return (app.processIdentifier, icon)
-            }
-        )
+        // pid -1 can appear more than once; uniqueKeysWithValues trapped here (W1).
+        let iconsByPID: [pid_t: NSImage] = RunningApps.map { $0.icon }
 
         let appMRU = appMRUTimestamps
         let winMRU = windowMRUTimestamps
@@ -866,7 +860,7 @@ public final class WindowSwitcherModule: UtilityModule {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else {
             return [:]
         }
-        let scMap = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+        let scMap = Dictionary(firstWins: content.windows.map { ($0.windowID, $0) })
         var result: [CGWindowID: CGImage] = [:]
         for wid in windowIDs {
             if Task.isCancelled { break }
