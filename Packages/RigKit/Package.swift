@@ -47,6 +47,7 @@ let package = Package(
     products: [
         .library(name: "PlatformCBridge", targets: ["PlatformCBridge"]),
         .library(name: "RigIPC", targets: ["RigIPC"]),
+        .library(name: "RecoveryKit", targets: ["RecoveryKit"]),
         .library(name: "CoreKit", targets: ["CoreKit"]),
         .library(name: "CoreUI", targets: ["CoreUI"]),
         .library(name: "Modules", targets: ["Modules"])
@@ -71,9 +72,19 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // Foundation-only code shared by CoreKit and RigSupervisor: the effects journal,
+        // runtime paths, queue labels, the crash ledger, .ips parsing, crash attribution
+        // and the recovery policy (§2.3, §2.4, §5.2).
+        .target(
+            name: "RecoveryKit",
+            path: "Sources/RecoveryKit",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .target(
             name: "CoreKit",
-            dependencies: ["PlatformCBridge", "RigIPC"],
+            dependencies: ["PlatformCBridge", "RigIPC", "RecoveryKit"],
             path: "Sources/CoreKit",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
