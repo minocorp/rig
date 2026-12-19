@@ -25,7 +25,8 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak self] in
             guard let self else { return }
             await self.host.boot()
-            if !self.host.configStore.config.hasCompletedOnboarding {
+            // A config that could not be read is not a first launch: show the banner, not onboarding.
+            if !self.host.configStore.config.hasCompletedOnboarding, self.host.configStore.loadIssue == nil {
                 let onboarding = OnboardingWindowController(host: self.host) { [weak self] in
                     self?.onboardingController = nil
                     self?.settingsController.show(.modules)

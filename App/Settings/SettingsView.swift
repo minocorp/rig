@@ -28,7 +28,7 @@ struct GeneralPane: View {
                     HStack {
                         Menu("Change") {
                             Button("Choose Folder…", action: chooseFolder)
-                            Button("Use Default Location") { store.setConfigFolder(nil) }
+                            Button("Use Default Location") { Task { await store.setConfigFolder(nil) } }
                                 .disabled(!store.isUsingCustomLocation)
                         }
                         .menuStyle(.button)
@@ -73,7 +73,7 @@ struct GeneralPane: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
-            store.setConfigFolder(url)
+            Task { await store.setConfigFolder(url) }
         }
     }
 

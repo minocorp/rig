@@ -69,6 +69,7 @@ public final class ModuleHost {
     }
 
     public func boot() async {
+        await configStore.load()
         permissionCenter.refresh()
         helperManager.refreshStatus()
         permissionCenter.startMonitoring()
@@ -89,7 +90,7 @@ public final class ModuleHost {
             states[mod.id] = .stopped
         }
         helperManager.invalidateConnection()
-        configStore.flushNow()
+        await configStore.flush()
     }
 
     public func module(id: String) -> (any UtilityModule)? {
