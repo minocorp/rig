@@ -160,18 +160,26 @@ final class BlockingWork: Sendable {
                 timeoutTask.cancel()
             }
 
+            // Joining an existing job and registering a new one happen under one lock;
+            // callers run concurrently, so a separate check-then-insert would let each
+            // of them queue its own job.
+            let job: Job
             if coalesce {
-                let joined = queued.withLock { jobs -> Bool in
-                    guard let job = jobs[label] else { return false }
-                    job.add(waiter)
-                    return true
+                let (found, isNew) = queued.withLock { jobs -> (Job, Bool) in
+                    if let existing = jobs[label] {
+                        existing.add(waiter)
+                        return (existing, false)
+                    }
+                    let fresh = Job()
+                    fresh.add(waiter)
+                    jobs[label] = fresh
+                    return (fresh, true)
                 }
-                if joined { return }
-            }
-            let job = Job()
-            job.add(waiter)
-            if coalesce {
-                queued.withLock { $0[label] = job }
+                guard isNew else { return }
+                job = found
+            } else {
+                job = Job()
+                job.add(waiter)
             }
             queue.async { [self] in
                 if coalesce {
