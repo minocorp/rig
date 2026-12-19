@@ -146,14 +146,6 @@ private struct PointerTapState: Sendable {
     var middleGestureFired: Bool = false
 }
 
-private struct HyperkeyTapState: Sendable {
-    var enabled: Bool = false
-    var tapEscape: Bool = true
-    var hyperHeld: Bool = false
-    var usedWithOtherKey: Bool = false
-    var downTimestamp: CFAbsoluteTime = 0
-}
-
 private final class SmoothScrollAnimator: @unchecked Sendable {
     static let syntheticTag: Int64 = 0x52494753
 
@@ -300,7 +292,7 @@ public final class InputControlModule: UtilityModule {
     public private(set) var availableInputSources: [KeyboardInputSourceInfo] = []
 
     private let pointerState = OSAllocatedUnfairLock(initialState: PointerTapState())
-    private let hyperState = OSAllocatedUnfairLock(initialState: HyperkeyTapState())
+    private let hyperState = OSAllocatedUnfairLock(initialState: HyperKeyMachine())
     private let smoothAnimator = SmoothScrollAnimator()
 
     private var config = InputControlConfig()
@@ -366,8 +358,7 @@ public final class InputControlModule: UtilityModule {
             state.enabled = cfg.hyperkeyEnabled
             state.tapEscape = cfg.hyperkeyTapEscape
             if !cfg.hyperkeyEnabled {
-                state.hyperHeld = false
-                state.usedWithOtherKey = false
+                state.reset()
             }
         }
 
@@ -433,10 +424,7 @@ public final class InputControlModule: UtilityModule {
 
     /// Lane reset: Caps Lock's key-up may have been lost, so Hyper must not stay held (C6).
     private nonisolated func resetHyperState() {
-        hyperState.withLock { state in
-            state.hyperHeld = false
-            state.usedWithOtherKey = false
-        }
+        hyperState.withLock { $0.reset() }
     }
 
     private nonisolated func handlePointerEvent(type: CGEventType, event: CGEvent) -> InputDecision {
@@ -625,56 +613,34 @@ public final class InputControlModule: UtilityModule {
             return .passThrough
         }
 
-        let hyperTriggerKey = UInt32(kVK_F18)
+        let kind: HyperKeyMachine.EventKind
+        switch type {
+        case .keyDown: kind = .keyDown
+        case .keyUp: kind = .keyUp
+        default: kind = .other
+        }
         let now = CFAbsoluteTimeGetCurrent()
-
-        if keyCode == hyperTriggerKey {
-            if type == .keyDown {
-                let handled = hyperState.withLock { state -> Bool in
-                    guard state.enabled else { return false }
-                    if !state.hyperHeld {
-                        state.hyperHeld = true
-                        state.usedWithOtherKey = false
-                        state.downTimestamp = now
-                    }
-                    return true
-                }
-                return handled ? .swallow : .passThrough
-            }
-
-            if type == .keyUp {
-                let outcome = hyperState.withLock { state -> (handled: Bool, sendEscape: Bool) in
-                    guard state.enabled else { return (false, false) }
-                    let shouldEsc = state.hyperHeld
-                        && !state.usedWithOtherKey
-                        && state.tapEscape
-                        && (now - state.downTimestamp) < 0.30
-                    state.hyperHeld = false
-                    state.usedWithOtherKey = false
-                    return (true, shouldEsc)
-                }
-                if outcome.sendEscape {
-                    Self.postSyntheticKey(keyCode: CGKeyCode(kVK_Escape), flags: [])
-                }
-                return outcome.handled ? .swallow : .passThrough
+        let action = hyperState.withLock { state in
+            state.handle(isTrigger: keyCode == UInt32(kVK_F18), kind: kind, now: now) {
+                // Reads the HID state; only after F18 has not been seen for a while.
+                CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_F18))
             }
         }
 
-        if type == .keyDown || type == .keyUp {
-            let isHyperHeld = hyperState.withLock { state -> Bool in
-                guard state.enabled && state.hyperHeld else { return false }
-                state.usedWithOtherKey = true
-                return true
-            }
-            if isHyperHeld {
-                let hyperFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
-                event.flags = flags.union(hyperFlags)
-            }
+        switch action {
+        case .passThrough:
+            return .passThrough
+        case .swallow:
+            return .swallow
+        case .swallowAndSendEscape:
+            Self.postSyntheticKey(keyCode: CGKeyCode(kVK_Escape), flags: [])
+            return .swallow
+        case .addHyperFlags:
+            let hyperFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+            event.flags = flags.union(hyperFlags)
+            return .passThrough
         }
-
-        return .passThrough
     }
-
 
     private nonisolated static func postSyntheticKey(keyCode: CGKeyCode, flags: CGEventFlags) {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
