@@ -209,6 +209,7 @@ public final class PermissionCenter {
     }
 
     public func relaunchApplication() {
+        QuitIntent.set(.relaunchForPermission)
         let bundleURL = Bundle.main.bundleURL
         Self.openAndTerminate(bundleURL: bundleURL)
     }

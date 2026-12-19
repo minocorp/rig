@@ -51,9 +51,21 @@ public enum JSONValue: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// The number as an Int, or nil when it is not a whole number in Int's range (K11).
     public var intValue: Int? {
-        if case .number(let n) = self { return Int(n) }
+        if case .number(let n) = self { return Int(exactly: n) }
         return nil
+    }
+
+    /// False if this value contains NaN or infinity, which JSON cannot encode: storing one
+    /// would make every later save fail (K11).
+    public var isEncodable: Bool {
+        switch self {
+        case .number(let n): return n.isFinite
+        case .array(let values): return values.allSatisfy(\.isEncodable)
+        case .object(let values): return values.values.allSatisfy(\.isEncodable)
+        case .string, .bool, .null: return true
+        }
     }
 
     public var stringValue: String? {
@@ -225,13 +237,7 @@ public enum KeyCodeTable {
         case UInt32(kVK_ANSI_Slash): return "/"
         case UInt32(kVK_ANSI_Grave): return "`"
         default:
-            var buf = [CChar](repeating: 0, count: 16)
-            if RigTranslateKeyCode(keyCode, &buf, 16) {
-                let bytes = buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-                let s = String(decoding: bytes, as: UTF8.self)
-                if !s.isEmpty { return s }
-            }
-            return "#\(keyCode)"
+            return KeyboardLayoutCache.shared.character(for: keyCode) ?? "#\(keyCode)"
         }
     }
 }
@@ -276,16 +282,18 @@ public struct RigConfig: Codable, Equatable, Sendable {
         ]
     }
 
+    /// Decodes field by field: a missing or malformed field becomes its default instead of
+    /// failing the whole file (§7). Only JSON that is not an object at all fails.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
-        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
-        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
-        self.enabledModules = try c.decodeIfPresent([String].self, forKey: .enabledModules) ?? []
-        self.pinnedControlCenterModules = try c.decodeIfPresent([String].self, forKey: .pinnedControlCenterModules)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.hasCompletedOnboarding = (try? c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding)) ?? false
+        self.launchAtLogin = (try? c.decodeIfPresent(Bool.self, forKey: .launchAtLogin)) ?? false
+        self.enabledModules = (try? c.decodeIfPresent([String].self, forKey: .enabledModules)) ?? []
+        self.pinnedControlCenterModules = (try? c.decodeIfPresent([String].self, forKey: .pinnedControlCenterModules))
             ?? Self.defaultPinnedControlCenterModules
-        self.hotkeys = try c.decodeIfPresent([String: HotkeyBinding].self, forKey: .hotkeys) ?? [:]
-        self.modules = try c.decodeIfPresent([String: [String: JSONValue]].self, forKey: .modules) ?? [:]
+        self.hotkeys = (try? c.decodeIfPresent([String: HotkeyBinding].self, forKey: .hotkeys)) ?? [:]
+        self.modules = (try? c.decodeIfPresent([String: [String: JSONValue]].self, forKey: .modules)) ?? [:]
     }
 
     private enum CodingKeys: String, CodingKey {

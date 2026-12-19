@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 import Testing
-@testable import Modules
+@testable import MenuBarManager
 
 struct MenuBarVisibilityPlanTests {
     private func item(_ bundle: String?, x: CGFloat, index: Int = 0) -> MenuBarExtraItem {

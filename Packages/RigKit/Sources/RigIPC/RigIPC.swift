@@ -199,6 +199,9 @@ public struct DisplayInputSource: Identifiable, Hashable, Sendable {
 
 @objc public protocol RigSystemHelperProtocol {
     func ping(reply: @escaping @Sendable (Bool, String) -> Void)
+    /// Since helper 2.1 this is a hold scoped to the calling connection: true holds
+    /// `pmset disablesleep 1`, false releases it, and the helper reverts to 0 as soon as no
+    /// connection holds it, including when the app crashes. Keep the connection open while holding.
     func setClamshellSleepDisabled(_ disabled: Bool, reply: @escaping @Sendable (Bool, String?) -> Void)
     func getClamshellSleepDisabled(reply: @escaping @Sendable (Bool) -> Void)
 }

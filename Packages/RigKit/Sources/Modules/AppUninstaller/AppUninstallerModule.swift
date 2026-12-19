@@ -36,6 +36,10 @@ public struct LeftoverItem: Identifiable, Hashable, Sendable {
     public let sizeBytes: UInt64
     public let isAppBundle: Bool
     public let derivedBundleID: String?
+    /// Exact matches start checked; estimated ones never do (§8).
+    public let confidence: LeftoverConfidence
+    /// Containers and support folders can hold the user's documents and data.
+    public let mayHoldUserData: Bool
 
     public init(
         url: URL,
@@ -44,7 +48,9 @@ public struct LeftoverItem: Identifiable, Hashable, Sendable {
         relativePath: String,
         sizeBytes: UInt64,
         isAppBundle: Bool = false,
-        derivedBundleID: String? = nil
+        derivedBundleID: String? = nil,
+        confidence: LeftoverConfidence = .estimated,
+        mayHoldUserData: Bool = false
     ) {
         self.url = url
         self.category = category
@@ -53,6 +59,8 @@ public struct LeftoverItem: Identifiable, Hashable, Sendable {
         self.sizeBytes = sizeBytes
         self.isAppBundle = isAppBundle
         self.derivedBundleID = derivedBundleID
+        self.confidence = confidence
+        self.mayHoldUserData = mayHoldUserData
     }
 }
 
@@ -69,7 +77,19 @@ public struct TrashOperationSummary: Sendable {
     public let failedPaths: [String]
 }
 
-private enum AppLeftoverScanner {
+struct AppUninstallerConfig: ModuleConfig {
+    var smartDeleteEnabled = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        smartDeleteEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .smartDeleteEnabled)) ?? true
+    }
+}
+
+/// File system and LaunchServices work. Everything here runs on the module's work queue.
+enum AppLeftoverScanner {
     struct ScanLocation: Sendable {
         let category: String
         let relativeDirectory: String
@@ -98,6 +118,8 @@ private enum AppLeftoverScanner {
         ScanLocation(category: "Saved State", relativeDirectory: "Library/Saved Application State", allowAppNameMatch: false)
     ]
 
+    static let userDataCategories: Set<String> = ["Application Support", "Containers", "Group Containers"]
+
     private static let genericAppNames: Set<String> = [
         "app", "application", "helper", "launcher", "updater", "installer",
         "settings", "preferences", "system", "utilities", "utility", "agent",
@@ -116,6 +138,23 @@ private enum AppLeftoverScanner {
     private static let orphanReverseDNSPrefixes: [String] = [
         "com.", "org.", "io.", "ai."
     ]
+
+    /// Folders searched for installed apps, with how deep to look (M6).
+    private static var appRoots: [(URL, Int)] {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        return [
+            (URL(fileURLWithPath: "/Applications", isDirectory: true), 4),
+            (home.appendingPathComponent("Applications", isDirectory: true), 4),
+            (URL(fileURLWithPath: "/System/Applications", isDirectory: true), 3),
+            (URL(fileURLWithPath: "/System/Library/CoreServices", isDirectory: true), 2),
+            (URL(fileURLWithPath: "/Library/Application Support", isDirectory: true), 3)
+        ]
+    }
+
+    /// Where LaunchServices knows an app with this bundle ID, on any volume.
+    static func installedAppURLs(_ bundleID: String) -> [URL] {
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+    }
 
     static func readAppMetadata(at appURL: URL, computeSize: Bool) -> InstalledAppItem {
         let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
@@ -181,16 +220,35 @@ private enum AppLeftoverScanner {
         return apps
     }
 
-    static func scanLeftovers(appName: String, bundleIdentifier: String?, appURL: URL? = nil) -> [LeftoverItem] {
+    /// Leftovers of one app (M4). Exact bundle-ID names are `.exact`; prefix and name
+    /// matches are `.estimated`; an entry whose longer ID belongs to another installed app
+    /// (`com.jetbrains.intellij.ce` when removing `com.jetbrains.intellij`) is left out.
+    /// If another copy of the same app is installed, nothing is exact: the files are shared.
+    static func scanLeftovers(
+        appName: String,
+        bundleIdentifier: String?,
+        appURL: URL? = nil,
+        installedApps: (String) -> [URL] = installedAppURLs
+    ) -> [LeftoverItem] {
         let fm = FileManager.default
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        let normalizedBundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let bid = normalizedBundleID {
+        if let bid = bundleID?.lowercased() {
             if bid.hasPrefix("com.apple.") || bid == RigXPCServiceName.appBundleID.lowercased() {
                 return []
             }
         }
+
+        var lookups: [String: Bool] = [:]
+        func isInstalledElsewhere(_ id: String) -> Bool {
+            let key = id.lowercased()
+            if let known = lookups[key] { return known }
+            let found = !LeftoverMatcher.otherInstalls(installedApps(id), excluding: appURL).isEmpty
+            lookups[key] = found
+            return found
+        }
+        let sharedWithAnotherCopy = bundleID.map(isInstalledElsewhere) ?? false
 
         let cleanAppName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerAppName = cleanAppName.lowercased()
@@ -221,70 +279,101 @@ private enum AppLeftoverScanner {
                     continue
                 }
 
-                var matched = false
-
-                if let bid = normalizedBundleID, bid.count >= 4 {
-                    if matchesBundleID(entryNameLower: lowerEntry, bundleIDLower: bid, category: loc.category) {
-                        matched = true
+                var confidence: LeftoverConfidence?
+                if let bid = bundleID {
+                    confidence = LeftoverMatcher.match(
+                        entryName: entryName,
+                        bundleID: bid,
+                        isGroupContainers: loc.category == "Group Containers"
+                    )
+                    if confidence == .estimated,
+                       LeftoverMatcher.siblingCandidates(entryName: entryName, bundleID: bid).contains(where: isInstalledElsewhere) {
+                        // Belongs to a sibling app that is still installed.
+                        continue
                     }
                 }
 
-                if !matched && loc.allowAppNameMatch {
-                    if allowNameMatch && matchesAppName(entryNameLower: lowerEntry, appNameLower: lowerAppName) {
-                        matched = true
-                    } else if allowStemMatch, let stem = lowerStem, matchesAppName(entryNameLower: lowerEntry, appNameLower: stem) {
-                        matched = true
+                if confidence == nil && loc.allowAppNameMatch {
+                    if allowNameMatch && LeftoverMatcher.matchesAppName(entryName: entryName, appName: cleanAppName) {
+                        confidence = .estimated
+                    } else if allowStemMatch, let stem = fileStem, LeftoverMatcher.matchesAppName(entryName: entryName, appName: stem) {
+                        confidence = .estimated
                     }
                 }
 
-                if matched {
-                    let std = entry.standardizedFileURL
-                    guard seen.insert(std.path).inserted else { continue }
-                    let size = directorySizeBytes(at: std)
-                    results.append(LeftoverItem(
-                        url: std,
-                        category: loc.category,
-                        displayName: entryName,
-                        relativePath: "~/\(loc.relativeDirectory)/\(entryName)",
-                        sizeBytes: size,
-                        isAppBundle: false,
-                        derivedBundleID: normalizedBundleID
-                    ))
+                guard var match = confidence else { continue }
+                if sharedWithAnotherCopy {
+                    match = .estimated
                 }
+                let std = entry.standardizedFileURL
+                guard seen.insert(std.path).inserted else { continue }
+                let size = directorySizeBytes(at: std)
+                results.append(LeftoverItem(
+                    url: std,
+                    category: loc.category,
+                    displayName: entryName,
+                    relativePath: "~/\(loc.relativeDirectory)/\(entryName)",
+                    sizeBytes: size,
+                    isAppBundle: false,
+                    derivedBundleID: bundleID?.lowercased(),
+                    confidence: match,
+                    mayHoldUserData: userDataCategories.contains(loc.category)
+                ))
             }
         }
 
-        results.sort { $0.sizeBytes > $1.sizeBytes }
+        results.sort { lhs, rhs in
+            if lhs.confidence != rhs.confidence { return lhs.confidence == .exact }
+            return lhs.sizeBytes > rhs.sizeBytes
+        }
         return results
     }
 
-    static func scanOrphanedLeftovers(runningBundleIDs: Set<String>) -> [LeftoverItem] {
+    /// Bundle IDs of apps found in the usual folders and their subfolders (Setapp,
+    /// vendor folders, Utilities), without descending into app bundles (M6).
+    static func installedBundleIDs() -> Set<String> {
+        let fm = FileManager.default
+        var ids = Set<String>()
+        for (root, maxDepth) in appRoots {
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) else { continue }
+            while let url = enumerator.nextObject() as? URL {
+                if url.pathExtension.lowercased() == "app" {
+                    if let bid = readAppMetadata(at: url, computeSize: false).bundleIdentifier?.lowercased(), !bid.isEmpty {
+                        ids.insert(bid)
+                    }
+                    enumerator.skipDescendants()
+                } else if enumerator.level >= maxDepth {
+                    enumerator.skipDescendants()
+                }
+            }
+        }
+        return ids
+    }
+
+    /// Entries in ~/Library whose app Rig cannot find anywhere (M6): not running, not in
+    /// any app folder or subfolder, and unknown to LaunchServices, which also knows apps
+    /// on other volumes and in Downloads. Every result is a guess and starts unchecked.
+    static func scanOrphanedLeftovers(
+        runningBundleIDs: Set<String>,
+        installedApps: (String) -> [URL] = installedAppURLs
+    ) -> [LeftoverItem] {
         let fm = FileManager.default
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
 
         var installedBundleIDs = Set(runningBundleIDs.map { $0.lowercased() })
-        let appRoots = [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/Applications/Utilities", isDirectory: true),
-            home.appendingPathComponent("Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true),
-            URL(fileURLWithPath: "/System/Library/CoreServices", isDirectory: true)
-        ]
+        installedBundleIDs.formUnion(Self.installedBundleIDs())
 
-        for root in appRoots {
-            guard let entries = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for entry in entries where entry.pathExtension.lowercased() == "app" {
-                let meta = readAppMetadata(at: entry, computeSize: false)
-                if let bid = meta.bundleIdentifier?.lowercased(), !bid.isEmpty {
-                    installedBundleIDs.insert(bid)
-                }
-            }
+        var lookups: [String: Bool] = [:]
+        func knownToLaunchServices(_ id: String) -> Bool {
+            let key = id.lowercased()
+            if let known = lookups[key] { return known }
+            let found = !LeftoverMatcher.otherInstalls(installedApps(id), excluding: nil).isEmpty
+            lookups[key] = found
+            return found
         }
 
         var seen = Set<String>()
@@ -305,11 +394,17 @@ private enum AppLeftoverScanner {
                 guard orphanReverseDNSPrefixes.contains(where: { lower.hasPrefix($0) }) else { continue }
                 guard !protectedReverseDNSPrefixes.contains(where: { lower.hasPrefix($0) }) else { continue }
 
-                let candidateID = stripKnownSuffixes(lower)
+                let candidateID = stripKnownSuffixes(entryName)
                 let segments = candidateID.split(separator: ".")
                 guard segments.count >= 3 else { continue }
 
-                if isOwnedByInstalledApp(candidateID: candidateID, installedBundleIDs: installedBundleIDs) {
+                if isOwnedByInstalledApp(candidateID: candidateID.lowercased(), installedBundleIDs: installedBundleIDs) {
+                    continue
+                }
+                // The ID itself, or any shorter ID it extends (com.foo.app for
+                // com.foo.app.helper), belonging to an app LaunchServices knows.
+                let prefixes = (3...segments.count).map { segments.prefix($0).joined(separator: ".") }
+                if prefixes.contains(where: knownToLaunchServices) {
                     continue
                 }
 
@@ -323,7 +418,9 @@ private enum AppLeftoverScanner {
                     relativePath: "~/\(loc.relativeDirectory)/\(entryName)",
                     sizeBytes: size,
                     isAppBundle: false,
-                    derivedBundleID: candidateID
+                    derivedBundleID: candidateID.lowercased(),
+                    confidence: .estimated,
+                    mayHoldUserData: userDataCategories.contains(loc.category)
                 ))
             }
         }
@@ -343,7 +440,7 @@ private enum AppLeftoverScanner {
             do {
                 try fm.trashItem(at: item.url, resultingItemURL: nil)
                 trashedCount += 1
-                freedBytes += item.sizeBytes
+                freedBytes &+= item.sizeBytes
             } catch {
                 failedPaths.append(item.relativePath)
             }
@@ -358,7 +455,7 @@ private enum AppLeftoverScanner {
 
         if !isDir.boolValue {
             let vals = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
-            return UInt64(vals?.totalFileAllocatedSize ?? vals?.fileSize ?? 0)
+            return UInt64(clamping: vals?.totalFileAllocatedSize ?? vals?.fileSize ?? 0)
         }
 
         guard let deepEnum = fm.enumerator(
@@ -370,41 +467,47 @@ private enum AppLeftoverScanner {
         }
 
         var total: UInt64 = 0
-        for case let fileURL as URL in deepEnum {
+        while let fileURL = deepEnum.nextObject() as? URL {
             guard let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]),
                   vals.isRegularFile == true else { continue }
-            total += UInt64(vals.totalFileAllocatedSize ?? vals.fileSize ?? 0)
+            total &+= UInt64(clamping: vals.totalFileAllocatedSize ?? vals.fileSize ?? 0)
         }
         return total
     }
 
-    private static func matchesBundleID(entryNameLower: String, bundleIDLower: String, category: String) -> Bool {
-        if entryNameLower == bundleIDLower { return true }
-        if entryNameLower == "\(bundleIDLower).plist" { return true }
-        if entryNameLower == "\(bundleIDLower).savedstate" { return true }
-        if entryNameLower == "\(bundleIDLower).binarycookies" { return true }
-        if entryNameLower.hasPrefix("\(bundleIDLower).") { return true }
-        if entryNameLower.hasPrefix("\(bundleIDLower)-") { return true }
-        if entryNameLower.hasPrefix("\(bundleIDLower)_") { return true }
-        if category == "Group Containers" {
-            if entryNameLower.hasSuffix(".\(bundleIDLower)") || entryNameLower.contains(".\(bundleIDLower).") {
-                return true
-            }
+    /// Names of the apps in the Trash, or nil when the Trash cannot be read (usually no
+    /// Full Disk Access).
+    static func trashedAppNames(in trashURL: URL) -> Set<String>? {
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: trashURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
         }
-        return false
+        return Set(contents.filter { $0.pathExtension.lowercased() == "app" }.map { $0.lastPathComponent })
     }
 
-    private static func matchesAppName(entryNameLower: String, appNameLower: String) -> Bool {
-        if entryNameLower == appNameLower { return true }
-        if entryNameLower == "\(appNameLower).plist" { return true }
-        return false
+    /// What Smart Delete would offer for an app that just landed in the Trash, or nil when
+    /// it must stay quiet (M5).
+    static func smartDeleteSession(forTrashedApp trashedAppURL: URL) -> SmartDeleteSession? {
+        let meta = readAppMetadata(at: trashedAppURL, computeSize: false)
+        guard let bundleID = meta.bundleIdentifier else { return nil }
+        let others = LeftoverMatcher.otherInstalls(installedAppURLs(bundleID), excluding: trashedAppURL)
+        guard others.isEmpty else { return nil }
+        let leftovers = scanLeftovers(appName: meta.name, bundleIdentifier: bundleID, appURL: trashedAppURL)
+        guard SmartDeletePolicy.shouldOffer(bundleID: bundleID, otherInstalls: others, leftoverCount: leftovers.count) else {
+            return nil
+        }
+        return SmartDeleteSession(appName: meta.name, appPath: trashedAppURL.path, leftovers: leftovers)
     }
 
-    private static func stripKnownSuffixes(_ lower: String) -> String {
+    /// Strips file suffixes and helper suffixes, keeping the original case.
+    private static func stripKnownSuffixes(_ name: String) -> String {
         let suffixes = [".plist", ".savedstate", ".binarycookies", ".lssfile", ".helper", ".shipit", ".updater", ".agent"]
-        var s = lower
-        for suffix in suffixes where s.hasSuffix(suffix) {
-            s = String(s.dropLast(suffix.count))
+        var s = name
+        for suffix in suffixes where s.lowercased().hasSuffix(suffix) {
+            s.removeLast(suffix.count)
         }
         return s
     }
@@ -452,12 +555,13 @@ public final class AppUninstallerState {
 
 @MainActor
 public final class AppUninstallerModule: UtilityModule {
-    public let id = RigModuleID.appUninstaller
-    public let name = "App Uninstaller"
-    public let symbolName = "trash"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.fullDiskAccess]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.appUninstaller,
+        name: "App Uninstaller",
+        symbolName: "trash",
+        optionalPermissions: [.fullDiskAccess],
+        supportsControlCenter: true
+    )
 
     public static let openActionID = "appUninstaller.open"
 
@@ -474,46 +578,39 @@ public final class AppUninstallerModule: UtilityModule {
 
     public let state = AppUninstallerState()
 
-    private var smartDeleteEnabled: Bool = true
-    private var trashDirSource: DispatchSourceFileSystemObject?
-    private var trashDirFD: Int32 = -1
-    private var trashDebounceWorkItem: DispatchWorkItem?
-    private var knownTrashedAppNames: Set<String> = []
+    private var rt: ModuleRuntime?
+    private var config = AppUninstallerConfig()
+    private var trashWatch: RuntimeHandle?
+    private var trashAccessRetry: RuntimeHandle?
+    /// Apps in the Trash when it was last read; nil until it could be read.
+    private var trashBaseline: Set<String>?
     private var recentlyUninstalledAppNames: Set<String> = []
 
     private let smartDeletePanel = FloatingPanelController<SmartDeleteDialogView>()
-    private var sizeCalculationTask: Task<Void, Never>?
+    private var sizeCalculationTask: RuntimeHandle?
     private var window: NSWindow?
-    private weak var context: ModuleContext?
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
-        self.context = context
-        loadSettings(from: context.configStore)
-        context.hotkeyRegistry.bindCarbonAction(id: Self.openActionID) { [weak self] in
+    public func start(_ rt: ModuleRuntime) async throws {
+        self.rt = rt
+        config = rt.config.load()
+        // The window and the panel have no runtime API; they go when the runtime closes.
+        rt.onClose { [weak self] in self?.tearDown() }
+        rt.hotkeys.bind(Self.openActionID) { [weak self] in
             self?.showWindow()
         }
-        if smartDeleteEnabled {
+        if config.smartDeleteEnabled {
             startTrashWatcher()
         }
     }
 
-    public func stop() async {
-        stopTrashWatcher()
-        sizeCalculationTask?.cancel()
-        sizeCalculationTask = nil
-        smartDeletePanel.hide()
-        context?.hotkeyRegistry.unbindCarbonAction(id: Self.openActionID)
-        window?.close()
-        window = nil
-    }
-
-    public func reloadConfig(context: ModuleContext) async {
-        let prevEnabled = smartDeleteEnabled
-        loadSettings(from: context.configStore)
-        if prevEnabled != smartDeleteEnabled {
-            if smartDeleteEnabled {
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        guard rt === self.rt else { return }
+        let wasEnabled = config.smartDeleteEnabled
+        config = rt.config.load()
+        if wasEnabled != config.smartDeleteEnabled {
+            if config.smartDeleteEnabled {
                 startTrashWatcher()
             } else {
                 stopTrashWatcher()
@@ -521,104 +618,97 @@ public final class AppUninstallerModule: UtilityModule {
         }
     }
 
-    private func loadSettings(from store: ConfigStore) {
-        smartDeleteEnabled = store.moduleValue(moduleID: id, key: "smartDeleteEnabled")?.boolValue ?? true
+    private func tearDown() {
+        stopTrashWatcher()
+        sizeCalculationTask?.cancel()
+        sizeCalculationTask = nil
+        smartDeletePanel.hide()
+        window?.close()
+        window = nil
+        rt = nil
     }
 
     private var trashDirectoryURL: URL {
         URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(".Trash", isDirectory: true)
     }
 
+    // MARK: Smart Delete (M5, M9)
+
+    /// The watch re-arms by itself when the Trash is replaced or becomes readable (M9).
     private func startTrashWatcher() {
-        stopTrashWatcher()
-        let trashURL = trashDirectoryURL
-        knownTrashedAppNames = currentTrashedAppNames()
-
-        let fd = open(trashURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        trashDirFD = fd
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .extend],
-            queue: .main
-        )
-        source.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.scheduleTrashInspection()
-            }
+        guard let rt, trashWatch == nil else { return }
+        trashBaseline = nil
+        trashWatch = rt.watch(trashDirectoryURL, "uninstaller.trash", debounce: .milliseconds(350)) { [weak self] in
+            self?.inspectTrashChanges()
         }
-        source.setCancelHandler { [fd] in
-            close(fd)
-        }
-        trashDirSource = source
-        source.resume()
+        inspectTrashChanges()
     }
 
     private func stopTrashWatcher() {
-        trashDebounceWorkItem?.cancel()
-        trashDebounceWorkItem = nil
-        trashDirSource?.cancel()
-        trashDirSource = nil
-        trashDirFD = -1
-    }
-
-    private func currentTrashedAppNames() -> Set<String> {
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
-            at: trashDirectoryURL,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
-        return Set(contents.filter { $0.pathExtension.lowercased() == "app" }.map { $0.lastPathComponent })
-    }
-
-    private func scheduleTrashInspection() {
-        trashDebounceWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.inspectTrashChanges()
-            }
-        }
-        trashDebounceWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        trashWatch?.cancel()
+        trashWatch = nil
+        trashAccessRetry?.cancel()
+        trashAccessRetry = nil
+        trashBaseline = nil
+        rt?.recover(key: "trash")
     }
 
     private func inspectTrashChanges() {
-        let current = currentTrashedAppNames()
-        let newlyTrashed = current.subtracting(knownTrashedAppNames)
-        knownTrashedAppNames = current
-
-        guard smartDeleteEnabled, !newlyTrashed.isEmpty else { return }
-
-        for appFileName in newlyTrashed.sorted() {
-            if recentlyUninstalledAppNames.contains(appFileName) {
-                continue
+        guard let rt, trashWatch != nil else { return }
+        let trashURL = trashDirectoryURL
+        rt.task("uninstaller.inspectTrash") { [weak self] in
+            let listing: Set<String>?
+            do {
+                listing = try await rt.blocking("uninstaller.listTrash", timeout: .seconds(30), coalesce: true) {
+                    AppLeftoverScanner.trashedAppNames(in: trashURL)
+                }
+            } catch {
+                // Timed out behind other work; the next change or retry reads again.
+                return
             }
-            let trashedAppURL = trashDirectoryURL.appendingPathComponent(appFileName)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let result: (InstalledAppItem, [LeftoverItem]) = await Task.detached(priority: .userInitiated) {
-                    let meta = AppLeftoverScanner.readAppMetadata(at: trashedAppURL, computeSize: false)
-                    let leftovers = AppLeftoverScanner.scanLeftovers(
-                        appName: meta.name,
-                        bundleIdentifier: meta.bundleIdentifier,
-                        appURL: trashedAppURL
-                    )
-                    return (meta, leftovers)
-                }.value
+            guard let self, self.trashWatch != nil, self.config.smartDeleteEnabled else { return }
+            self.handleTrashListing(listing)
+        }
+    }
 
-                let (meta, leftovers) = result
-                guard !leftovers.isEmpty else { return }
-                let session = SmartDeleteSession(
-                    appName: meta.name,
-                    appPath: trashedAppURL.path,
-                    leftovers: leftovers
-                )
-                self.presentSmartDeleteDialog(session: session)
+    private func handleTrashListing(_ listing: Set<String>?) {
+        guard let rt else { return }
+        guard let current = listing else {
+            // Without Full Disk Access the Trash cannot be read. Say so, and look again
+            // every 30 s so access granted later takes effect without a restart.
+            trashBaseline = nil
+            rt.degrade("Smart Delete can't read the Trash. Allow Full Disk Access.", key: "trash")
+            if trashAccessRetry == nil {
+                trashAccessRetry = rt.every(.seconds(30), "uninstaller.trashAccess") { [weak self] in
+                    self?.inspectTrashChanges()
+                }
             }
+            return
+        }
+        rt.recover(key: "trash")
+        trashAccessRetry?.cancel()
+        trashAccessRetry = nil
+
+        guard let baseline = trashBaseline else {
+            // First readable listing: what is already in the Trash is not new.
+            trashBaseline = current
+            return
+        }
+        trashBaseline = current
+        let newlyTrashed = current.subtracting(baseline)
+        for appFileName in newlyTrashed.sorted() where !recentlyUninstalledAppNames.contains(appFileName) {
+            offerSmartDelete(for: trashDirectoryURL.appendingPathComponent(appFileName))
+        }
+    }
+
+    private func offerSmartDelete(for trashedAppURL: URL) {
+        guard let rt else { return }
+        rt.task("uninstaller.smartDelete") { [weak self] in
+            let session = try? await rt.blocking("uninstaller.smartDeleteScan", timeout: .seconds(60)) {
+                AppLeftoverScanner.smartDeleteSession(forTrashedApp: trashedAppURL)
+            }
+            guard let self, let session = session ?? nil, self.config.smartDeleteEnabled else { return }
+            self.presentSmartDeleteDialog(session: session)
         }
     }
 
@@ -631,48 +721,72 @@ public final class AppUninstallerModule: UtilityModule {
             onTrashSelected: { [weak self] selectedItems in
                 guard let self else { return }
                 self.smartDeletePanel.hide()
-                Task { @MainActor in
-                    let summary = await Task.detached(priority: .userInitiated) {
-                        AppLeftoverScanner.moveItemsToTrash(selectedItems)
-                    }.value
-                    let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
+                self.moveToTrash(selectedItems) { summary in
+                    let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
                     HUDController.shared.show(
                         symbol: "trash",
                         title: "Moved \(summary.trashedCount) Item\(summary.trashedCount == 1 ? "" : "s") to Trash",
-                        subtitle: bytesStr,
+                        subtitle: summary.failedPaths.isEmpty ? bytesStr : "\(summary.failedPaths.count) could not be moved",
                         duration: 2.0
                     )
                 }
             }
         )
         let size = NSSize(width: 460, height: 400)
-        smartDeletePanel.showCentered(content: view, size: size, autoDismiss: false, becomeKey: true)
+        // It appears while the user works in another app: it must not take the keyboard.
+        smartDeletePanel.showCentered(content: view, size: size, autoDismiss: false, becomeKey: false)
     }
 
+    private func moveToTrash(_ items: [LeftoverItem], then finish: @escaping @MainActor (TrashOperationSummary) -> Void) {
+        guard let rt else { return }
+        rt.task("uninstaller.moveToTrash") {
+            do {
+                let summary = try await rt.blocking("uninstaller.moveToTrash", timeout: .seconds(120)) {
+                    AppLeftoverScanner.moveItemsToTrash(items)
+                }
+                finish(summary)
+            } catch {
+                HUDController.shared.show(symbol: "trash", title: "Still Moving Items to Trash", duration: 1.6)
+            }
+        }
+    }
+
+    // MARK: Window
+
     public func refreshInstalledApps() {
+        guard let rt else { return }
         state.isLoadingApps = true
         sizeCalculationTask?.cancel()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let apps = await Task.detached(priority: .userInitiated) {
+        sizeCalculationTask = rt.task("uninstaller.listApps") { [weak self] in
+            let apps = (try? await rt.blocking("uninstaller.listApps", timeout: .seconds(30)) {
                 AppLeftoverScanner.discoverInstalledApps()
-            }.value
+            }) ?? []
+            guard let self, !Task.isCancelled else { return }
             self.state.installedApps = apps
             self.state.isLoadingApps = false
 
-            self.sizeCalculationTask = Task { @MainActor [weak self] in
-                for app in apps {
-                    if Task.isCancelled { return }
-                    let url = app.url
-                    let bytes = await Task.detached(priority: .utility) {
-                        AppLeftoverScanner.directorySizeBytes(at: url)
-                    }.value
-                    if Task.isCancelled { return }
-                    if let idx = self?.state.installedApps.firstIndex(where: { $0.id == app.id }) {
-                        self?.state.installedApps[idx].sizeBytes = bytes
-                    }
+            for app in apps {
+                if Task.isCancelled { return }
+                let url = app.url
+                guard let bytes = try? await rt.blocking("uninstaller.appSize", timeout: .seconds(60), {
+                    AppLeftoverScanner.directorySizeBytes(at: url)
+                }) else { continue }
+                if Task.isCancelled { return }
+                if let idx = self.state.installedApps.firstIndex(where: { $0.id == app.id }) {
+                    self.state.installedApps[idx].sizeBytes = bytes
                 }
             }
+        }
+    }
+
+    /// Running copies of exactly this app: same bundle ID and, when known, same bundle.
+    private static func runningInstances(of app: InstalledAppItem) -> [NSRunningApplication] {
+        guard let bid = app.bundleIdentifier else { return [] }
+        let target = app.url.resolvingSymlinksInPath().standardizedFileURL.path
+        return RunningApps.byPID().values.filter { running in
+            guard running.bundleIdentifier == bid, !running.isTerminated else { return false }
+            guard let url = running.bundleURL else { return true }
+            return url.resolvingSymlinksInPath().standardizedFileURL.path == target
         }
     }
 
@@ -681,19 +795,15 @@ public final class AppUninstallerModule: UtilityModule {
         state.isScanningSelectedApp = true
         state.selectedAppItems = []
         state.checkedItemIDs = []
-        if let bid = app.bundleIdentifier {
-            state.selectedAppIsRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty
-        } else {
-            state.selectedAppIsRunning = false
-        }
+        state.selectedAppIsRunning = !Self.runningInstances(of: app).isEmpty
 
+        guard let rt else { return }
         let appURL = app.url
         let appName = app.name
         let bundleID = app.bundleIdentifier
 
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let items: [LeftoverItem] = await Task.detached(priority: .userInitiated) {
+        rt.task("uninstaller.inspectApp") { [weak self] in
+            let items = (try? await rt.blocking("uninstaller.scanLeftovers", timeout: .seconds(120)) { () -> [LeftoverItem] in
                 let appSize = AppLeftoverScanner.directorySizeBytes(at: appURL)
                 let appItem = LeftoverItem(
                     url: appURL,
@@ -702,7 +812,8 @@ public final class AppUninstallerModule: UtilityModule {
                     relativePath: appURL.path,
                     sizeBytes: appSize,
                     isAppBundle: true,
-                    derivedBundleID: bundleID
+                    derivedBundleID: bundleID,
+                    confidence: .exact
                 )
                 let leftovers = AppLeftoverScanner.scanLeftovers(
                     appName: appName,
@@ -710,11 +821,12 @@ public final class AppUninstallerModule: UtilityModule {
                     appURL: appURL
                 )
                 return [appItem] + leftovers
-            }.value
+            }) ?? []
 
-            guard self.state.selectedApp?.id == app.id else { return }
+            guard let self, self.state.selectedApp?.id == app.id else { return }
             self.state.selectedAppItems = items
-            self.state.checkedItemIDs = Set(items.map(\.id))
+            // The app and exact matches start checked; estimated items never do (§8).
+            self.state.checkedItemIDs = Set(items.filter { $0.isAppBundle || $0.confidence == .exact }.map(\.id))
             self.state.isScanningSelectedApp = false
         }
     }
@@ -724,28 +836,28 @@ public final class AppUninstallerModule: UtilityModule {
             HUDController.shared.show(symbol: "questionmark.app", title: "Drop an App")
             return
         }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let meta = await Task.detached(priority: .userInitiated) {
+        guard let rt else { return }
+        rt.task("uninstaller.inspectDropped") { [weak self] in
+            guard let meta = try? await rt.blocking("uninstaller.readApp", timeout: .seconds(60), {
                 AppLeftoverScanner.readAppMetadata(at: url, computeSize: true)
-            }.value
+            }) else { return }
             if meta.bundleIdentifier == RigXPCServiceName.appBundleID {
                 HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Rig Can't Remove Itself")
                 return
             }
-            self.selectAppForInspection(meta)
+            self?.selectAppForInspection(meta)
         }
     }
 
     public func quitSelectedApp() {
-        guard let bid = state.selectedApp?.bundleIdentifier else { return }
-        for running in NSRunningApplication.runningApplications(withBundleIdentifier: bid) {
+        guard let app = state.selectedApp else { return }
+        // The user asked to quit this app; only its own running copies are asked to quit.
+        for running in Self.runningInstances(of: app) {
             running.terminate()
         }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard let self, let currentBID = self.state.selectedApp?.bundleIdentifier else { return }
-            self.state.selectedAppIsRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: currentBID).isEmpty
+        rt?.after(.milliseconds(500), "uninstaller.recheckRunning") { [weak self] in
+            guard let self, let current = self.state.selectedApp else { return }
+            self.state.selectedAppIsRunning = !Self.runningInstances(of: current).isEmpty
         }
     }
 
@@ -758,13 +870,9 @@ public final class AppUninstallerModule: UtilityModule {
             recentlyUninstalledAppNames.insert(name)
         }
 
-        Task { @MainActor [weak self] in
+        moveToTrash(targets) { [weak self] summary in
             guard let self else { return }
-            let summary = await Task.detached(priority: .userInitiated) {
-                AppLeftoverScanner.moveItemsToTrash(targets)
-            }.value
-
-            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
+            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
             HUDController.shared.show(
                 symbol: "trash",
                 title: "Moved \(summary.trashedCount) Items to Trash",
@@ -777,22 +885,24 @@ public final class AppUninstallerModule: UtilityModule {
             self.state.checkedItemIDs = []
             self.refreshInstalledApps()
 
-            try? await Task.sleep(for: .seconds(3))
-            for name in trashedAppFileNames {
-                self.recentlyUninstalledAppNames.remove(name)
+            self.rt?.after(.seconds(3), "uninstaller.forgetUninstalled") { [weak self] in
+                for name in trashedAppFileNames {
+                    self?.recentlyUninstalledAppNames.remove(name)
+                }
             }
         }
     }
 
     public func scanOrphanedLeftovers() {
+        guard let rt else { return }
         state.isScanningOrphans = true
-        let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let runningIDs = Set(RunningApps.byPID().values.compactMap(\.bundleIdentifier))
 
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let found = await Task.detached(priority: .userInitiated) {
+        rt.task("uninstaller.scanOrphans") { [weak self] in
+            let found = (try? await rt.blocking("uninstaller.scanOrphans", timeout: .seconds(180)) {
                 AppLeftoverScanner.scanOrphanedLeftovers(runningBundleIDs: runningIDs)
-            }.value
+            }) ?? []
+            guard let self else { return }
             self.state.orphanedItems = found
             self.state.checkedOrphanIDs = []
             self.state.isScanningOrphans = false
@@ -804,18 +914,14 @@ public final class AppUninstallerModule: UtilityModule {
         let targets = state.orphanedItems.filter { state.checkedOrphanIDs.contains($0.id) }
         guard !targets.isEmpty else { return }
 
-        Task { @MainActor [weak self] in
+        moveToTrash(targets) { [weak self] summary in
             guard let self else { return }
-            let summary = await Task.detached(priority: .userInitiated) {
-                AppLeftoverScanner.moveItemsToTrash(targets)
-            }.value
-
             let trashedSet = Set(targets.map(\.id))
             let failedSet = Set(summary.failedPaths)
             self.state.orphanedItems.removeAll { trashedSet.contains($0.id) && !failedSet.contains($0.relativePath) }
             self.state.checkedOrphanIDs.subtract(trashedSet)
 
-            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(summary.freedBytes), countStyle: .file)
+            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
             HUDController.shared.show(
                 symbol: "trash",
                 title: "Moved \(summary.trashedCount) Items to Trash",
@@ -826,6 +932,10 @@ public final class AppUninstallerModule: UtilityModule {
     }
 
     public func showWindow() {
+        guard rt != nil else {
+            HUDController.shared.show(symbol: "trash", title: "Turn On App Uninstaller", duration: 1.4)
+            return
+        }
         if window == nil {
             let controller = NSHostingController(rootView: AppUninstallerWindowView(module: self, state: state))
             let newWindow = NSWindow(contentViewController: controller)
@@ -844,11 +954,11 @@ public final class AppUninstallerModule: UtilityModule {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(AppUninstallerSettingsView(context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "appUninstaller") {
             ControlTile(
                 "Uninstaller",
@@ -876,7 +986,8 @@ private struct SmartDeleteDialogView: View {
         self.session = session
         self.onDismiss = onDismiss
         self.onTrashSelected = onTrashSelected
-        self._checkedIDs = State(initialValue: Set(session.leftovers.map(\.id)))
+        // Only exact matches start checked (§8); estimated ones are the user's call.
+        self._checkedIDs = State(initialValue: Set(session.leftovers.filter { $0.confidence == .exact }.map(\.id)))
     }
 
     private var selectedItems: [LeftoverItem] {
@@ -948,12 +1059,12 @@ private struct SmartDeleteDialogView: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
+                // Not the default button: a stray Return must never trash files (M5).
                 Button("Move to Trash") {
                     onTrashSelected(selectedItems)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(selectedItems.isEmpty)
-                .keyboardShortcut(.defaultAction)
             }
             .padding(14)
         }
@@ -963,17 +1074,23 @@ private struct SmartDeleteDialogView: View {
 }
 
 private struct AppUninstallerSettingsView: View {
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
-    private var smartDeleteEnabled: Bool {
-        context.configStore.moduleValue(moduleID: RigModuleID.appUninstaller, key: "smartDeleteEnabled")?.boolValue ?? true
+    private var config: AppUninstallerConfig {
+        context.configStore.moduleConfig(AppUninstallerConfig.self, moduleID: RigModuleID.appUninstaller)
     }
+
+    private var smartDeleteEnabled: Bool { config.smartDeleteEnabled }
 
     var body: some View {
         Section {
             SettingsToggle("Offer to remove leftovers when apps are trashed", isOn: Binding(
                 get: { smartDeleteEnabled },
-                set: { context.configStore.setModuleValue(moduleID: RigModuleID.appUninstaller, key: "smartDeleteEnabled", value: .bool($0)) }
+                set: { value in
+                    var copy = config
+                    copy.smartDeleteEnabled = value
+                    context.configStore.setModuleConfig(copy, moduleID: RigModuleID.appUninstaller)
+                }
             ))
             if smartDeleteEnabled && !context.permissionCenter.fullDiskAccessGranted {
                 PermissionNotice(.fullDiskAccess, center: context.permissionCenter)
@@ -1176,7 +1293,15 @@ private struct OrphansDetailView: View {
                         module.scanOrphanedLeftovers()
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+
+                Text("Rig could not find the apps these belong to. Check each item: containers and support folders can hold documents and data.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
 
                 List(state.orphanedItems) { item in
                     LeftoverChecklistRow(
@@ -1212,9 +1337,9 @@ private struct TrashBar: View {
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
             Spacer()
+            // Not the default button: Return must never trash files.
             Button("Move to Trash", action: action)
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
                 .disabled(isDisabled)
         }
         .padding(16)
@@ -1229,9 +1354,19 @@ private struct LeftoverChecklistRow: View {
         Toggle(isOn: $isChecked) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.displayName)
-                        .lineLimit(1)
-                    Text(item.category)
+                    HStack(spacing: 6) {
+                        Text(item.displayName)
+                            .lineLimit(1)
+                        if item.confidence == .estimated && !item.isAppBundle {
+                            Text("Estimated")
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(.quaternary, in: .capsule)
+                                .help("Matched by name or a longer bundle ID, so it may belong to another app")
+                        }
+                    }
+                    Text(item.mayHoldUserData && !item.isAppBundle ? "\(item.category) · may hold documents and data" : item.category)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -8,6 +8,35 @@ import Observation
 import PlatformCBridge
 import SwiftUI
 
+/// The module's settings (§7). `isCollapsed` and `visibleApps` are state the module keeps
+/// across launches; the keys are the ones earlier versions wrote.
+struct MenuBarManagerConfig: ModuleConfig {
+    var autoCollapseSeconds: Double = 10
+    var hoverReveal = false
+    var scrollReveal = false
+    var isCollapsed = false
+    var visibleApps: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoCollapseSeconds = (try? c.decodeIfPresent(Double.self, forKey: .autoCollapseSeconds)) ?? 10
+        hoverReveal = (try? c.decodeIfPresent(Bool.self, forKey: .hoverReveal)) ?? false
+        scrollReveal = (try? c.decodeIfPresent(Bool.self, forKey: .scrollReveal)) ?? false
+        isCollapsed = (try? c.decodeIfPresent(Bool.self, forKey: .isCollapsed)) ?? false
+        visibleApps = (try? c.decodeIfPresent([String].self, forKey: .visibleApps)) ?? []
+    }
+
+    /// A hand-edited NaN, infinity or 1e30 becomes a sane delay (M13).
+    func sanitized() -> MenuBarManagerConfig {
+        var copy = self
+        copy.autoCollapseSeconds = autoCollapseSeconds.clamped(to: 0...3600, nanDefault: 10)
+        copy.visibleApps = Array(Set(visibleApps.filter { !$0.isEmpty })).sorted()
+        return copy
+    }
+}
+
 @MainActor
 @Observable
 public final class MenuBarState {
@@ -33,17 +62,25 @@ public final class MenuBarState {
     }
 }
 
+/// The answer to one visibility request. The assertion is an opaque MenuBarClientCore
+/// object that is only touched on the main actor.
+private struct VisibilityActivation: @unchecked Sendable {
+    let assertion: AnyObject?
+    let message: String?
+}
+
 @MainActor
 public final class MenuBarManagerModule: UtilityModule {
     public static let toggleActionID = "menuBar.toggle"
     public static let searchActionID = "menuBar.search"
 
-    public let id = RigModuleID.menuBar
-    public let name = "Menu Bar"
-    public let symbolName = "menubar.rectangle"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.menuBar,
+        name: "Menu Bar",
+        symbolName: "menubar.rectangle",
+        optionalPermissions: [.accessibility],
+        supportsControlCenter: true
+    )
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -73,17 +110,14 @@ public final class MenuBarManagerModule: UtilityModule {
 
     public let state = MenuBarState()
 
-    private weak var context: ModuleContext?
+    /// The running generation's runtime; nil while the module is off.
+    private var rt: ModuleRuntime?
+    private var config = MenuBarManagerConfig()
     private var toggleItem: NSStatusItem?
     private var dividerItem: NSStatusItem?
-    private var autoCollapseSeconds: Double = 10
-    private var hoverRevealEnabled: Bool = false
-    private var scrollRevealEnabled: Bool = false
-    private var persistedCollapsed: Bool = false
 
-    private var autoCollapseTimer: Timer?
-    private var startupRestoreTask: Task<Void, Never>?
-    private var hoverDwellTask: Task<Void, Never>?
+    private var autoCollapseTimer: RuntimeHandle?
+    private var hoverDwell: RuntimeHandle?
     private var lastScrollTriggerDate: Date = .distantPast
 
     private var globalPointerMonitor: Any?
@@ -93,11 +127,18 @@ public final class MenuBarManagerModule: UtilityModule {
     private var isPersistingCollapseChange = false
 
     private let hidingMethod = MenuBarHidingMethod.current
-    private var scanTask: Task<Void, Never>?
+    private var scanTask: RuntimeHandle?
+    private var scanCache = MenuBarScanCache()
+    /// One scan of every app may take this long; apps it did not reach keep their last
+    /// known items (M11).
+    private static let scanDeadline: Duration = .milliseconds(1500)
     /// macOS 27+: the MenuBarClientCore assertion that keeps only `visibleApps` while collapsed.
     private var visibilityAssertion: AnyObject?
     private var visibilityRequest = 0
-    private var visibleApps: Set<String> = []
+    /// MenuBarAgent's pid when the assertion was taken; a different pid means it restarted
+    /// and the assertion is gone (M13).
+    private var assertionAgentPID: pid_t?
+    private var assertionWatch: RuntimeHandle?
     /// macOS 27+: while the restriction holds, MenuBarAgent ignores clicks on the clock, so
     /// Notification Center can't open from it (Hidden Bar #410). A click on the clock while
     /// collapsed expands the bar instead, and the next click opens Notification Center.
@@ -117,10 +158,15 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func start(context: ModuleContext) async throws {
-        self.context = context
-        loadSettings(from: context.configStore)
+    public func start(_ rt: ModuleRuntime) async throws {
+        // A start without a stop in between must not leave a second pair of items (M13).
+        tearDown()
+        self.rt = rt
+        config = rt.config.load()
         state.hidingMethod = hidingMethod
+        // Status items, event monitors, the panel and the assertion have no runtime API;
+        // the runtime still releases them when it closes, whatever ends this generation.
+        rt.onClose { [weak self] in self?.tearDown() }
 
         let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = "ai.minocorp.rig.menubar.toggle"
@@ -150,55 +196,75 @@ public final class MenuBarManagerModule: UtilityModule {
         if hidingMethod == .appVisibility {
             let monitor = CaptureActivityMonitor()
             monitor.onStart = { [weak self] in self?.captureDidStart() }
-            monitor.start()
+            monitor.start(rt)
             captureMonitor = monitor
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+                rt.observe(.workspace, name, "menubar.agentLifecycle") { [weak self] note in
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    guard app?.bundleIdentifier == MenuBarAccessibility.menuBarAgentBundleIdentifier else { return }
+                    self?.verifyVisibilityAssertion()
+                }
+            }
         }
 
         updateToggleChevron(collapsed: false)
 
-        context.hotkeyRegistry.bindCarbonAction(id: Self.toggleActionID) { [weak self] in
+        rt.hotkeys.bind(Self.toggleActionID) { [weak self] in
             guard let self else { return }
             self.setCollapsed(!self.state.isCollapsed, scheduleAutoCollapse: true, interactive: true)
         }
-        context.hotkeyRegistry.bindCarbonAction(id: Self.searchActionID) { [weak self] in
+        rt.hotkeys.bind(Self.searchActionID) { [weak self] in
             self?.toggleSearchBar()
         }
 
         reconfigurePointerMonitors()
 
-        let desiredCollapsed = persistedCollapsed
-        startupRestoreTask?.cancel()
-        startupRestoreTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled, let self else { return }
+        let desiredCollapsed = config.isCollapsed
+        rt.after(.milliseconds(280), "menubar.restore") { [weak self] in
+            guard let self else { return }
             self.recheckDividerOrder()
-            if desiredCollapsed {
-                self.setCollapsed(true, scheduleAutoCollapse: false, interactive: false, persist: false)
-            } else {
-                self.setCollapsed(false, scheduleAutoCollapse: false, interactive: false, persist: false)
+            self.setCollapsed(desiredCollapsed, scheduleAutoCollapse: false, interactive: false, persist: false)
+        }
+    }
+
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        guard rt === self.rt else { return }
+        let previous = config
+        config = rt.config.load()
+
+        if previous.hoverReveal != config.hoverReveal || previous.scrollReveal != config.scrollReveal {
+            reconfigurePointerMonitors()
+        }
+
+        if previous.autoCollapseSeconds != config.autoCollapseSeconds {
+            autoCollapseTimer?.cancel()
+            autoCollapseTimer = nil
+            if !state.isCollapsed && !state.isSearchBarOpen && config.autoCollapseSeconds > 0 {
+                scheduleAutoCollapseIfNeeded()
             }
         }
     }
 
-    public func stop() async {
-        startupRestoreTask?.cancel()
-        startupRestoreTask = nil
-        hoverDwellTask?.cancel()
-        hoverDwellTask = nil
-        autoCollapseTimer?.invalidate()
+    /// Releases everything this generation made outside the runtime. Safe to call twice.
+    private func tearDown() {
+        // Clear the runtime first: hiding the panel below schedules an auto-collapse.
+        rt = nil
+        autoCollapseTimer?.cancel()
         autoCollapseTimer = nil
-        removePointerMonitors()
+        hoverDwell?.cancel()
+        hoverDwell = nil
         scanTask?.cancel()
         scanTask = nil
+        stopAssertionWatch()
+        removePointerMonitors()
         captureMonitor?.stop()
         captureMonitor = nil
         releaseAppVisibility()
         searchPanelController.hide()
         state.isSearchBarOpen = false
         state.isCollapsed = false
-
-        context?.hotkeyRegistry.unbindCarbonAction(id: Self.toggleActionID)
-        context?.hotkeyRegistry.unbindCarbonAction(id: Self.searchActionID)
+        state.isScanning = false
+        scanCache = MenuBarScanCache()
 
         if let dividerItem {
             NSStatusBar.system.removeStatusItem(dividerItem)
@@ -210,33 +276,17 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func reloadConfig(context: ModuleContext) async {
-        self.context = context
-        let previousAutoCollapse = autoCollapseSeconds
-        let previousHover = hoverRevealEnabled
-        let previousScroll = scrollRevealEnabled
-
-        loadSettings(from: context.configStore)
-
-        if previousHover != hoverRevealEnabled || previousScroll != scrollRevealEnabled {
-            reconfigurePointerMonitors()
+    /// Changes stored settings from the current stored copy, so a change made meanwhile in
+    /// the settings window is kept.
+    private func updateStoredConfig(_ mutate: (inout MenuBarManagerConfig) -> Void) {
+        guard let rt else { return }
+        var stored: MenuBarManagerConfig = rt.config.load()
+        let before = stored
+        mutate(&stored)
+        mutate(&config)
+        if stored != before {
+            rt.config.save(stored)
         }
-
-        if previousAutoCollapse != autoCollapseSeconds {
-            autoCollapseTimer?.invalidate()
-            autoCollapseTimer = nil
-            if !state.isCollapsed && !state.isSearchBarOpen && autoCollapseSeconds > 0 {
-                scheduleAutoCollapseIfNeeded()
-            }
-        }
-    }
-
-    private func loadSettings(from store: ConfigStore) {
-        autoCollapseSeconds = store.moduleValue(moduleID: id, key: "autoCollapseSeconds")?.doubleValue ?? 10
-        hoverRevealEnabled = store.moduleValue(moduleID: id, key: "hoverReveal")?.boolValue ?? false
-        scrollRevealEnabled = store.moduleValue(moduleID: id, key: "scrollReveal")?.boolValue ?? false
-        persistedCollapsed = store.moduleValue(moduleID: id, key: "isCollapsed")?.boolValue ?? false
-        visibleApps = Set(store.moduleValue(moduleID: id, key: "visibleApps")?.stringArrayValue ?? [])
     }
 
     @objc private func toggleStatusItemClicked(_ sender: Any?) {
@@ -273,7 +323,7 @@ public final class MenuBarManagerModule: UtilityModule {
         interactive: Bool = false,
         persist: Bool = true
     ) {
-        autoCollapseTimer?.invalidate()
+        autoCollapseTimer?.cancel()
         autoCollapseTimer = nil
 
         if collapsed {
@@ -347,10 +397,9 @@ public final class MenuBarManagerModule: UtilityModule {
         }
         updateToggleChevron(collapsed: collapsed)
 
-        if persist && !isPersistingCollapseChange, let store = context?.configStore {
+        if persist && !isPersistingCollapseChange {
             isPersistingCollapseChange = true
-            persistedCollapsed = collapsed
-            store.setModuleValue(moduleID: id, key: "isCollapsed", value: .bool(collapsed))
+            updateStoredConfig { $0.isCollapsed = collapsed }
             isPersistingCollapseChange = false
         }
 
@@ -359,21 +408,35 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
+    /// Every app's status items, from a scan bounded by `scanDeadline` that skips apps
+    /// that recently did not answer (M11). Runs on the module's AX queue.
+    private func scanItems(_ rt: ModuleRuntime) async -> [MenuBarExtraItem] {
+        let apps = MenuBarAccessibility.runningApps(excluding: ProcessInfo.processInfo.processIdentifier)
+        let skip = scanCache.pidsToSkip(now: ProcessInfo.processInfo.systemUptime)
+        let outcomes = await rt.ax.perform(deadline: Self.scanDeadline) { session in
+            MenuBarAccessibility.scan(apps, skipping: skip, session: session)
+        }
+        let unanswered = outcomes.values.filter { $0 == .unresponsive }.count
+        if unanswered > 0 {
+            rt.log.info("menu bar scan: \(unanswered) app(s) did not answer; using their last known items")
+        }
+        return scanCache.merge(outcomes, alive: Set(apps.map(\.pid)), now: ProcessInfo.processInfo.systemUptime)
+    }
+
     /// macOS 27+: keeps the apps right of the divider and hides the rest. The divider
     /// never grows here, because MenuBarAgent removes a status item wider than the screen.
     private func applyAppVisibility(interactive: Bool) {
+        guard let rt else { return }
         visibilityRequest += 1
         let request = visibilityRequest
-        let apps = MenuBarAccessibility.runningApps(excluding: ProcessInfo.processInfo.processIdentifier)
         let dividerMidX = dividerItem?.button?.window?.frame.midX
-        let previous = visibleApps
+        let previous = Set(config.visibleApps)
         let ownBundleIdentifier = Bundle.main.bundleIdentifier
 
-        Task { @MainActor [weak self] in
-            let items = await Task.detached(priority: .userInitiated) {
-                MenuBarAccessibility.scan(apps)
-            }.value
-            guard let self, request == self.visibilityRequest, self.state.isCollapsed else { return }
+        rt.task("menubar.applyVisibility") { [weak self] in
+            guard let self else { return }
+            let items = await self.scanItems(rt)
+            guard request == self.visibilityRequest, self.state.isCollapsed else { return }
             guard let dividerMidX else {
                 self.failAppVisibility(message: "Rig couldn't find its divider", interactive: interactive)
                 return
@@ -386,42 +449,85 @@ public final class MenuBarManagerModule: UtilityModule {
                 previouslyVisible: previous,
                 ownBundleIdentifier: ownBundleIdentifier
             )
-            self.visibleApps = visible
-            self.context?.configStore.setModuleValue(
-                moduleID: self.id,
-                key: "visibleApps",
-                value: .array(visible.sorted().map { .string($0) })
-            )
+            self.updateStoredConfig { $0.visibleApps = visible.sorted() }
 
+            let agentPID = MenuBarAccessibility.menuBarAgentPID()
+            let activation = await Self.activateVisibility(visible)
+            self.finishAppVisibility(request: request, activation: activation, agentPID: agentPID, interactive: interactive)
+        }
+    }
+
+    /// Asks MenuBarClientCore for the assertion. A MenuBarAgent that never answers must
+    /// not leave the request hanging: after 5 s it counts as refused.
+    private static func activateVisibility(_ visible: Set<String>) async -> VisibilityActivation {
+        await withCheckedContinuation { (continuation: CheckedContinuation<VisibilityActivation, Never>) in
+            let once = OnceContinuation(continuation)
             RigMenuBarVisibilityActivate(
                 MenuBarVisibilityPlan.allSystemItems.map { NSNumber(value: $0) },
                 visible.sorted()
             ) { assertion, error in
-                MainActor.assumeIsolated {
-                    self.finishAppVisibility(
-                        request: request,
-                        assertion: assertion.map { $0 as AnyObject },
-                        error: error,
-                        interactive: interactive
-                    )
+                let activation = VisibilityActivation(assertion: assertion.map { $0 as AnyObject }, message: error?.localizedDescription)
+                if !once.resume(returning: activation) {
+                    // Answered after the timeout: nobody holds this one.
+                    RigMenuBarVisibilityInvalidate(activation.assertion)
                 }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                once.resume(returning: VisibilityActivation(assertion: nil, message: "The menu bar did not answer"))
             }
         }
     }
 
-    private func finishAppVisibility(request: Int, assertion: AnyObject?, error: Error?, interactive: Bool) {
+    private func finishAppVisibility(request: Int, activation: VisibilityActivation, agentPID: pid_t?, interactive: Bool) {
         guard request == visibilityRequest, state.isCollapsed else {
             // The user expanded again before the system answered.
-            RigMenuBarVisibilityInvalidate(assertion)
+            RigMenuBarVisibilityInvalidate(activation.assertion)
             return
         }
-        guard let assertion else {
-            failAppVisibility(message: error?.localizedDescription ?? "The system refused", interactive: interactive)
+        guard let assertion = activation.assertion else {
+            failAppVisibility(message: activation.message ?? "The system refused", interactive: interactive)
             return
         }
         RigMenuBarVisibilityInvalidate(visibilityAssertion)
         visibilityAssertion = assertion
+        assertionAgentPID = agentPID
         startClockWatch()
+        startAssertionWatch()
+    }
+
+    /// Checks every few seconds while icons are hidden that MenuBarAgent still holds the
+    /// assertion; launch and quit notifications for it check at once (M13).
+    private func startAssertionWatch() {
+        guard assertionWatch == nil, let rt else { return }
+        assertionWatch = rt.every(.seconds(5), "menubar.assertionWatch") { [weak self] in
+            self?.verifyVisibilityAssertion()
+        }
+    }
+
+    private func stopAssertionWatch() {
+        assertionWatch?.cancel()
+        assertionWatch = nil
+    }
+
+    private func verifyVisibilityAssertion() {
+        guard visibilityAssertion != nil, state.isCollapsed else {
+            stopAssertionWatch()
+            return
+        }
+        let current = MenuBarAccessibility.menuBarAgentPID()
+        if assertionAgentPID == nil {
+            assertionAgentPID = current
+            return
+        }
+        guard MenuBarAssertionCheck.needsRearm(armedAgentPID: assertionAgentPID, currentAgentPID: current) else { return }
+        rt?.log.info("MenuBarAgent restarted; hiding icons again")
+        // The old assertion died with the old agent; ask the new one.
+        RigMenuBarVisibilityInvalidate(visibilityAssertion)
+        visibilityAssertion = nil
+        assertionAgentPID = nil
+        stopClockWatch()
+        applyAppVisibility(interactive: false)
     }
 
     private func captureDidStart() {
@@ -474,8 +580,10 @@ public final class MenuBarManagerModule: UtilityModule {
     private func releaseAppVisibility() {
         visibilityRequest += 1
         stopClockWatch()
+        stopAssertionWatch()
         RigMenuBarVisibilityInvalidate(visibilityAssertion)
         visibilityAssertion = nil
+        assertionAgentPID = nil
     }
 
     private func updateToggleChevron(collapsed: Bool) {
@@ -486,24 +594,23 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     private func scheduleAutoCollapseIfNeeded() {
-        autoCollapseTimer?.invalidate()
+        autoCollapseTimer?.cancel()
         autoCollapseTimer = nil
-        guard !state.isCollapsed, !state.isSearchBarOpen, autoCollapseSeconds > 0 else { return }
-        autoCollapseTimer = Timer.scheduledTimer(withTimeInterval: autoCollapseSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !self.state.isSearchBarOpen else { return }
-                self.setCollapsed(true, scheduleAutoCollapse: false, interactive: false)
-            }
+        guard let rt, !state.isCollapsed, !state.isSearchBarOpen, config.autoCollapseSeconds > 0 else { return }
+        autoCollapseTimer = rt.after(.seconds(config.autoCollapseSeconds), "menubar.autoCollapse") { [weak self] in
+            guard let self, !self.state.isSearchBarOpen else { return }
+            self.autoCollapseTimer = nil
+            self.setCollapsed(true, scheduleAutoCollapse: false, interactive: false)
         }
     }
 
     private func reconfigurePointerMonitors() {
         removePointerMonitors()
-        guard hoverRevealEnabled || scrollRevealEnabled else { return }
+        guard config.hoverReveal || config.scrollReveal else { return }
 
         var mask: NSEvent.EventTypeMask = []
-        if hoverRevealEnabled { mask.insert(.mouseMoved) }
-        if scrollRevealEnabled { mask.insert(.scrollWheel) }
+        if config.hoverReveal { mask.insert(.mouseMoved) }
+        if config.scrollReveal { mask.insert(.scrollWheel) }
 
         globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             let type = event.type
@@ -528,8 +635,8 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     private func removePointerMonitors() {
-        hoverDwellTask?.cancel()
-        hoverDwellTask = nil
+        hoverDwell?.cancel()
+        hoverDwell = nil
         if let m = globalPointerMonitor {
             NSEvent.removeMonitor(m)
             globalPointerMonitor = nil
@@ -552,27 +659,26 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     private func handlePointerEvent(type: NSEvent.EventType, location: NSPoint, deltaX: CGFloat, deltaY: CGFloat) {
-        guard !state.isSearchBarOpen else { return }
+        guard let rt, !state.isSearchBarOpen else { return }
 
-        if type == .mouseMoved && hoverRevealEnabled {
+        if type == .mouseMoved && config.hoverReveal {
             if isInMenuBarStrip(location) {
-                guard state.isCollapsed, hoverDwellTask == nil else { return }
-                hoverDwellTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(180))
-                    guard !Task.isCancelled, let self else { return }
-                    self.hoverDwellTask = nil
+                guard state.isCollapsed, hoverDwell == nil else { return }
+                hoverDwell = rt.after(.milliseconds(180), "menubar.hoverReveal") { [weak self] in
+                    guard let self else { return }
+                    self.hoverDwell = nil
                     if self.isInMenuBarStrip(NSEvent.mouseLocation) && self.state.isCollapsed {
                         self.setCollapsed(false, scheduleAutoCollapse: true, interactive: false)
                     }
                 }
             } else {
-                hoverDwellTask?.cancel()
-                hoverDwellTask = nil
+                hoverDwell?.cancel()
+                hoverDwell = nil
             }
             return
         }
 
-        if type == .scrollWheel && scrollRevealEnabled {
+        if type == .scrollWheel && config.scrollReveal {
             guard isInMenuBarStrip(location) else { return }
             let now = Date()
             guard now.timeIntervalSince(lastScrollTriggerDate) > 0.35 else { return }
@@ -597,7 +703,7 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     public func openSearchBar() {
-        autoCollapseTimer?.invalidate()
+        autoCollapseTimer?.cancel()
         autoCollapseTimer = nil
 
         state.searchQuery = ""
@@ -632,22 +738,21 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     public func refreshMenuBarItems() {
-        guard MenuBarAccessibility.canReadAllApps() else {
+        guard let rt, MenuBarAccessibility.canReadAllApps() else {
             scanTask?.cancel()
+            scanTask = nil
             state.items = []
             state.isScanning = false
-            state.needsAccessibility = true
+            state.needsAccessibility = rt != nil
             return
         }
         state.needsAccessibility = false
         state.isScanning = true
-        let apps = MenuBarAccessibility.runningApps(excluding: ProcessInfo.processInfo.processIdentifier)
         scanTask?.cancel()
-        scanTask = Task { @MainActor [weak self] in
-            let items = await Task.detached(priority: .userInitiated) {
-                MenuBarAccessibility.scan(apps)
-            }.value
-            guard let self, !Task.isCancelled else { return }
+        scanTask = rt.task("menubar.scan") { [weak self] in
+            guard let self else { return }
+            let items = await self.scanItems(rt)
+            guard !Task.isCancelled else { return }
             self.state.items = self.annotated(items)
             self.state.isScanning = false
             if self.state.selectedIndex >= self.state.filteredItems.count {
@@ -658,6 +763,7 @@ public final class MenuBarManagerModule: UtilityModule {
 
     private func annotated(_ items: [MenuBarExtraItem]) -> [MenuBarExtraItem] {
         let dividerFrame = dividerItem?.button?.window?.frame
+        let visibleApps = Set(config.visibleApps)
 
         var notchMinX: CGFloat?
         var notchMaxX: CGFloat?
@@ -708,13 +814,13 @@ public final class MenuBarManagerModule: UtilityModule {
     }
 
     public func requestAccessibility() {
-        context?.permissionCenter.request(.accessibility)
+        MenuBarAccessibility.requestAccess()
     }
 
     public func activateItem(_ item: MenuBarExtraItem) {
         hideSearchBar()
 
-        guard MenuBarAccessibility.canReadAllApps() else {
+        guard let rt, MenuBarAccessibility.canReadAllApps() else {
             HUDController.shared.show(
                 symbol: "hand.raised.fill",
                 title: "Allow Accessibility",
@@ -724,23 +830,25 @@ public final class MenuBarManagerModule: UtilityModule {
             return
         }
 
-        Task { @MainActor [weak self] in
+        rt.task("menubar.activate") { [weak self] in
             guard let self else { return }
             // A hidden item can't open its menu, and on macOS 27 the clock ignores presses
             // while icons are hidden, so bring the icons back first.
             if item.isHidden || (item.isClock && self.visibilityAssertion != nil) {
                 self.setCollapsed(false, scheduleAutoCollapse: true, interactive: false)
                 try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
             }
 
-            let outcome = await Task.detached(priority: .userInitiated) {
-                MenuBarAccessibility.press(item)
-            }.value
+            let outcome = await rt.ax.perform { session in
+                MenuBarAccessibility.press(item, session: session)
+            }
             if case .pressed = outcome { return }
 
-            let frame = await Task.detached(priority: .userInitiated) {
-                MenuBarAccessibility.currentFrame(of: item)
-            }.value
+            let frame = await rt.ax.perform { session in
+                MenuBarAccessibility.currentFrame(of: item, session: session)
+            }
+            guard !Task.isCancelled else { return }
             if let frame, frame.minX >= 0, frame.width > 0, !item.isBehindNotch {
                 self.synthesizeClick(at: CGPoint(x: frame.midX, y: frame.midY))
             } else {
@@ -764,8 +872,8 @@ public final class MenuBarManagerModule: UtilityModule {
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
 
-        if let originalPos {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        if let originalPos, let rt {
+            rt.after(.milliseconds(80), "menubar.restorePointer") {
                 if let moveBack = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: originalPos, mouseButton: .left) {
                     moveBack.post(tap: .cghidEventTap)
                 }
@@ -773,11 +881,11 @@ public final class MenuBarManagerModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(MenuBarSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "menuBar") {
             MenuBarControlTile(module: self, state: state)
         }]
@@ -806,20 +914,21 @@ private struct MenuBarControlTile: View {
 private struct MenuBarSettingsView: View {
     let module: MenuBarManagerModule
     let state: MenuBarState
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
-    private var configStore: ConfigStore { context.configStore }
+    private var config: MenuBarManagerConfig {
+        context.configStore.moduleConfig(MenuBarManagerConfig.self, moduleID: RigModuleID.menuBar)
+    }
+
+    private func update(_ mutate: (inout MenuBarManagerConfig) -> Void) {
+        var copy = config
+        mutate(&copy)
+        context.configStore.setModuleConfig(copy, moduleID: RigModuleID.menuBar)
+    }
 
     private var autoCollapse: Int {
-        Int(configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds")?.doubleValue ?? 10)
-    }
-
-    private var hoverReveal: Bool {
-        configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "hoverReveal")?.boolValue ?? false
-    }
-
-    private var scrollReveal: Bool {
-        configStore.moduleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal")?.boolValue ?? false
+        // M13: sanitized() already clamps a hand-edited NaN or 1e30; this never traps either.
+        Int(clamping: config.autoCollapseSeconds, in: 0...3600, nanDefault: 10)
     }
 
     private var appVisibilityFooter: String {
@@ -847,7 +956,7 @@ private struct MenuBarSettingsView: View {
             }
             Picker("Hide icons", selection: Binding(
                 get: { autoCollapse },
-                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "autoCollapseSeconds", value: .number(Double($0))) }
+                set: { value in update { $0.autoCollapseSeconds = Double(value) } }
             )) {
                 Text("Manually").tag(0)
                 Text("After 5 seconds").tag(5)
@@ -856,12 +965,12 @@ private struct MenuBarSettingsView: View {
                 Text("After 30 seconds").tag(30)
             }
             SettingsToggle("Show when pointer is over the menu bar", isOn: Binding(
-                get: { hoverReveal },
-                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "hoverReveal", value: .bool($0)) }
+                get: { config.hoverReveal },
+                set: { value in update { $0.hoverReveal = value } }
             ))
             SettingsToggle("Show when scrolling over the menu bar", isOn: Binding(
-                get: { scrollReveal },
-                set: { configStore.setModuleValue(moduleID: RigModuleID.menuBar, key: "scrollReveal", value: .bool($0)) }
+                get: { config.scrollReveal },
+                set: { value in update { $0.scrollReveal = value } }
             ))
             if !context.permissionCenter.accessibilityGranted {
                 PermissionNotice(.accessibility, center: context.permissionCenter)

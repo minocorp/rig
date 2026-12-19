@@ -2,6 +2,8 @@ import AppKit
 @preconcurrency import ApplicationServices
 @preconcurrency import Carbon
 import CoreGraphics
+import DiskArbitration
+import ImageIO
 import Observation
 import SwiftUI
 import CoreKit
@@ -23,65 +25,52 @@ public enum CmdQGuardMode: String, Codable, CaseIterable, Sendable, Identifiable
     }
 }
 
-private struct MacOSTweaksConfig: Codable, Equatable, Sendable {
-    var cmdQGuardEnabled: Bool
-    var cmdQGuardMode: CmdQGuardMode
-    var cmdQHoldDuration: Double
-    var finderCutMoveEnabled: Bool
-    var finderReturnOpensEnabled: Bool
-    var finderDeleteToTrashEnabled: Bool
-    var finderCopyPathEnabled: Bool
-    var quitOnLastWindowBundleIDs: [String]
-    var hideDesktopIcons: Bool
+struct MacOSTweaksConfig: ModuleConfig {
+    var cmdQGuardEnabled = true
+    var cmdQGuardMode: CmdQGuardMode = .hold
+    var cmdQHoldDuration: Double = 0.8
+    var finderCutMoveEnabled = true
+    var finderReturnOpensEnabled = false
+    var finderDeleteToTrashEnabled = false
+    var finderCopyPathEnabled = false
+    var quitOnLastWindowBundleIDs: [String] = []
+    var hideDesktopIcons = false
 
-    static let defaultValue = MacOSTweaksConfig(
-        cmdQGuardEnabled: true,
-        cmdQGuardMode: .hold,
-        cmdQHoldDuration: 0.8,
-        finderCutMoveEnabled: true,
-        finderReturnOpensEnabled: false,
-        finderDeleteToTrashEnabled: false,
-        finderCopyPathEnabled: false,
-        quitOnLastWindowBundleIDs: [],
-        hideDesktopIcons: false
-    )
-
-    init(
-        cmdQGuardEnabled: Bool = true,
-        cmdQGuardMode: CmdQGuardMode = .hold,
-        cmdQHoldDuration: Double = 0.8,
-        finderCutMoveEnabled: Bool = true,
-        finderReturnOpensEnabled: Bool = false,
-        finderDeleteToTrashEnabled: Bool = false,
-        finderCopyPathEnabled: Bool = false,
-        quitOnLastWindowBundleIDs: [String] = [],
-        hideDesktopIcons: Bool = false
-    ) {
-        self.cmdQGuardEnabled = cmdQGuardEnabled
-        self.cmdQGuardMode = cmdQGuardMode
-        self.cmdQHoldDuration = cmdQHoldDuration
-        self.finderCutMoveEnabled = finderCutMoveEnabled
-        self.finderReturnOpensEnabled = finderReturnOpensEnabled
-        self.finderDeleteToTrashEnabled = finderDeleteToTrashEnabled
-        self.finderCopyPathEnabled = finderCopyPathEnabled
-        self.quitOnLastWindowBundleIDs = quitOnLastWindowBundleIDs
-        self.hideDesktopIcons = hideDesktopIcons
-    }
+    init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.cmdQGuardEnabled = try c.decodeIfPresent(Bool.self, forKey: .cmdQGuardEnabled) ?? true
-        self.cmdQGuardMode = try c.decodeIfPresent(CmdQGuardMode.self, forKey: .cmdQGuardMode) ?? .hold
-        self.cmdQHoldDuration = try c.decodeIfPresent(Double.self, forKey: .cmdQHoldDuration) ?? 0.8
-        self.finderCutMoveEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderCutMoveEnabled) ?? true
-        self.finderReturnOpensEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderReturnOpensEnabled) ?? false
-        self.finderDeleteToTrashEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderDeleteToTrashEnabled) ?? false
-        self.finderCopyPathEnabled = try c.decodeIfPresent(Bool.self, forKey: .finderCopyPathEnabled) ?? false
-        self.quitOnLastWindowBundleIDs = try c.decodeIfPresent([String].self, forKey: .quitOnLastWindowBundleIDs) ?? []
-        self.hideDesktopIcons = try c.decodeIfPresent(Bool.self, forKey: .hideDesktopIcons) ?? false
+        cmdQGuardEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .cmdQGuardEnabled)) ?? true
+        cmdQGuardMode = (try? c.decodeIfPresent(CmdQGuardMode.self, forKey: .cmdQGuardMode)) ?? .hold
+        cmdQHoldDuration = (try? c.decodeIfPresent(Double.self, forKey: .cmdQHoldDuration)) ?? 0.8
+        finderCutMoveEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .finderCutMoveEnabled)) ?? true
+        finderReturnOpensEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .finderReturnOpensEnabled)) ?? false
+        finderDeleteToTrashEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .finderDeleteToTrashEnabled)) ?? false
+        finderCopyPathEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .finderCopyPathEnabled)) ?? false
+        quitOnLastWindowBundleIDs = (try? c.decodeIfPresent([String].self, forKey: .quitOnLastWindowBundleIDs)) ?? []
+        hideDesktopIcons = (try? c.decodeIfPresent(Bool.self, forKey: .hideDesktopIcons)) ?? false
+    }
+
+    func sanitized() -> MacOSTweaksConfig {
+        var copy = self
+        copy.cmdQHoldDuration = cmdQHoldDuration.clamped(to: 0.5...1.5, nanDefault: 0.8)
+        var seen = Set<String>()
+        copy.quitOnLastWindowBundleIDs = quitOnLastWindowBundleIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return copy
+    }
+
+    var finderSettings: FinderTweakSettings {
+        FinderTweakSettings(
+            cutMove: finderCutMoveEnabled,
+            returnOpens: finderReturnOpensEnabled,
+            deleteToTrash: finderDeleteToTrashEnabled,
+            copyPath: finderCopyPathEnabled
+        )
     }
 }
 
+/// What the tap handlers read (§4): a snapshot behind a lock, written from the main actor
+/// and the AX queue, never computed on the tap thread.
 private struct TweaksTapState: Sendable {
     var frontmostPID: pid_t = 0
     var frontmostBundleID: String = ""
@@ -96,10 +85,8 @@ private struct TweaksTapState: Sendable {
     var cmdQLastTapTime: CFAbsoluteTime = 0
     var cmdQLastTapPID: pid_t = 0
 
-    var finderCutMove: Bool = true
-    var finderReturnOpens: Bool = false
-    var finderDeleteToTrash: Bool = false
-    var finderCopyPath: Bool = false
+    var finder = FinderTweakSettings()
+    var finderEdit: FinderEditState = .unknown
     var pendingFinderCut: Bool = false
 
     var cleanLockActive: Bool = false
@@ -107,34 +94,10 @@ private struct TweaksTapState: Sendable {
     var escHoldSession: UInt64 = 0
 }
 
-private final class AXWindowObserverEntry {
-    let pid: pid_t
-    let observer: AXObserver
-    let appElement: AXUIElement
-    let onEvent: @MainActor (pid_t, String) -> Void
-
-    init(
-        pid: pid_t,
-        observer: AXObserver,
-        appElement: AXUIElement,
-        onEvent: @escaping @MainActor (pid_t, String) -> Void
-    ) {
-        self.pid = pid
-        self.observer = observer
-        self.appElement = appElement
-        self.onEvent = onEvent
-    }
-}
-
-private let rigTweaksAXCallback: AXObserverCallback = { _, _, notification, refcon in
-    guard let refcon else { return }
-    let entry = Unmanaged<AXWindowObserverEntry>.fromOpaque(refcon).takeUnretainedValue()
-    let notif = notification as String
-    let pid = entry.pid
-    let handler = entry.onEvent
-    Task { @MainActor in
-        handler(pid, notif)
-    }
+/// A decoded wallpaper, shared between the work queue and the main actor. CGImage is
+/// immutable.
+private struct DecodedWallpaper: @unchecked Sendable {
+    let image: CGImage
 }
 
 @MainActor
@@ -144,12 +107,14 @@ public final class MacOSTweaksModule: UtilityModule {
     public static let cleanLockActionID = "macosTweaks.cleanKeyboardLock"
     public static let hideOthersActionID = "macosTweaks.hideOtherApps"
 
-    public let id = RigModuleID.macosTweaks
-    public let name = "Tweaks"
-    public let symbolName = "wand.and.stars"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter: Bool = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.macosTweaks,
+        name: "Tweaks",
+        symbolName: "wand.and.stars",
+        optionalPermissions: [.accessibility],
+        inputLanes: [.keyboard, .media],
+        supportsControlCenter: true
+    )
 
     public var defaultHotkeys: [String: HotkeySpec] {
         [
@@ -192,130 +157,184 @@ public final class MacOSTweaksModule: UtilityModule {
     private nonisolated static let syntheticEventTag: Int64 = 0x52494754
     private nonisolated static let cleanLockSafetySeconds: Int = 120
     private nonisolated static let escUnlockHoldSeconds: Double = 1.5
+    private static let finderBundleID = "com.apple.finder"
 
     private let tapState = OSAllocatedUnfairLock(initialState: TweaksTapState())
-    private let axQueue = DispatchQueue(label: "ai.minocorp.rig.macos-tweaks.ax", qos: .userInitiated)
 
-    private var config: MacOSTweaksConfig = .defaultValue
-    private weak var moduleContext: ModuleContext?
+    @ObservationIgnored private var rt: ModuleRuntime?
+    @ObservationIgnored private var config = MacOSTweaksConfig()
+    @ObservationIgnored private var axTrusted = false
 
-    private var cmdQHoldTask: Task<Void, Never>?
+    @ObservationIgnored private var cmdQHoldTask: RuntimeHandle?
+    @ObservationIgnored private var pendingFinderCutChangeCount: Int?
 
-    private var pendingFinderCutChangeCount: Int?
+    @ObservationIgnored private var desktopCoverWindows: [(screen: NSScreen, window: NSWindow, wallpaper: URL?)] = []
+    /// Decoded wallpapers by file and size, so a Space change or a screen change does not
+    /// decode again (M10). Cleared when the covers go away.
+    @ObservationIgnored private var wallpaperCache: [String: DecodedWallpaper] = [:]
+    @ObservationIgnored private var wallpaperCacheOrder: [String] = []
+    private static let wallpaperCacheLimit = 4
 
-    private var desktopCoverWindows: [NSWindow] = []
-    private var screenParamsObserver: NSObjectProtocol?
-    private var spaceChangeObserver: NSObjectProtocol?
+    @ObservationIgnored private var escUnlockTask: RuntimeHandle?
+    @ObservationIgnored private var cleanLockSafetyTask: RuntimeHandle?
 
-    private var escUnlockTask: Task<Void, Never>?
-    private var cleanLockSafetyTask: Task<Void, Never>?
+    @ObservationIgnored private var windowObservations: [pid_t: AXObservation] = [:]
+    @ObservationIgnored private var pidsWithObservedWindows: Set<pid_t> = []
+    @ObservationIgnored private var lastWindowChecks: [pid_t: RuntimeHandle] = [:]
+    /// Bumped when a window appears, so a pending last-window check sees it.
+    @ObservationIgnored private var windowEpoch: [pid_t: Int] = [:]
 
-    private var activateObserver: NSObjectProtocol?
-    private var launchObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
-    private var axObservers: [pid_t: AXWindowObserverEntry] = [:]
-    private var pidsWithObservedWindows: Set<pid_t> = []
-    private var lastWindowCheckTasks: [pid_t: Task<Void, Never>] = [:]
+    @ObservationIgnored private var finderObservation: AXObservation?
+    @ObservationIgnored private var finderObservedPID: pid_t = 0
+    @ObservationIgnored private var finderEditEpoch = 0
+    @ObservationIgnored private var finderRefreshInFlight = false
+    @ObservationIgnored private var finderRefreshAgain = false
+
+    @ObservationIgnored private var inputRegistrations: [String: InputRegistration] = [:]
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
-        moduleContext = context
-        loadConfig(from: context.configStore)
+    public func start(_ rt: ModuleRuntime) async throws {
+        self.rt = rt
+        config = rt.config.load()
+        applyConfigToTapState()
+        axTrusted = RigAXIsTrustedForAllApplications()
         syncFrontmostAppSnapshot()
-        installWorkspaceObservers()
-        bindHotkeys(context: context)
-        reconcileAccessibilityFeatures(context: context)
+        rt.onClose { [weak self] in self?.tearDown() }
+        installWorkspaceObservers(rt)
+        bindHotkeys(rt)
+        reconcileAccessibilityFeatures()
         applyDesktopIconOverlay(hidden: config.hideDesktopIcons)
     }
 
-    public func stop() async {
-        deactivateCleanLock(showHUD: false)
-        cmdQHoldTask?.cancel()
-        cmdQHoldTask = nil
-        removeEventTapHandlers()
-        removeDesktopIconOverlays()
-        removeAllAXObservers()
-        removeWorkspaceObservers()
-        for task in lastWindowCheckTasks.values {
-            task.cancel()
-        }
-        lastWindowCheckTasks.removeAll()
-    }
-
-    public func reloadConfig(context: ModuleContext) async {
-        loadConfig(from: context.configStore)
-        reconcileAccessibilityFeatures(context: context)
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        guard rt === self.rt else { return }
+        config = rt.config.load()
+        applyConfigToTapState()
+        axTrusted = RigAXIsTrustedForAllApplications()
+        reconcileAccessibilityFeatures()
         if config.hideDesktopIcons != isDesktopIconsHidden {
             applyDesktopIconOverlay(hidden: config.hideDesktopIcons)
         }
     }
 
-    private func loadConfig(from store: ConfigStore) {
-        let cfg = store.decodeModuleConfig(MacOSTweaksConfig.self, moduleID: id, default: .defaultValue)
-        config = cfg
+    /// Releases what this generation made outside the runtime: the keyboard lock, the
+    /// desktop covers and the snapshot the tap handlers read. Safe to call twice.
+    private func tearDown() {
+        deactivateCleanLock(showHUD: false)
+        cmdQHoldTask?.cancel()
+        cmdQHoldTask = nil
+        removeEventTapHandlers()
+        removeDesktopIconOverlays()
+        removeAllWindowObservers()
+        stopFinderFocusTracking()
+        pendingFinderCutChangeCount = nil
+        tapState.withLock { state in
+            state.pendingFinderCut = false
+            state.cmdQHoldActive = false
+            state.cmdQHoldSession &+= 1
+        }
+        rt = nil
+    }
+
+    private func applyConfigToTapState() {
+        let cfg = config
         tapState.withLock { state in
             state.cmdQEnabled = cfg.cmdQGuardEnabled
             state.cmdQMode = cfg.cmdQGuardMode
-            state.cmdQHoldDuration = max(0.5, min(1.5, cfg.cmdQHoldDuration))
-            state.finderCutMove = cfg.finderCutMoveEnabled
-            state.finderReturnOpens = cfg.finderReturnOpensEnabled
-            state.finderDeleteToTrash = cfg.finderDeleteToTrashEnabled
-            state.finderCopyPath = cfg.finderCopyPathEnabled
+            state.cmdQHoldDuration = cfg.cmdQHoldDuration
+            state.finder = cfg.finderSettings
         }
     }
 
-    private func bindHotkeys(context: ModuleContext) {
-        context.hotkeyRegistry.bindCarbonAction(id: Self.hideDesktopActionID) { [weak self] in
+    /// Changes stored settings from the current stored copy, so a change made meanwhile in
+    /// the settings window is kept.
+    private func updateStoredConfig(_ mutate: (inout MacOSTweaksConfig) -> Void) {
+        guard let rt else { return }
+        var stored: MacOSTweaksConfig = rt.config.load()
+        mutate(&stored)
+        mutate(&config)
+        rt.config.save(stored)
+    }
+
+    private func bindHotkeys(_ rt: ModuleRuntime) {
+        rt.hotkeys.bind(Self.hideDesktopActionID) { [weak self] in
             self?.toggleHideDesktopIcons()
         }
-        context.hotkeyRegistry.bindCarbonAction(id: Self.cleanLockActionID) { [weak self] in
+        rt.hotkeys.bind(Self.cleanLockActionID) { [weak self] in
             self?.toggleCleanLock()
         }
-        context.hotkeyRegistry.bindCarbonAction(id: Self.hideOthersActionID) { [weak self] in
+        rt.hotkeys.bind(Self.hideOthersActionID) { [weak self] in
             self?.hideOtherApps()
         }
     }
 
-    private func reconcileAccessibilityFeatures(context: ModuleContext) {
-        let hasAX = context.permissionCenter.accessibilityGranted
-        guard hasAX else {
-            removeEventTapHandlers()
-            removeAllAXObservers()
-            return
-        }
-
-        let needCmdQ = config.cmdQGuardEnabled
-        if needCmdQ {
-            context.eventTap.setKeyHandler(id: "\(id).cmdQGuard", priority: 50) { [weak self] type, keyCode, flags, event in
+    /// Key handlers stay registered without Accessibility: the InputRouter keeps them and
+    /// starts the lane once the permission arrives (§4, K2). AX observers need the
+    /// permission now, so they follow `axTrusted`.
+    private func reconcileAccessibilityFeatures() {
+        if config.cmdQGuardEnabled {
+            setKeyHandler("cmdQGuard", priority: 50) { [weak self] type, keyCode, flags, event in
                 guard let self else { return .passThrough }
                 return self.handleCmdQGuardEvent(type: type, keyCode: keyCode, flags: flags, event: event)
             }
         } else {
-            context.eventTap.setKeyHandler(id: "\(id).cmdQGuard", handler: nil)
+            setKeyHandler("cmdQGuard", nil)
         }
 
-        let needFinder = config.finderCutMoveEnabled
-            || config.finderReturnOpensEnabled
-            || config.finderDeleteToTrashEnabled
-            || config.finderCopyPathEnabled
-        if needFinder {
-            context.eventTap.setKeyHandler(id: "\(id).finderTweaks", priority: 60) { [weak self] type, keyCode, flags, event in
+        if config.finderSettings.anyEnabled {
+            setKeyHandler("finderTweaks", priority: 60) { [weak self] type, keyCode, flags, event in
                 guard let self else { return .passThrough }
                 return self.handleFinderTweaksEvent(type: type, keyCode: keyCode, flags: flags, event: event)
             }
         } else {
-            context.eventTap.setKeyHandler(id: "\(id).finderTweaks", handler: nil)
+            setKeyHandler("finderTweaks", nil)
         }
 
+        reconcileFinderFocusTracking()
         reconcileQuitOnLastWindowObservers()
     }
 
+    private func accessibilityMayHaveChanged() {
+        let trusted = RigAXIsTrustedForAllApplications()
+        guard trusted != axTrusted else { return }
+        axTrusted = trusted
+        rt?.log.info("accessibility \(trusted ? "granted" : "revoked", privacy: .public); updating observers")
+        reconcileAccessibilityFeatures()
+    }
+
     private func removeEventTapHandlers() {
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cmdQGuard", handler: nil)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).finderTweaks", handler: nil)
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cleanLock", handler: nil)
-        moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", handler: nil)
+        for registration in inputRegistrations.values {
+            registration.cancel()
+        }
+        inputRegistrations.removeAll()
+    }
+
+    /// Replaces (or with nil removes) one keyboard handler on the InputRouter.
+    private func setKeyHandler(_ label: String, priority: Int = 100, _ handler: KeyHandler?) {
+        inputRegistrations.removeValue(forKey: label)?.cancel()
+        guard let handler, let rt else { return }
+        inputRegistrations[label] = rt.input.key(label, priority: priority, onReset: { [weak self] _ in
+            self?.resetTransientInputState()
+        }, handler)
+    }
+
+    private func setMediaHandler(_ label: String, priority: Int = 100, _ handler: MediaKeyHandler?) {
+        inputRegistrations.removeValue(forKey: label)?.cancel()
+        guard let handler, let rt else { return }
+        inputRegistrations[label] = rt.input.media(label, priority: priority, onReset: { [weak self] _ in
+            self?.resetTransientInputState()
+        }, handler)
+    }
+
+    /// The lane was reset: a key-up may have been lost, so pending holds must not fire (§4).
+    private nonisolated func resetTransientInputState() {
+        tapState.withLock { state in
+            state.cmdQHoldActive = false
+            state.cmdQHoldSession &+= 1
+            state.escHoldActive = false
+            state.escHoldSession &+= 1
+        }
     }
 
     private func syncFrontmostAppSnapshot() {
@@ -330,95 +349,69 @@ public final class MacOSTweaksModule: UtilityModule {
         }
     }
 
-    private func installWorkspaceObservers() {
-        removeWorkspaceObservers()
-        let ws = NSWorkspace.shared.notificationCenter
+    private static func app(from note: Notification) -> NSRunningApplication? {
+        note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+    }
 
-        activateObserver = ws.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
+    private func installWorkspaceObservers(_ rt: ModuleRuntime) {
+        rt.observe(.workspace, NSWorkspace.didActivateApplicationNotification, "tweaks.appActivated") { [weak self] note in
+            guard let self, let app = Self.app(from: note) else { return }
+            if let cutCount = self.pendingFinderCutChangeCount,
+               NSPasteboard.general.changeCount != cutCount {
+                self.pendingFinderCutChangeCount = nil
+                self.tapState.withLock { $0.pendingFinderCut = false }
             }
             let pid = app.processIdentifier
             let bundle = app.bundleIdentifier ?? ""
             let name = app.localizedName ?? "App"
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let cutCount = self.pendingFinderCutChangeCount,
-                   NSPasteboard.general.changeCount != cutCount {
-                    self.pendingFinderCutChangeCount = nil
-                    self.tapState.withLock { $0.pendingFinderCut = false }
-                }
-                self.tapState.withLock { state in
-                    state.frontmostPID = pid
-                    state.frontmostBundleID = bundle
-                    state.frontmostAppName = name
-                }
+            self.tapState.withLock { state in
+                state.frontmostPID = pid
+                state.frontmostBundleID = bundle
+                state.frontmostAppName = name
+            }
+            if bundle == Self.finderBundleID {
+                self.refreshFinderEditState()
+            }
+            if pid == getpid() {
+                // The user may be back from granting Accessibility in System Settings.
+                self.accessibilityMayHaveChanged()
             }
         }
 
-        launchObserver = ws.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
+        rt.observe(.workspace, NSWorkspace.didLaunchApplicationNotification, "tweaks.appLaunched") { [weak self] note in
+            guard let self, let app = Self.app(from: note) else { return }
+            if app.bundleIdentifier == Self.finderBundleID {
+                self.reconcileFinderFocusTracking()
             }
-            let pid = app.processIdentifier
-            let bundle = app.bundleIdentifier ?? ""
-            Task { @MainActor [weak self] in
-                self?.handleAppLaunched(pid: pid, bundleID: bundle)
+            self.handleAppLaunched(pid: app.processIdentifier, bundleID: app.bundleIdentifier ?? "")
+        }
+
+        rt.observe(.workspace, NSWorkspace.didTerminateApplicationNotification, "tweaks.appTerminated") { [weak self] note in
+            guard let self, let app = Self.app(from: note) else { return }
+            self.detachWindowObserver(for: app.processIdentifier)
+            if app.processIdentifier == self.finderObservedPID {
+                self.stopFinderFocusTracking()
             }
         }
 
-        terminateObserver = ws.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            let pid = app.processIdentifier
-            Task { @MainActor [weak self] in
-                self?.detachAXObserver(for: pid)
-            }
+        rt.observe(.default, NSApplication.didChangeScreenParametersNotification, "tweaks.screensChanged") { [weak self] _ in
+            guard let self, self.isDesktopIconsHidden else { return }
+            self.rebuildDesktopIconOverlays()
         }
 
-        screenParamsObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isDesktopIconsHidden else { return }
-                self.rebuildDesktopIconOverlays()
-            }
+        // Each Space can have its own wallpaper. The covers already join every Space, so
+        // a Space change only swaps a picture, from the cache when it can (M10).
+        rt.observe(.workspace, NSWorkspace.activeSpaceDidChangeNotification, "tweaks.spaceChanged") { [weak self] _ in
+            guard let self, self.isDesktopIconsHidden else { return }
+            self.refreshDesktopCoverImages()
         }
 
-        spaceChangeObserver = ws.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isDesktopIconsHidden else { return }
-                self.rebuildDesktopIconOverlays()
+        // Posted when any app's Accessibility access changes.
+        rt.observe(.distributed, Notification.Name("com.apple.accessibility.api"), "tweaks.accessibilityChanged") { [weak self] _ in
+            self?.rt?.after(.milliseconds(300), "tweaks.accessibilityRecheck") { [weak self] in
+                self?.accessibilityMayHaveChanged()
             }
         }
-    }
-
-    private func removeWorkspaceObservers() {
-        let ws = NSWorkspace.shared.notificationCenter
-        if let obs = activateObserver { ws.removeObserver(obs); activateObserver = nil }
-        if let obs = launchObserver { ws.removeObserver(obs); launchObserver = nil }
-        if let obs = terminateObserver { ws.removeObserver(obs); terminateObserver = nil }
-        if let obs = spaceChangeObserver { ws.removeObserver(obs); spaceChangeObserver = nil }
-        if let obs = screenParamsObserver { NotificationCenter.default.removeObserver(obs); screenParamsObserver = nil }
     }
 
     private nonisolated func handleCmdQGuardEvent(
@@ -426,7 +419,7 @@ public final class MacOSTweaksModule: UtilityModule {
         keyCode: UInt32,
         flags: CGEventFlags,
         event: CGEvent
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
@@ -535,8 +528,15 @@ public final class MacOSTweaksModule: UtilityModule {
 
     private func beginCmdQHold(session: UInt64, pid: pid_t, appName: String, duration: Double) {
         cmdQHoldTask?.cancel()
+        guard let rt else {
+            // Stopped since the key went down; nothing may quit now.
+            tapState.withLock { state in
+                if state.cmdQHoldSession == session { state.cmdQHoldActive = false }
+            }
+            return
+        }
         let start = CFAbsoluteTimeGetCurrent()
-        cmdQHoldTask = Task { @MainActor [weak self] in
+        cmdQHoldTask = rt.task("tweaks.cmdQHold") { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 let elapsed = CFAbsoluteTimeGetCurrent() - start
@@ -555,6 +555,7 @@ public final class MacOSTweaksModule: UtilityModule {
                         return true
                     }
                     if stillMatches {
+                        // The user held ⌘Q on this app for the whole duration.
                         if let app = NSRunningApplication(processIdentifier: pid) {
                             _ = app.terminate()
                         }
@@ -581,42 +582,37 @@ public final class MacOSTweaksModule: UtilityModule {
         keyCode: UInt32,
         flags: CGEventFlags,
         event: CGEvent
-    ) -> EventTapDecision {
+    ) -> InputDecision {
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return .passThrough
         }
         guard type == .keyDown else { return .passThrough }
 
         let state = tapState.withLock { $0 }
-        let modMask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
-        let mods = flags.intersection(modMask)
-
-        if (keyCode == UInt32(kVK_ANSI_C) && mods == .maskCommand) || keyCode == UInt32(kVK_Escape) {
-            if state.pendingFinderCut {
-                tapState.withLock { $0.pendingFinderCut = false }
-            }
-            return .passThrough
+        let finderIsFrontmost = state.frontmostBundleID == "com.apple.finder"
+        let action = FinderKeyRemap.action(
+            keyCode: keyCode,
+            flags: flags,
+            finderIsFrontmost: finderIsFrontmost,
+            edit: state.finderEdit,
+            settings: state.finder,
+            pendingCut: state.pendingFinderCut
+        )
+        if finderIsFrontmost && action == .passThrough {
+            // Typing may have started a rename without a focus notification; check again
+            // before the next key, on the AX queue.
+            Task { @MainActor [weak self] in self?.refreshFinderEditState() }
         }
 
-        guard state.frontmostBundleID == "com.apple.finder" else {
+        switch action {
+        case .passThrough:
             return .passThrough
-        }
 
-        let isCut = state.finderCutMove && keyCode == UInt32(kVK_ANSI_X) && mods == .maskCommand
-        let isPasteMove = state.finderCutMove && state.pendingFinderCut && keyCode == UInt32(kVK_ANSI_V) && mods == .maskCommand
-        let isReturnOpen = state.finderReturnOpens && keyCode == UInt32(kVK_Return) && mods.isEmpty
-        let isDeleteTrash = state.finderDeleteToTrash && keyCode == UInt32(kVK_Delete) && mods.isEmpty
-        let isCopyPath = state.finderCopyPath && keyCode == UInt32(kVK_ANSI_C) && mods == [.maskCommand, .maskShift]
-
-        guard isCut || isPasteMove || isReturnOpen || isDeleteTrash || isCopyPath else {
+        case .cancelPendingCut:
+            tapState.withLock { $0.pendingFinderCut = false }
             return .passThrough
-        }
 
-        if Self.isAppEditingText(pid: state.frontmostPID) {
-            return .passThrough
-        }
-
-        if isCut {
+        case .cut:
             tapState.withLock { $0.pendingFinderCut = true }
             Self.postSyntheticKey(keyCode: CGKeyCode(kVK_ANSI_C), flags: .maskCommand)
             Task { @MainActor [weak self] in
@@ -624,9 +620,8 @@ public final class MacOSTweaksModule: UtilityModule {
                 self?.recordFinderCutPasteboard()
             }
             return .swallow
-        }
 
-        if isPasteMove {
+        case .pasteMove:
             tapState.withLock { $0.pendingFinderCut = false }
             event.flags = flags.union(.maskAlternate)
             Task { @MainActor [weak self] in
@@ -634,30 +629,26 @@ public final class MacOSTweaksModule: UtilityModule {
                 HUDController.shared.show(symbol: "folder.badge.plus", title: "Moved Items", duration: 0.9)
             }
             return .passThrough
-        }
 
-        if isReturnOpen {
+        case .open:
             Self.postSyntheticKey(keyCode: CGKeyCode(kVK_ANSI_O), flags: .maskCommand)
             return .swallow
-        }
 
-        if isDeleteTrash {
+        case .moveToTrash:
             event.flags = flags.union(.maskCommand)
             return .passThrough
-        }
 
-        if isCopyPath {
+        case .copyPath:
             event.flags = flags.subtracting(.maskShift).union(.maskAlternate)
             Task { @MainActor in
                 HUDController.shared.show(symbol: "doc.on.clipboard", title: "Copied Path", duration: 0.9)
             }
             return .passThrough
         }
-
-        return .passThrough
     }
 
     private func recordFinderCutPasteboard() {
+        guard rt != nil else { return }
         let pb = NSPasteboard.general
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         if urls.isEmpty {
@@ -675,29 +666,75 @@ public final class MacOSTweaksModule: UtilityModule {
         )
     }
 
-    private nonisolated static func isAppEditingText(pid: pid_t) -> Bool {
-        guard pid > 0 else { return false }
-        let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.035)
-        var focusedRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focused = focusedRef else {
-            return false
+    // MARK: Finder edit state (M8)
+
+    private static func runningFinder() -> NSRunningApplication? {
+        RunningApps.byPID().values.first { $0.bundleIdentifier == finderBundleID && !$0.isTerminated }
+    }
+
+    private func setFinderEditState(_ value: FinderEditState) {
+        tapState.withLock { $0.finderEdit = value }
+    }
+
+    /// Watches which element has focus in Finder, so the remaps know whether a key is text.
+    private func reconcileFinderFocusTracking() {
+        guard let rt, axTrusted, config.finderSettings.anyEnabled, let finder = Self.runningFinder() else {
+            stopFinderFocusTracking()
+            return
         }
-        let focusedEl = unsafeDowncast(focused, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(focusedEl, 0.035)
-        var roleRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focusedEl, kAXRoleAttribute as CFString, &roleRef) == .success,
-              let role = roleRef as? String else {
-            return false
+        let pid = finder.processIdentifier
+        guard finderObservation == nil || finderObservedPID != pid else { return }
+        stopFinderFocusTracking()
+        finderObservedPID = pid
+        finderObservation = rt.ax.observe(
+            pid: pid,
+            notifications: [kAXFocusedUIElementChangedNotification as String]
+        ) { [weak self] _, _ in
+            // On the AX observer thread: until the new focus is read, nothing is remapped.
+            self?.tapState.withLock { $0.finderEdit = .unknown }
+            Task { @MainActor [weak self] in self?.refreshFinderEditState() }
         }
-        let textRoles: Set<String> = [
-            kAXTextFieldRole as String,
-            kAXTextAreaRole as String,
-            kAXComboBoxRole as String,
-            "AXSearchField"
-        ]
-        return textRoles.contains(role)
+        refreshFinderEditState()
+    }
+
+    private func stopFinderFocusTracking() {
+        finderObservation?.cancel()
+        finderObservation = nil
+        finderObservedPID = 0
+        finderEditEpoch += 1
+        setFinderEditState(.unknown)
+    }
+
+    /// Reads Finder's focused element on the AX queue. One read runs at a time; requests
+    /// that arrive meanwhile run once more after it.
+    private func refreshFinderEditState() {
+        guard let rt, finderObservation != nil, finderObservedPID > 0 else { return }
+        guard !finderRefreshInFlight else {
+            finderRefreshAgain = true
+            return
+        }
+        finderRefreshInFlight = true
+        finderRefreshAgain = false
+        let pid = finderObservedPID
+        let epoch = finderEditEpoch
+        rt.task("tweaks.finderFocus") { [weak self] in
+            let state = await rt.ax.perform { session -> FinderEditState in
+                switch session.element(session.application(pid), kAXFocusedUIElementAttribute) {
+                case .failed(let error):
+                    return FinderEditState(focusError: error, role: nil)
+                case .value(let focused):
+                    return FinderEditState(focusError: nil, role: session.string(focused, kAXRoleAttribute))
+                }
+            }
+            guard let self else { return }
+            self.finderRefreshInFlight = false
+            if epoch == self.finderEditEpoch {
+                self.setFinderEditState(state)
+            }
+            if self.finderRefreshAgain {
+                self.refreshFinderEditState()
+            }
+        }
     }
 
     public func hideOtherApps() {
@@ -705,142 +742,124 @@ public final class MacOSTweaksModule: UtilityModule {
         HUDController.shared.show(symbol: "eye.slash", title: "Other Apps Hidden", duration: 0.85)
     }
 
+    // MARK: Quit when the last window closes (M1, M7)
+
     private func handleAppLaunched(pid: pid_t, bundleID: String) {
-        guard moduleContext?.permissionCenter.accessibilityGranted == true,
-              config.quitOnLastWindowBundleIDs.contains(bundleID) else {
+        guard axTrusted, config.quitOnLastWindowBundleIDs.contains(bundleID) else {
             return
         }
-        attachAXObserver(for: pid)
+        attachWindowObserver(for: pid)
     }
 
     private func reconcileQuitOnLastWindowObservers() {
-        let desiredSet = Set(config.quitOnLastWindowBundleIDs)
-        var desiredPIDs = Set<pid_t>()
-        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
-            if let bid = app.bundleIdentifier, desiredSet.contains(bid) {
-                desiredPIDs.insert(app.processIdentifier)
-            }
-        }
-
-        for existingPID in Array(axObservers.keys) where !desiredPIDs.contains(existingPID) {
-            detachAXObserver(for: existingPID)
-        }
-        for pid in desiredPIDs where axObservers[pid] == nil {
-            attachAXObserver(for: pid)
-        }
-    }
-
-    private func attachAXObserver(for pid: pid_t) {
-        guard axObservers[pid] == nil else { return }
-        var observerRef: AXObserver?
-        guard AXObserverCreate(pid, rigTweaksAXCallback, &observerRef) == .success,
-              let observer = observerRef else {
+        guard axTrusted, !config.quitOnLastWindowBundleIDs.isEmpty else {
+            removeAllWindowObservers()
             return
         }
-        let appEl = AXUIElementCreateApplication(pid)
-        let entry = AXWindowObserverEntry(pid: pid, observer: observer, appElement: appEl) { [weak self] eventPID, notif in
-            self?.handleObservedWindowEvent(pid: eventPID, notification: notif)
+        let desiredSet = Set(config.quitOnLastWindowBundleIDs)
+        let desiredPIDs = Set(RunningApps.byPID().compactMap { pid, app -> pid_t? in
+            guard !app.isTerminated, let bid = app.bundleIdentifier, desiredSet.contains(bid) else { return nil }
+            return pid
+        })
+
+        for existingPID in Array(windowObservations.keys) where !desiredPIDs.contains(existingPID) {
+            detachWindowObserver(for: existingPID)
         }
-        let refcon = Unmanaged.passUnretained(entry).toOpaque()
-        AXObserverAddNotification(observer, appEl, kAXUIElementDestroyedNotification as CFString, refcon)
-        AXObserverAddNotification(observer, appEl, kAXWindowCreatedNotification as CFString, refcon)
+        for pid in desiredPIDs where windowObservations[pid] == nil {
+            attachWindowObserver(for: pid)
+        }
+    }
 
-        let source = AXObserverGetRunLoopSource(observer)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
-        axObservers[pid] = entry
+    /// The observer is added on the module's AX thread with a short timeout, and retried
+    /// while a just-launched app is not ready yet (M7).
+    private func attachWindowObserver(for pid: pid_t) {
+        guard let rt, windowObservations[pid] == nil else { return }
+        windowObservations[pid] = rt.ax.observe(
+            pid: pid,
+            notifications: [kAXUIElementDestroyedNotification as String, kAXWindowCreatedNotification as String]
+        ) { [weak self] _, notification in
+            Task { @MainActor [weak self] in
+                self?.handleObservedWindowEvent(pid: pid, notification: notification)
+            }
+        }
 
-        axQueue.async { [weak self] in
-            if Self.standardWindowCount(for: pid) > 0 {
-                Task { @MainActor [weak self] in
-                    self?.pidsWithObservedWindows.insert(pid)
-                }
+        rt.task("tweaks.initialWindows") { [weak self] in
+            let evidence = await rt.ax.perform { session in LastWindowPolicy.gather(pid: pid, session: session) }
+            guard let self, self.windowObservations[pid] != nil else { return }
+            if (evidence.accessibilityWindows ?? 0) > 0 {
+                self.pidsWithObservedWindows.insert(pid)
             }
         }
     }
 
-    private func detachAXObserver(for pid: pid_t) {
-        lastWindowCheckTasks.removeValue(forKey: pid)?.cancel()
+    private func detachWindowObserver(for pid: pid_t) {
+        lastWindowChecks.removeValue(forKey: pid)?.cancel()
         pidsWithObservedWindows.remove(pid)
-        guard let entry = axObservers.removeValue(forKey: pid) else { return }
-        AXObserverRemoveNotification(entry.observer, entry.appElement, kAXUIElementDestroyedNotification as CFString)
-        AXObserverRemoveNotification(entry.observer, entry.appElement, kAXWindowCreatedNotification as CFString)
-        let source = AXObserverGetRunLoopSource(entry.observer)
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode)
+        windowEpoch.removeValue(forKey: pid)
+        windowObservations.removeValue(forKey: pid)?.cancel()
     }
 
-    private func removeAllAXObservers() {
-        for pid in Array(axObservers.keys) {
-            detachAXObserver(for: pid)
+    private func removeAllWindowObservers() {
+        for pid in Array(windowObservations.keys) {
+            detachWindowObserver(for: pid)
         }
+        for check in lastWindowChecks.values {
+            check.cancel()
+        }
+        lastWindowChecks.removeAll()
     }
 
     private func handleObservedWindowEvent(pid: pid_t, notification: String) {
+        guard let rt, windowObservations[pid] != nil else { return }
         if notification == (kAXWindowCreatedNotification as String) {
             pidsWithObservedWindows.insert(pid)
-            lastWindowCheckTasks.removeValue(forKey: pid)?.cancel()
+            windowEpoch[pid, default: 0] += 1
+            lastWindowChecks.removeValue(forKey: pid)?.cancel()
             return
         }
 
         guard pidsWithObservedWindows.contains(pid) else { return }
-        lastWindowCheckTasks[pid]?.cancel()
-        lastWindowCheckTasks[pid] = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(320))
-            guard !Task.isCancelled, let self else { return }
-            guard let app = NSRunningApplication(processIdentifier: pid),
+        lastWindowChecks[pid]?.cancel()
+        lastWindowChecks[pid] = rt.after(.milliseconds(320), "tweaks.lastWindowCheck") { [weak self] in
+            self?.checkLastWindow(pid: pid)
+        }
+    }
+
+    /// Quits the app only on positive evidence that no window is left anywhere (§8).
+    private func checkLastWindow(pid: pid_t) {
+        lastWindowChecks.removeValue(forKey: pid)
+        guard let rt,
+              let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated, !app.isHidden,
+              let bid = app.bundleIdentifier,
+              config.quitOnLastWindowBundleIDs.contains(bid) else {
+            return
+        }
+        let epoch = windowEpoch[pid, default: 0]
+        rt.task("tweaks.lastWindowCheck") { [weak self] in
+            let evidence = await rt.ax.perform { session in LastWindowPolicy.gather(pid: pid, session: session) }
+            guard let self, !Task.isCancelled,
+                  self.windowObservations[pid] != nil,
+                  self.windowEpoch[pid, default: 0] == epoch,
                   !app.isTerminated,
-                  !app.isHidden,
-                  let bid = app.bundleIdentifier,
-                  self.config.quitOnLastWindowBundleIDs.contains(bid) else {
+                  self.config.quitOnLastWindowBundleIDs.contains(bid) else { return }
+            guard LastWindowPolicy.shouldQuit(evidence) else {
+                if evidence.accessibilityWindows == nil {
+                    rt.log.info("kept \(bid, privacy: .public) running: Accessibility did not answer")
+                }
                 return
             }
-
-            let count = await withCheckedContinuation { continuation in
-                self.axQueue.async {
-                    continuation.resume(returning: Self.standardWindowCount(for: pid))
-                }
-            }
-            guard !Task.isCancelled else { return }
-            if count == 0 {
-                _ = app.terminate()
-            }
+            rt.log.info("quitting \(bid, privacy: .public): its last window closed")
+            _ = app.terminate()
         }
     }
 
-    private nonisolated static func standardWindowCount(for pid: pid_t) -> Int {
-        let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.2)
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &ref) == .success,
-              let windows = ref as? [AXUIElement] else {
-            return 0
-        }
-        var count = 0
-        for win in windows {
-            var roleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(win, kAXRoleAttribute as CFString, &roleRef) == .success,
-               let role = roleRef as? String, role != (kAXWindowRole as String) {
-                continue
-            }
-            var subroleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(win, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-               let subrole = subroleRef as? String,
-               subrole != (kAXStandardWindowSubrole as String) && subrole != (kAXDialogSubrole as String) {
-                continue
-            }
-            count += 1
-        }
-        return count
-    }
+    // MARK: Desktop icons (M10)
 
     public func toggleHideDesktopIcons() {
         let next = !isDesktopIconsHidden
         applyDesktopIconOverlay(hidden: next)
-        if let store = moduleContext?.configStore {
-            var updated = config
-            updated.hideDesktopIcons = next
-            config = updated
-            store.encodeModuleConfig(updated, moduleID: id)
-        }
+        updateStoredConfig { $0.hideDesktopIcons = next }
         HUDController.shared.show(
             symbol: next ? "desktopcomputer" : "menubar.dock.rectangle",
             title: next ? "Desktop Icons Hidden" : "Desktop Icons Shown",
@@ -858,7 +877,11 @@ public final class MacOSTweaksModule: UtilityModule {
     }
 
     private func rebuildDesktopIconOverlays() {
-        removeDesktopIconOverlays()
+        for cover in desktopCoverWindows {
+            cover.window.orderOut(nil)
+            cover.window.close()
+        }
+        desktopCoverWindows.removeAll()
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
 
         for screen in NSScreen.screens {
@@ -879,31 +902,88 @@ public final class MacOSTweaksModule: UtilityModule {
             let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.wantsLayer = true
             view.layer?.masksToBounds = true
-
-            if let wallpaperURL = NSWorkspace.shared.desktopImageURL(for: screen),
-               let image = NSImage(contentsOf: wallpaperURL),
-               let cgImg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                view.layer?.contents = cgImg
-                view.layer?.contentsGravity = .resizeAspectFill
-            } else if let fillColor = NSWorkspace.shared.desktopImageOptions(for: screen)?[.fillColor] as? NSColor {
-                view.layer?.backgroundColor = fillColor.cgColor
-            } else {
-                view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            }
-
+            view.layer?.contentsGravity = .resizeAspectFill
             window.contentView = view
             window.orderFrontRegardless()
-            desktopCoverWindows.append(window)
+            desktopCoverWindows.append((screen, window, nil))
         }
+        refreshDesktopCoverImages()
+    }
+
+    /// Shows each screen's current wallpaper on its cover. A cached picture appears at
+    /// once; a new one is decoded on the work queue, scaled to the screen (M10).
+    private func refreshDesktopCoverImages() {
+        for index in desktopCoverWindows.indices {
+            let cover = desktopCoverWindows[index]
+            let url = NSWorkspace.shared.desktopImageURL(for: cover.screen)
+            guard url != cover.wallpaper || cover.window.contentView?.layer?.contents == nil else { continue }
+            desktopCoverWindows[index].wallpaper = url
+            let layer = cover.window.contentView?.layer
+            let fill = (NSWorkspace.shared.desktopImageOptions(for: cover.screen)?[.fillColor] as? NSColor)?.cgColor
+                ?? NSColor.windowBackgroundColor.cgColor
+            guard let url, let rt else {
+                layer?.contents = nil
+                layer?.backgroundColor = fill
+                continue
+            }
+            let maxPixels = Int(
+                clamping: max(cover.screen.frame.width, cover.screen.frame.height) * cover.screen.backingScaleFactor,
+                in: 256...16_384,
+                nanDefault: 4096
+            )
+            let key = "\(url.path)@\(maxPixels)"
+            if let cached = wallpaperCache[key] {
+                layer?.contents = cached.image
+                continue
+            }
+            layer?.contents = nil
+            layer?.backgroundColor = fill
+            let window = cover.window
+            rt.task("tweaks.wallpaper") { [weak self] in
+                let decoded = try? await rt.blocking("tweaks.wallpaperDecode", timeout: .seconds(10), coalesce: false) {
+                    Self.decodeWallpaper(url, maxPixels: maxPixels)
+                }
+                guard let self, let decoded = decoded ?? nil else { return }
+                self.storeWallpaper(decoded, key: key)
+                guard let cover = self.desktopCoverWindows.first(where: { $0.window === window }),
+                      cover.wallpaper == url else { return }
+                window.contentView?.layer?.contents = decoded.image
+            }
+        }
+    }
+
+    private func storeWallpaper(_ wallpaper: DecodedWallpaper, key: String) {
+        wallpaperCache[key] = wallpaper
+        wallpaperCacheOrder.removeAll { $0 == key }
+        wallpaperCacheOrder.append(key)
+        while wallpaperCacheOrder.count > Self.wallpaperCacheLimit {
+            wallpaperCache.removeValue(forKey: wallpaperCacheOrder.removeFirst())
+        }
+    }
+
+    private nonisolated static func decodeWallpaper(_ url: URL, maxPixels: Int) -> DecodedWallpaper? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return DecodedWallpaper(image: image)
     }
 
     private func removeDesktopIconOverlays() {
-        for win in desktopCoverWindows {
-            win.orderOut(nil)
-            win.close()
+        for cover in desktopCoverWindows {
+            cover.window.orderOut(nil)
+            cover.window.close()
         }
         desktopCoverWindows.removeAll()
+        wallpaperCache.removeAll()
+        wallpaperCacheOrder.removeAll()
     }
+
+    // MARK: Keyboard lock
 
     public func toggleCleanLock() {
         if isCleanLockActive {
@@ -914,9 +994,12 @@ public final class MacOSTweaksModule: UtilityModule {
     }
 
     public func activateCleanLock() {
-        guard let context = moduleContext else { return }
-        guard context.permissionCenter.accessibilityGranted else {
-            context.permissionCenter.request(.accessibility)
+        guard let rt else { return }
+        guard RigAXIsTrustedForAllApplications() else {
+            RigAXPromptForAllApplications()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
             HUDController.shared.show(
                 symbol: "hand.raised",
                 title: "Accessibility Required",
@@ -934,11 +1017,11 @@ public final class MacOSTweaksModule: UtilityModule {
             state.escHoldSession &+= 1
         }
 
-        context.eventTap.setKeyHandler(id: "\(id).cleanLock", priority: 5) { [weak self] type, keyCode, _, _ in
+        setKeyHandler("cleanLock", priority: 5) { [weak self] type, keyCode, _, _ in
             guard let self else { return .passThrough }
             return self.handleCleanLockKey(type: type, keyCode: keyCode)
         }
-        context.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", priority: 5) { [weak self] _, _, _ in
+        setMediaHandler("cleanLockMedia", priority: 5) { [weak self] _, _, _ in
             guard let self else { return .passThrough }
             let active = self.tapState.withLock { $0.cleanLockActive }
             return active ? .swallow : .passThrough
@@ -952,14 +1035,10 @@ public final class MacOSTweaksModule: UtilityModule {
         )
 
         cleanLockSafetyTask?.cancel()
-        cleanLockSafetyTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled && self.cleanLockSecondsRemaining > 0 {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-                self.cleanLockSecondsRemaining -= 1
-            }
-            if !Task.isCancelled && self.isCleanLockActive {
+        cleanLockSafetyTask = rt.every(.seconds(1), "tweaks.cleanLockCountdown", pauseWhileAsleep: false) { [weak self] in
+            guard let self, self.isCleanLockActive else { return }
+            self.cleanLockSecondsRemaining -= 1
+            if self.cleanLockSecondsRemaining <= 0 {
                 self.deactivateCleanLock(showHUD: true)
             }
         }
@@ -980,8 +1059,8 @@ public final class MacOSTweaksModule: UtilityModule {
             state.escHoldSession &+= 1
         }
 
-        moduleContext?.eventTap.setKeyHandler(id: "\(id).cleanLock", handler: nil)
-        moduleContext?.eventTap.setMediaKeyHandler(id: "\(id).cleanLockMedia", handler: nil)
+        setKeyHandler("cleanLock", nil)
+        setMediaHandler("cleanLockMedia", nil)
 
         if wasActive && showHUD {
             HUDController.shared.show(
@@ -992,7 +1071,7 @@ public final class MacOSTweaksModule: UtilityModule {
         }
     }
 
-    private nonisolated func handleCleanLockKey(type: CGEventType, keyCode: UInt32) -> EventTapDecision {
+    private nonisolated func handleCleanLockKey(type: CGEventType, keyCode: UInt32) -> InputDecision {
         let isActive = tapState.withLock { $0.cleanLockActive }
         guard isActive else { return .passThrough }
 
@@ -1030,9 +1109,10 @@ public final class MacOSTweaksModule: UtilityModule {
 
     private func beginEscUnlockHold(session: UInt64) {
         escUnlockTask?.cancel()
+        guard let rt else { return }
         let start = CFAbsoluteTimeGetCurrent()
         let required = Self.escUnlockHoldSeconds
-        escUnlockTask = Task { @MainActor [weak self] in
+        escUnlockTask = rt.task("tweaks.escUnlock") { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
                 let elapsed = CFAbsoluteTimeGetCurrent() - start
@@ -1055,78 +1135,147 @@ public final class MacOSTweaksModule: UtilityModule {
         }
     }
 
+    // MARK: Eject (M3)
+
     public func ejectExternalDisks() {
+        guard let rt else { return }
+        rt.task("tweaks.eject") {
+            let volumes: [VolumeCandidate]
+            do {
+                volumes = try await rt.blocking("tweaks.listVolumes", timeout: .seconds(5)) { Self.mountedVolumes() }
+            } catch {
+                HUDController.shared.show(symbol: "eject", title: "Couldn't List Disks", duration: 1.2)
+                return
+            }
+            let targets = EjectPlan.targets(volumes)
+            guard !targets.isEmpty else {
+                HUDController.shared.show(symbol: "eject", title: "No Disks to Eject", duration: 1.0)
+                return
+            }
+            HUDController.shared.show(
+                symbol: "eject",
+                title: "Ejecting \(targets.count) Disk\(targets.count == 1 ? "" : "s")…",
+                duration: 1.0
+            )
+
+            let ejected = await withTaskGroup(of: Bool.self) { group -> Int in
+                for target in targets {
+                    let url = target.url
+                    group.addTask {
+                        do {
+                            try await withTimeout(.seconds(30)) {
+                                try await FileManager.default.unmountVolume(at: url, options: [.allPartitionsAndEjectDisk])
+                            }
+                            return true
+                        } catch {
+                            return false
+                        }
+                    }
+                }
+                var count = 0
+                for await success in group where success {
+                    count += 1
+                }
+                return count
+            }
+            if ejected < targets.count {
+                rt.log.info("eject: \(targets.count - ejected) of \(targets.count) disk(s) could not be ejected")
+            }
+
+            let title = ejected > 0
+                ? "Ejected \(ejected) Disk\(ejected == 1 ? "" : "s")"
+                : "Disk Busy"
+            let subtitle = ejected < targets.count
+                ? "\(targets.count - ejected) could not be ejected"
+                : nil
+            HUDController.shared.show(symbol: "eject.fill", title: title, subtitle: subtitle, duration: 1.2)
+        }
+    }
+
+    /// Mounted volumes with what DiskArbitration says about their disks. Work queue only.
+    private nonisolated static func mountedVolumes() -> [VolumeCandidate] {
         let keys: [URLResourceKey] = [
             .volumeIsRemovableKey,
             .volumeIsEjectableKey,
-            .volumeIsInternalKey,
             .volumeIsLocalKey,
+            .volumeIsRootFileSystemKey,
             .volumeLocalizedNameKey
         ]
-        let volumes = FileManager.default.mountedVolumeURLs(
+        let urls = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys,
             options: [.skipHiddenVolumes]
         ) ?? []
-
-        let ejectable = volumes.filter { url in
-            guard url.path != "/",
-                  let vals = try? url.resourceValues(forKeys: Set(keys)) else {
-                return false
+        let session = DASessionCreate(kCFAllocatorDefault)
+        return urls.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            var isDiskImage: Bool?
+            var wholeDisk: String?
+            if let session, let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL) {
+                let description = DADiskCopyDescription(disk) as? [String: Any]
+                isDiskImage = EjectPlan.isDiskImage(
+                    model: description?[kDADiskDescriptionDeviceModelKey as String] as? String,
+                    deviceProtocol: description?[kDADiskDescriptionDeviceProtocolKey as String] as? String
+                )
+                if let whole = DADiskCopyWholeDisk(disk),
+                   let wholeDescription = DADiskCopyDescription(whole) as? [String: Any] {
+                    wholeDisk = wholeDescription[kDADiskDescriptionMediaBSDNameKey as String] as? String
+                }
             }
-            let isRemovable = vals.volumeIsRemovable ?? false
-            let isEjectable = vals.volumeIsEjectable ?? false
-            let isExternal = vals.volumeIsInternal == false
-            return isRemovable || isEjectable || isExternal
+            return VolumeCandidate(
+                url: url,
+                name: values.volumeLocalizedName ?? url.lastPathComponent,
+                isRootFileSystem: values.volumeIsRootFileSystem ?? (url.path == "/"),
+                isEjectable: values.volumeIsEjectable ?? false,
+                isRemovable: values.volumeIsRemovable ?? false,
+                isLocal: values.volumeIsLocal ?? false,
+                isDiskImage: isDiskImage,
+                wholeDisk: wholeDisk
+            )
         }
-
-        guard !ejectable.isEmpty else {
-            HUDController.shared.show(symbol: "eject", title: "No Disks to Eject", duration: 1.0)
-            return
-        }
-
-        var ejectedCount = 0
-        for url in ejectable {
-            do {
-                try NSWorkspace.shared.unmountAndEjectDevice(at: url)
-                ejectedCount += 1
-            } catch {
-            }
-        }
-
-        let title = ejectedCount > 0
-            ? "Ejected \(ejectedCount) Disk\(ejectedCount == 1 ? "" : "s")"
-            : "Disk Busy"
-        let subtitle = ejectedCount < ejectable.count
-            ? "\(ejectable.count - ejectedCount) could not be ejected"
-            : nil
-        HUDController.shared.show(symbol: "eject.fill", title: title, subtitle: subtitle, duration: 1.2)
     }
 
-    public func emptyTrash() {
-        let fm = FileManager.default
-        guard let trashURL = fm.urls(for: .trashDirectory, in: .userDomainMask).first else {
-            return
-        }
-        let items = (try? fm.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil)) ?? []
-        guard !items.isEmpty else {
-            HUDController.shared.show(symbol: "trash", title: "Trash Empty", duration: 1.0)
-            return
-        }
+    // MARK: Empty Trash (M2)
 
-        var removed = 0
-        for item in items {
+    public func emptyTrash() {
+        guard let rt else { return }
+        guard let trashURL = FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first else {
+            return
+        }
+        rt.task("tweaks.emptyTrash") {
+            let result: TrashEmptyResult
             do {
-                try fm.removeItem(at: item)
-                removed += 1
+                result = try await rt.blocking("tweaks.emptyTrash", timeout: .seconds(300)) {
+                    TrashEmptier.empty(trashURL)
+                }
             } catch {
+                HUDController.shared.show(symbol: "trash", title: "Still Emptying the Trash", duration: 1.4)
+                return
+            }
+            switch result {
+            case .unreadable:
+                rt.log.error("empty trash: the Trash could not be read")
+                HUDController.shared.show(
+                    symbol: "exclamationmark.triangle.fill",
+                    title: "Can't Read the Trash",
+                    subtitle: "Allow Full Disk Access for Rig",
+                    duration: 1.8
+                )
+            case .alreadyEmpty:
+                HUDController.shared.show(symbol: "trash", title: "Trash Empty", duration: 1.0)
+            case .emptied(let removed, let failed):
+                if failed > 0 {
+                    rt.log.error("empty trash: \(failed) item(s) could not be removed")
+                }
+                HUDController.shared.show(
+                    symbol: "trash.fill",
+                    title: "Trash Emptied",
+                    subtitle: failed > 0
+                        ? "\(failed) item\(failed == 1 ? "" : "s") could not be removed"
+                        : "\(removed) item\(removed == 1 ? "" : "s")",
+                    duration: 1.2
+                )
             }
         }
-        HUDController.shared.show(
-            symbol: "trash.fill",
-            title: "Trash Emptied",
-            subtitle: "\(removed) item\(removed == 1 ? "" : "s")",
-            duration: 1.2
-        )
     }
 
     private nonisolated static func postSyntheticKey(keyCode: CGKeyCode, flags: CGEventFlags) {
@@ -1142,11 +1291,11 @@ public final class MacOSTweaksModule: UtilityModule {
         up.post(tap: .cgSessionEventTap)
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
         AnyView(MacOSTweaksSettingsView(context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "macosTweaks.desktop") { DesktopTile(module: self) },
             ControlCenterItem(id: "macosTweaks.utilities", width: .full) { UtilitiesCard(module: self) }
@@ -1211,20 +1360,16 @@ private struct UtilitiesCard: View {
 }
 
 private struct MacOSTweaksSettingsView: View {
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
     private var config: MacOSTweaksConfig {
-        context.configStore.decodeModuleConfig(
-            MacOSTweaksConfig.self,
-            moduleID: RigModuleID.macosTweaks,
-            default: .defaultValue
-        )
+        context.configStore.moduleConfig(MacOSTweaksConfig.self, moduleID: RigModuleID.macosTweaks)
     }
 
     private func updateConfig(_ mutate: (inout MacOSTweaksConfig) -> Void) {
         var copy = config
         mutate(&copy)
-        context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.macosTweaks)
+        context.configStore.setModuleConfig(copy, moduleID: RigModuleID.macosTweaks)
     }
 
     private func binding(_ keyPath: WritableKeyPath<MacOSTweaksConfig, Bool>) -> Binding<Bool> {

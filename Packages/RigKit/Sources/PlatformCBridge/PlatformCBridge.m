@@ -185,42 +185,6 @@ bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo) {
     return true;
 }
 
-// MARK: - Keyboard Layout Translation (UCKeyTranslate)
-
-bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen) {
-    if (!buffer || bufferLen <= 1) return false;
-    TISInputSourceRef source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
-    if (!source) return false;
-    CFDataRef layoutData = (CFDataRef)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
-    if (!layoutData) {
-        CFRelease(source);
-        return false;
-    }
-    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(layoutData);
-    UInt32 deadKeyState = 0;
-    UniChar chars[4];
-    UniCharCount actualLen = 0;
-    OSStatus status = UCKeyTranslate(
-        layout,
-        (UInt16)keyCode,
-        kUCKeyActionDisplay,
-        0,
-        LMGetKbdType(),
-        kUCKeyTranslateNoDeadKeysBit,
-        &deadKeyState,
-        4,
-        &actualLen,
-        chars
-    );
-    CFRelease(source);
-    if (status != noErr || actualLen == 0) return false;
-    NSString *str = [[NSString stringWithCharacters:chars length:actualLen] uppercaseString];
-    const char *utf8 = [str UTF8String];
-    if (!utf8 || utf8[0] == '\0') return false;
-    strlcpy(buffer, utf8, (size_t)bufferLen);
-    return true;
-}
-
 // MARK: - Mouse Acceleration
 
 #pragma clang diagnostic push
@@ -680,6 +644,15 @@ static IOAVServiceCreateWithServiceFn gIOAVCreate = NULL;
 static IOAVServiceWriteI2CFn gIOAVWrite = NULL;
 static IOAVServiceReadI2CFn gIOAVRead = NULL;
 
+/// Rig's virtual displays use these IDs (see RigCreateVirtualDisplay). The index fallback
+/// in RigDDCAssignDisplayIDs never hands one of them to a monitor.
+static const uint32_t kRigVirtualDisplayVendorID = 0x5678;
+static const uint32_t kRigVirtualDisplayProductID = 0x1234;
+
+/// More external proxies than any Mac drives; extra ones are ignored, never leaked.
+#define RIG_DDC_MAX_PROXIES 16
+#define RIG_DDC_MAX_ONLINE_DISPLAYS 32
+
 static void RigLoadIOAVSymbols(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -691,7 +664,25 @@ static void RigLoadIOAVSymbols(void) {
     });
 }
 
-static void RigExtractDisplayMetadata(io_service_t avProxyService, RigDDCDisplayInfo *info) {
+/// One external DCPAVServiceProxy. The service is retained; release it with
+/// RigDDCReleaseProxies.
+typedef struct {
+    io_service_t service;
+    RigDDCDisplayKey key;
+    uint32_t handle;
+    char name[128];
+} RigDDCProxy;
+
+static bool RigDDCCopyUInt32(CFTypeRef value, uint32_t *out) {
+    if (!value || !out || CFGetTypeID(value) != CFNumberGetTypeID()) return false;
+    int64_t wide = 0;
+    if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &wide)) return false;
+    if (wide < 0 || wide > (int64_t)UINT32_MAX) return false;
+    *out = (uint32_t)wide;
+    return true;
+}
+
+static void RigExtractDisplayMetadata(io_service_t avProxyService, RigDDCProxy *proxy) {
     // Walk up the IORegistry parents to find AppleCLCD2 / IOMFB DisplayAttributes / ProductAttributes
     io_registry_entry_t current = avProxyService;
     IOObjectRetain(current);
@@ -703,15 +694,14 @@ static void RigExtractDisplayMetadata(io_service_t avProxyService, RigDDCDisplay
             if (prod && CFGetTypeID(prod) == CFDictionaryGetTypeID()) {
                 CFStringRef name = CFDictionaryGetValue(prod, CFSTR("ProductName"));
                 if (name && CFGetTypeID(name) == CFStringGetTypeID()) {
-                    CFStringGetCString(name, info->name, sizeof(info->name), kCFStringEncodingUTF8);
+                    CFStringGetCString(name, proxy->name, sizeof(proxy->name), kCFStringEncodingUTF8);
                 }
-                CFNumberRef vid = CFDictionaryGetValue(prod, CFSTR("LegacyManufacturerID"));
-                if (vid) CFNumberGetValue(vid, kCFNumberSInt32Type, &info->vendorID);
-                CFNumberRef pid = CFDictionaryGetValue(prod, CFSTR("ProductID"));
-                if (pid) CFNumberGetValue(pid, kCFNumberSInt32Type, &info->productID);
+                RigDDCCopyUInt32(CFDictionaryGetValue(prod, CFSTR("LegacyManufacturerID")), &proxy->key.vendorID);
+                RigDDCCopyUInt32(CFDictionaryGetValue(prod, CFSTR("ProductID")), &proxy->key.productID);
+                RigDDCCopyUInt32(CFDictionaryGetValue(prod, CFSTR("SerialNumber")), &proxy->key.serialNumber);
             }
             CFRelease(attrsRef);
-            if (info->name[0] != '\0') {
+            if (proxy->name[0] != '\0') {
                 IOObjectRelease(current);
                 return;
             }
@@ -729,67 +719,133 @@ static void RigExtractDisplayMetadata(io_service_t avProxyService, RigDDCDisplay
     IOObjectRelease(current);
 }
 
-static uint32_t RigMatchCGDisplayID(uint32_t vendorID, uint32_t productID, uint32_t fallbackExternalIndex) {
-    CGDirectDisplayID active[16];
-    uint32_t count = 0;
-    if (CGGetOnlineDisplayList(16, active, &count) != kCGErrorSuccess) {
-        return 0;
+static uint32_t RigFNV1a(uint32_t hash, const void *bytes, size_t length) {
+    const uint8_t *p = (const uint8_t *)bytes;
+    for (size_t i = 0; i < length; i++) {
+        hash ^= p[i];
+        hash *= 16777619u;
     }
-    uint32_t externalIdx = 0;
-    uint32_t fallbackID = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        CGDirectDisplayID did = active[i];
-        if (CGDisplayIsBuiltin(did)) continue;
-        if (vendorID != 0 && productID != 0) {
-            if (CGDisplayVendorNumber(did) == vendorID && CGDisplayModelNumber(did) == productID) {
-                return did;
-            }
-        }
-        if (externalIdx == fallbackExternalIndex) {
-            fallbackID = did;
-        }
-        externalIdx++;
-    }
-    return fallbackID;
+    return hash;
 }
 
-static CFTypeRef RigCopyAVServiceAtIndex(uint32_t targetIndex) {
-    RigLoadIOAVSymbols();
-    if (!gIOAVCreate) return NULL;
+uint32_t RigDDCDisplayHandle(RigDDCDisplayKey key, const char *location) {
+    uint32_t hash = 2166136261u;
+    hash = RigFNV1a(hash, &key.vendorID, sizeof(key.vendorID));
+    hash = RigFNV1a(hash, &key.productID, sizeof(key.productID));
+    hash = RigFNV1a(hash, &key.serialNumber, sizeof(key.serialNumber));
+    if (location) {
+        hash = RigFNV1a(hash, location, strlen(location));
+    }
+    return hash & 0x7FFFFFFFu;
+}
 
-    io_iterator_t iter = 0;
-    kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iter);
-    if (kr != KERN_SUCCESS) return NULL;
+static bool RigDDCHasModel(RigDDCDisplayKey key) {
+    return key.vendorID != 0 && key.productID != 0;
+}
 
-    uint32_t idx = 0;
-    CFTypeRef result = NULL;
-    io_service_t service = 0;
-    while ((service = IOIteratorNext(iter)) != 0) {
-        CFTypeRef loc = IORegistryEntryCreateCFProperty(service, CFSTR("Location"), kCFAllocatorDefault, 0);
-        BOOL isExternal = NO;
-        if (loc) {
-            if (CFGetTypeID(loc) == CFStringGetTypeID()) {
-                isExternal = CFEqual((CFStringRef)loc, CFSTR("External"));
-            }
-            CFRelease(loc);
-        }
-        if (isExternal) {
-            if (idx == targetIndex) {
-                result = gIOAVCreate(kCFAllocatorDefault, service);
-                IOObjectRelease(service);
+static bool RigDDCSameModel(RigDDCDisplayKey key, const RigDDCOnlineDisplay *display) {
+    return display->vendorID == key.vendorID && display->productID == key.productID;
+}
+
+/// Serial numbers rule a display out only when both sides know theirs and they differ.
+static bool RigDDCSerialCompatible(uint32_t a, uint32_t b) {
+    return a == 0 || b == 0 || a == b;
+}
+
+void RigDDCAssignDisplayIDs(
+    const RigDDCDisplayKey *keys,
+    int32_t keyCount,
+    const RigDDCOnlineDisplay *displays,
+    int32_t displayCount,
+    uint32_t *outDisplayIDs
+) {
+    if (!outDisplayIDs || keyCount <= 0) return;
+    for (int32_t i = 0; i < keyCount; i++) outDisplayIDs[i] = 0;
+    if (!keys || !displays || displayCount <= 0) return;
+    if (displayCount > RIG_DDC_MAX_ONLINE_DISPLAYS) displayCount = RIG_DDC_MAX_ONLINE_DISPLAYS;
+    bool claimed[RIG_DDC_MAX_ONLINE_DISPLAYS] = { false };
+
+    // 1. Same model and the same serial number.
+    for (int32_t i = 0; i < keyCount; i++) {
+        if (!RigDDCHasModel(keys[i]) || keys[i].serialNumber == 0) continue;
+        for (int32_t j = 0; j < displayCount; j++) {
+            if (!claimed[j] && RigDDCSameModel(keys[i], &displays[j]) && displays[j].serialNumber == keys[i].serialNumber) {
+                outDisplayIDs[i] = displays[j].displayID;
+                claimed[j] = true;
                 break;
             }
-            idx++;
         }
-        IOObjectRelease(service);
     }
-    IOObjectRelease(iter);
-    return result;
+    // 2. Same model, serial unknown on one side: the next one not taken, so two identical
+    //    monitors get one each instead of both getting the first.
+    for (int32_t i = 0; i < keyCount; i++) {
+        if (outDisplayIDs[i] != 0 || !RigDDCHasModel(keys[i])) continue;
+        for (int32_t j = 0; j < displayCount; j++) {
+            if (!claimed[j] && RigDDCSameModel(keys[i], &displays[j]) && RigDDCSerialCompatible(keys[i].serialNumber, displays[j].serialNumber)) {
+                outDisplayIDs[i] = displays[j].displayID;
+                claimed[j] = true;
+                break;
+            }
+        }
+    }
+    // 3. A second proxy for a display that is already taken (some docks expose two).
+    for (int32_t i = 0; i < keyCount; i++) {
+        if (outDisplayIDs[i] != 0 || !RigDDCHasModel(keys[i])) continue;
+        for (int32_t j = 0; j < displayCount; j++) {
+            if (claimed[j] && RigDDCSameModel(keys[i], &displays[j]) && RigDDCSerialCompatible(keys[i].serialNumber, displays[j].serialNumber)) {
+                outDisplayIDs[i] = displays[j].displayID;
+                break;
+            }
+        }
+    }
+    // 4. Nothing matched: the next external display not taken. Never one of Rig's virtual
+    //    displays, and never a monitor of the same model with another serial number.
+    for (int32_t i = 0; i < keyCount; i++) {
+        if (outDisplayIDs[i] != 0) continue;
+        for (int32_t j = 0; j < displayCount; j++) {
+            bool isRigVirtual = displays[j].vendorID == kRigVirtualDisplayVendorID && displays[j].productID == kRigVirtualDisplayProductID;
+            bool isOtherUnit = RigDDCHasModel(keys[i]) && RigDDCSameModel(keys[i], &displays[j])
+                && !RigDDCSerialCompatible(keys[i].serialNumber, displays[j].serialNumber);
+            if (!claimed[j] && !isRigVirtual && !isOtherUnit) {
+                outDisplayIDs[i] = displays[j].displayID;
+                claimed[j] = true;
+                break;
+            }
+        }
+    }
 }
 
-int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCount) {
+uint16_t RigDDCScaledValue(int64_t percent, int64_t maxValue) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    if (maxValue < 1) maxValue = 1;
+    if (maxValue > UINT16_MAX) maxValue = UINT16_MAX;
+    // Rounds half up; the result is at most maxValue, so it always fits.
+    return (uint16_t)((percent * maxValue + 50) / 100);
+}
+
+int32_t RigDDCPercent(uint16_t current, uint16_t maxValue) {
+    if (maxValue == 0) return 0;
+    uint32_t value = current > maxValue ? maxValue : current;
+    return (int32_t)(((uint64_t)value * 100u) / maxValue);
+}
+
+static void RigDDCReleaseProxies(RigDDCProxy *proxies, int32_t count) {
+    for (int32_t i = 0; i < count; i++) {
+        if (proxies[i].service) {
+            IOObjectRelease(proxies[i].service);
+            proxies[i].service = 0;
+        }
+    }
+}
+
+/// Collects the external proxies and gives each a handle from its model, serial number and
+/// IORegistry path (the port it hangs off). A handle stays the same across calls and worker
+/// restarts while the same monitor sits on the same port, and never resolves to a different
+/// monitor after a hot-plug (D11).
+static int32_t RigDDCCollectProxies(RigDDCProxy *out, int32_t maxCount) {
     RigLoadIOAVSymbols();
-    if (!buffer || maxCount <= 0) return 0;
+    if (!out || maxCount <= 0) return 0;
 
     io_iterator_t iter = 0;
     kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iter);
@@ -797,7 +853,8 @@ int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCo
 
     int32_t found = 0;
     io_service_t service = 0;
-    while ((service = IOIteratorNext(iter)) != 0 && found < maxCount) {
+    // Test the count before taking the next entry, so no entry is left unreleased.
+    while (found < maxCount && (service = IOIteratorNext(iter)) != 0) {
         CFTypeRef loc = IORegistryEntryCreateCFProperty(service, CFSTR("Location"), kCFAllocatorDefault, 0);
         BOOL isExternal = NO;
         if (loc) {
@@ -806,29 +863,121 @@ int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCo
             }
             CFRelease(loc);
         }
-        if (isExternal) {
-            RigDDCDisplayInfo *info = &buffer[found];
-            memset(info, 0, sizeof(RigDDCDisplayInfo));
-            info->index = (uint32_t)found;
-            info->supportsDDC = (gIOAVCreate != NULL && gIOAVWrite != NULL);
-            RigExtractDisplayMetadata(service, info);
-            if (info->name[0] == '\0') {
-                snprintf(info->name, sizeof(info->name), "External Display %d", found + 1);
-            }
-            info->cgDisplayID = RigMatchCGDisplayID(info->vendorID, info->productID, (uint32_t)found);
-            found++;
+        if (!isExternal) {
+            IOObjectRelease(service);
+            continue;
         }
-        IOObjectRelease(service);
+
+        RigDDCProxy *proxy = &out[found];
+        memset(proxy, 0, sizeof(*proxy));
+        proxy->service = service;
+        RigExtractDisplayMetadata(service, proxy);
+
+        io_string_t path;
+        char location[sizeof(io_string_t)];
+        if (IORegistryEntryGetPath(service, kIOServicePlane, path) == KERN_SUCCESS) {
+            strlcpy(location, path, sizeof(location));
+        } else {
+            snprintf(location, sizeof(location), "external#%d", found);
+        }
+        uint32_t handle = RigDDCDisplayHandle(proxy->key, location);
+        // Unique within one enumeration. The registry order is the same for every caller,
+        // so a collision resolves the same way each time.
+        bool clash = true;
+        while (clash) {
+            clash = false;
+            for (int32_t i = 0; i < found; i++) {
+                if (out[i].handle == handle) {
+                    handle = (handle + 1) & 0x7FFFFFFFu;
+                    clash = true;
+                    break;
+                }
+            }
+        }
+        proxy->handle = handle;
+        found++;
     }
     IOObjectRelease(iter);
     return found;
 }
 
-bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value) {
+static int32_t RigDDCCopyOnlineExternalDisplays(RigDDCOnlineDisplay *out, int32_t maxCount) {
+    CGDirectDisplayID online[RIG_DDC_MAX_ONLINE_DISPLAYS];
+    uint32_t count = 0;
+    if (CGGetOnlineDisplayList(RIG_DDC_MAX_ONLINE_DISPLAYS, online, &count) != kCGErrorSuccess) {
+        return 0;
+    }
+    int32_t written = 0;
+    for (uint32_t i = 0; i < count && written < maxCount; i++) {
+        CGDirectDisplayID did = online[i];
+        if (CGDisplayIsBuiltin(did)) continue;
+        out[written].displayID = did;
+        out[written].vendorID = CGDisplayVendorNumber(did);
+        out[written].productID = CGDisplayModelNumber(did);
+        out[written].serialNumber = CGDisplaySerialNumber(did);
+        written++;
+    }
+    return written;
+}
+
+/// The IOAVService of the proxy with this handle, or NULL when that monitor is gone.
+static CFTypeRef RigCopyAVServiceForHandle(uint32_t handle) {
+    RigDDCProxy proxies[RIG_DDC_MAX_PROXIES];
+    int32_t count = RigDDCCollectProxies(proxies, RIG_DDC_MAX_PROXIES);
+    CFTypeRef result = NULL;
+    if (gIOAVCreate) {
+        for (int32_t i = 0; i < count; i++) {
+            if (proxies[i].handle == handle) {
+                result = gIOAVCreate(kCFAllocatorDefault, proxies[i].service);
+                break;
+            }
+        }
+    }
+    RigDDCReleaseProxies(proxies, count);
+    return result;
+}
+
+int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCount) {
+    if (!buffer || maxCount <= 0) return 0;
+
+    RigDDCProxy proxies[RIG_DDC_MAX_PROXIES];
+    int32_t count = RigDDCCollectProxies(proxies, RIG_DDC_MAX_PROXIES);
+
+    RigDDCDisplayKey keys[RIG_DDC_MAX_PROXIES];
+    for (int32_t i = 0; i < count; i++) {
+        keys[i] = proxies[i].key;
+    }
+    RigDDCOnlineDisplay online[RIG_DDC_MAX_ONLINE_DISPLAYS];
+    int32_t onlineCount = RigDDCCopyOnlineExternalDisplays(online, RIG_DDC_MAX_ONLINE_DISPLAYS);
+    uint32_t displayIDs[RIG_DDC_MAX_PROXIES] = { 0 };
+    RigDDCAssignDisplayIDs(keys, count, online, onlineCount, displayIDs);
+
+    bool canWrite = gIOAVCreate != NULL && gIOAVWrite != NULL;
+    int32_t written = 0;
+    for (int32_t i = 0; i < count && written < maxCount; i++) {
+        RigDDCDisplayInfo *info = &buffer[written];
+        memset(info, 0, sizeof(RigDDCDisplayInfo));
+        info->index = proxies[i].handle;
+        info->cgDisplayID = displayIDs[i];
+        info->vendorID = proxies[i].key.vendorID;
+        info->productID = proxies[i].key.productID;
+        info->serialNumber = proxies[i].key.serialNumber;
+        info->supportsDDC = canWrite;
+        strlcpy(info->name, proxies[i].name, sizeof(info->name));
+        if (info->name[0] == '\0') {
+            snprintf(info->name, sizeof(info->name), "External Display %d", written + 1);
+        }
+        written++;
+    }
+    RigDDCReleaseProxies(proxies, count);
+    return written;
+}
+
+bool RigDDCWriteVCP(uint32_t displayHandle, uint8_t vcpCode, uint16_t value) {
     RigLoadIOAVSymbols();
     if (!gIOAVCreate || !gIOAVWrite) return false;
 
-    CFTypeRef avService = RigCopyAVServiceAtIndex(displayIndex);
+    CFTypeRef avService = RigCopyAVServiceForHandle(displayHandle);
     if (!avService) return false;
 
     uint8_t packet[6];
@@ -856,11 +1005,11 @@ bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value) {
     return ok;
 }
 
-bool RigDDCReadVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t *outCurrent, uint16_t *outMax) {
+bool RigDDCReadVCP(uint32_t displayHandle, uint8_t vcpCode, uint16_t *outCurrent, uint16_t *outMax) {
     RigLoadIOAVSymbols();
     if (!gIOAVCreate || !gIOAVWrite || !gIOAVRead) return false;
 
-    CFTypeRef avService = RigCopyAVServiceAtIndex(displayIndex);
+    CFTypeRef avService = RigCopyAVServiceForHandle(displayHandle);
     if (!avService) return false;
 
     uint8_t request[4];
@@ -1073,14 +1222,19 @@ void RigMenuBarVisibilityInvalidate(id assertion) {
 
 // MARK: - Virtual Display (CGVirtualDisplay runtime bridge)
 
+#import <os/log.h>
+
 id RigCreateVirtualDisplay(
     const char *name,
     uint32_t width,
     uint32_t height,
     uint32_t ppi,
     bool hiDPI,
+    uint32_t serialNumber,
     uint32_t *outDisplayID
 ) {
+    if (outDisplayID) *outDisplayID = 0;
+
     Class descClass = NSClassFromString(@"CGVirtualDisplayDescriptor");
     Class displayClass = NSClassFromString(@"CGVirtualDisplay");
     Class settingsClass = NSClassFromString(@"CGVirtualDisplaySettings");
@@ -1088,84 +1242,74 @@ id RigCreateVirtualDisplay(
     if (!descClass || !displayClass || !settingsClass || !modeClass) {
         return nil;
     }
-
-    id desc = [[descClass alloc] init];
-    if (!desc) return nil;
-
-    NSString *nsName = name ? [NSString stringWithUTF8String:name] : @"Rig Virtual Display";
-    [desc setValue:nsName forKey:@"name"];
-    [desc setValue:@(width * (hiDPI ? 2 : 1)) forKey:@"maxPixelsWide"];
-    [desc setValue:@(height * (hiDPI ? 2 : 1)) forKey:@"maxPixelsHigh"];
-
-    double mmPerInch = 25.4;
-    double physW = (double)width / (double)MAX(ppi, 72u) * mmPerInch;
-    double physH = (double)height / (double)MAX(ppi, 72u) * mmPerInch;
-    [desc setValue:[NSValue valueWithSize:NSMakeSize(physW, physH)] forKey:@"sizeInMillimeters"];
-    [desc setValue:@(0x1234) forKey:@"productID"];
-    [desc setValue:@(0x5678) forKey:@"vendorID"];
-    [desc setValue:@(0x0001) forKey:@"serialNum"];
-    [desc setValue:dispatch_get_main_queue() forKey:@"queue"];
-
     SEL initDescSel = NSSelectorFromString(@"initWithDescriptor:");
-    if (![displayClass instancesRespondToSelector:initDescSel]) {
-        return nil;
-    }
-    id display = ((id (*)(id, SEL, id))objc_msgSend)([displayClass alloc], initDescSel, desc);
-    if (!display) return nil;
-
     SEL modeInitSel = NSSelectorFromString(@"initWithWidth:height:refreshRate:");
-    if (![modeClass instancesRespondToSelector:modeInitSel]) {
+    SEL applySel = NSSelectorFromString(@"applySettings:");
+    if (![displayClass instancesRespondToSelector:initDescSel]
+        || ![modeClass instancesRespondToSelector:modeInitSel]
+        || ![displayClass instancesRespondToSelector:applySel]) {
         return nil;
     }
-    id mode = ((id (*)(id, SEL, NSUInteger, NSUInteger, double))objc_msgSend)(
-        [modeClass alloc], modeInitSel, (NSUInteger)width, (NSUInteger)height, 60.0
-    );
 
-    id settings = [[settingsClass alloc] init];
-    [settings setValue:@(hiDPI ? 1 : 0) forKey:@"hiDPI"];
-    if (mode) {
+    // Declared outside @try so that ARC releases them normally after a caught exception:
+    // a display that failed must not stay alive (D7).
+    id desc = nil;
+    id display = nil;
+    id mode = nil;
+    id settings = nil;
+    uint32_t displayID = 0;
+    @try {
+        desc = [[descClass alloc] init];
+        if (!desc) return nil;
+
+        NSString *nsName = name ? [NSString stringWithUTF8String:name] : nil;
+        [desc setValue:(nsName ?: @"Rig Virtual Display") forKey:@"name"];
+        [desc setValue:@(width * (hiDPI ? 2 : 1)) forKey:@"maxPixelsWide"];
+        [desc setValue:@(height * (hiDPI ? 2 : 1)) forKey:@"maxPixelsHigh"];
+
+        double mmPerInch = 25.4;
+        double physW = (double)width / (double)MAX(ppi, 72u) * mmPerInch;
+        double physH = (double)height / (double)MAX(ppi, 72u) * mmPerInch;
+        [desc setValue:[NSValue valueWithSize:NSMakeSize(physW, physH)] forKey:@"sizeInMillimeters"];
+        [desc setValue:@(kRigVirtualDisplayProductID) forKey:@"productID"];
+        [desc setValue:@(kRigVirtualDisplayVendorID) forKey:@"vendorID"];
+        // A serial number per display, so macOS keeps their arrangements apart.
+        [desc setValue:@(serialNumber == 0 ? 1u : serialNumber) forKey:@"serialNum"];
+        [desc setValue:dispatch_get_main_queue() forKey:@"queue"];
+
+        display = ((id (*)(id, SEL, id))objc_msgSend)([displayClass alloc], initDescSel, desc);
+        if (!display) return nil;
+
+        mode = ((id (*)(id, SEL, NSUInteger, NSUInteger, double))objc_msgSend)(
+            [modeClass alloc], modeInitSel, (NSUInteger)width, (NSUInteger)height, 60.0
+        );
+        settings = [[settingsClass alloc] init];
+        if (!mode || !settings) {
+            display = nil;
+            return nil;
+        }
+        [settings setValue:@(hiDPI ? 1 : 0) forKey:@"hiDPI"];
         [settings setValue:@[mode] forKey:@"modes"];
+
+        BOOL applied = ((BOOL (*)(id, SEL, id))objc_msgSend)(display, applySel, settings);
+        if (!applied) {
+            os_log_error(OS_LOG_DEFAULT, "Rig: CGVirtualDisplay applySettings failed");
+            display = nil;
+            return nil;
+        }
+
+        id did = [display valueForKey:@"displayID"];
+        displayID = [did isKindOfClass:[NSNumber class]] ? [(NSNumber *)did unsignedIntValue] : 0;
+    } @catch (NSException *exception) {
+        os_log_error(OS_LOG_DEFAULT, "Rig: CGVirtualDisplay raised %{public}@: %{public}@", exception.name, exception.reason);
+        display = nil;
+        return nil;
     }
 
-    SEL applySel = NSSelectorFromString(@"applySettings:");
-    if ([display respondsToSelector:applySel]) {
-        ((BOOL (*)(id, SEL, id))objc_msgSend)(display, applySel, settings);
+    if (displayID == 0) {
+        display = nil;
+        return nil;
     }
-
-    if (outDisplayID) {
-        NSNumber *did = [display valueForKey:@"displayID"];
-        *outDisplayID = did ? [did unsignedIntValue] : 0;
-    }
+    if (outDisplayID) *outDisplayID = displayID;
     return display;
-}
-
-// MARK: - XPC Code Signing Audit Token Verification
-
-bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID) {
-    if (!connection || !expectedTeamID || !expectedBundleID) return false;
-
-    pid_t pid = connection.processIdentifier;
-    if (pid <= 0) return false;
-
-    NSDictionary *attrs = @{ (__bridge NSString *)kSecGuestAttributePid : @(pid) };
-    SecCodeRef guest = NULL;
-    OSStatus status = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attrs, kSecCSDefaultFlags, &guest);
-    if (status != errSecSuccess || !guest) {
-        return false;
-    }
-
-    NSString *reqString = [NSString stringWithFormat:
-        @"identifier \"%s\" and anchor apple generic and certificate leaf[subject.OU] = \"%s\"",
-        expectedBundleID, expectedTeamID];
-    SecRequirementRef requirement = NULL;
-    status = SecRequirementCreateWithString((__bridge CFStringRef)reqString, kSecCSDefaultFlags, &requirement);
-    if (status != errSecSuccess || !requirement) {
-        CFRelease(guest);
-        return false;
-    }
-
-    OSStatus valid = SecCodeCheckValidity(guest, kSecCSDefaultFlags, requirement);
-    CFRelease(requirement);
-    CFRelease(guest);
-    return valid == errSecSuccess;
 }

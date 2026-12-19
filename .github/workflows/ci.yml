@@ -11,6 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Every module is on the runtime API; a new finding fails the build.
+      # Exempt a justified line with: // rig-allow: <rule> <reason>
+      - name: Reliability lint
+        run: |
+          command -v rg >/dev/null || brew install ripgrep
+          scripts/lint-reliability.sh --list --strict
+
       - name: Check UI conventions
         run: |
           if grep -rnE '\.font\(\.system\(size:' App Packages/RigKit/Sources --exclude=CaptureAnnotationWindow.swift; then
@@ -26,7 +33,7 @@ jobs:
         working-directory: Packages/RigKit
         run: swift test
 
-      - name: Build Rig.app
+      - name: Build Rig.app (Debug)
         run: |
           xcodebuild \
             -project Rig.xcodeproj \
@@ -36,3 +43,24 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
+
+      # Release is what ships: dSYMs, the link map and CrashAttribution.json must work there.
+      - name: Build Rig.app (Release)
+        run: |
+          xcodebuild \
+            -project Rig.xcodeproj \
+            -scheme Rig \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Check app contents and crash attribution
+        run: |
+          for CONFIG in Debug Release; do
+            APP="build/DerivedData/Build/Products/${CONFIG}/Rig.app"
+            test -x "$APP/Contents/MacOS/RigSupervisor"
+            plutil -lint "$APP/Contents/Library/LaunchAgents/ai.minocorp.rig.supervisor.plist"
+            python3 scripts/gen-crash-attribution.py --verify-app "$APP" --configuration "$CONFIG"
+          done

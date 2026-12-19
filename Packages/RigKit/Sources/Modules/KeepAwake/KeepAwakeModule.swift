@@ -25,7 +25,8 @@ public enum KeepAwakeReason: Equatable, Sendable {
     case acPower
 }
 
-private struct KeepAwakeConfig: Codable, Equatable, Sendable {
+
+struct KeepAwakeConfig: ModuleConfig {
     var defaultDurationMinutes: Int = 120
     var preventDisplaySleep: Bool = true
     var watchedApps: [WatchedAppItem] = []
@@ -34,6 +35,19 @@ private struct KeepAwakeConfig: Codable, Equatable, Sendable {
     var autoActivateOnAC: Bool = false
     var clamshellEnabled: Bool = false
     var showMenuBarIcon: Bool = false
+    /// The one-time offer to undo a `disablesleep` left by an earlier version was answered (§13).
+    var sleepRestoreOfferAnswered: Bool = false
+
+    /// 0 means indefinitely; a day is far more than the longest preset.
+    static let durationRange = 0...(24 * 60)
+    static let lowBatteryRange = 5...50
+
+    func sanitized() -> KeepAwakeConfig {
+        var copy = self
+        copy.defaultDurationMinutes = defaultDurationMinutes.clamped(to: Self.durationRange)
+        copy.lowBatteryPercent = lowBatteryPercent.clamped(to: Self.lowBatteryRange)
+        return copy
+    }
 }
 
 public struct PowerSourceSnapshot: Equatable, Sendable {
@@ -74,12 +88,13 @@ public struct PowerSourceSnapshot: Equatable, Sendable {
 @MainActor
 @Observable
 public final class KeepAwakeState {
+    /// True only while the power assertion exists (C7).
     public var isActive: Bool = false
     public var reason: KeepAwakeReason?
     public var selectedMinutes: Int = 120
     public var endDate: Date?
     public var remainingSeconds: Int?
-    public var power: PowerSourceSnapshot = PowerSourceSnapshot.current()
+    public var power: PowerSourceSnapshot = PowerSourceSnapshot()
 
     public var preventDisplaySleep: Bool = true
     public var watchedApps: [WatchedAppItem] = []
@@ -90,6 +105,11 @@ public final class KeepAwakeState {
     public var clamshellEnabled: Bool = false
     public var clamshellApplied: Bool = false
     public var showMenuBarIcon: Bool = false
+
+    /// Sleep is disabled system-wide and Rig's helper did not do it (§13).
+    public var staleSleepOffer: Bool = false
+    public var isRestoringSleep: Bool = false
+    public var restoreSleepError: String?
 
     public var tileStatus: String {
         guard isActive else { return "Off" }
@@ -136,14 +156,46 @@ private func rigPowerSourceCallback(_ context: UnsafeMutableRawPointer?) {
     box.onChange()
 }
 
+/// The IOPowerSources change notification, a run loop source on the main run loop. The
+/// runtime has no API for it, so the module removes it through `rt.onClose`.
+@MainActor
+private final class PowerSourceObserver {
+    private var source: CFRunLoopSource?
+    private var unmanaged: Unmanaged<PowerCallbackBox>?
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        let box = PowerCallbackBox(onChange: onChange)
+        let unmanaged = Unmanaged.passRetained(box)
+        if let source = IOPSNotificationCreateRunLoopSource(rigPowerSourceCallback, unmanaged.toOpaque())?.takeRetainedValue() {
+            self.unmanaged = unmanaged
+            self.source = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        } else {
+            unmanaged.release()
+        }
+    }
+
+    func invalidate() {
+        if let source {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopSourceInvalidate(source)
+            self.source = nil
+        }
+        unmanaged?.release()
+        unmanaged = nil
+    }
+}
+
 @MainActor
 public final class KeepAwakeModule: UtilityModule {
-    public let id = RigModuleID.keepAwake
-    public let name = "Keep Awake"
-    public let symbolName = "cup.and.saucer"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.systemHelper]
-    public let supportsControlCenter = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.keepAwake,
+        name: "Keep Awake",
+        symbolName: "cup.and.saucer",
+        optionalPermissions: [.systemHelper],
+        effects: [.clamshellSleep],
+        supportsControlCenter: true
+    )
 
     public let defaultHotkeys: [String: HotkeySpec] = [
         "keepAwake.toggle": HotkeySpec(
@@ -164,20 +216,24 @@ public final class KeepAwakeModule: UtilityModule {
 
     public let state = KeepAwakeState()
 
-    private weak var moduleContext: ModuleContext?
+    /// What the user or a trigger asked for. `state.isActive` follows once the power
+    /// assertion exists.
+    private struct Session: Equatable {
+        var reason: KeepAwakeReason
+        var endDate: Date?
+    }
+
+    private var runtime: ModuleRuntime?
+    /// Settings can change the configuration while the module is off.
+    private var settingsConfig: ModuleConfigStore?
     private var config = KeepAwakeConfig()
-
-    private var assertionID: IOPMAssertionID = 0
-    private var hasAssertion = false
-    private var activeAssertionPreventsDisplaySleep = true
-
-    private var countdownTimer: Timer?
-    private var powerPollTimer: Timer?
-    private var launchObserver: NSObjectProtocol?
-    private var terminateObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
-    private var powerRunLoopSource: CFRunLoopSource?
-    private var powerCallbackUnmanaged: Unmanaged<PowerCallbackBox>?
+    private var session: Session?
+    /// The last session ended because macOS refused the assertion.
+    private var assertionRefused = false
+    private let assertion = PowerAssertionBox()
+    /// Assertion changes and helper calls run here one at a time (C7).
+    private let lane = SerialLane()
+    private var countdown: RuntimeHandle?
 
     private var manualACOverride = false
     private var wasPluggedInLastCheck = true
@@ -185,61 +241,109 @@ public final class KeepAwakeModule: UtilityModule {
     private var statusItem: NSStatusItem?
     private var statusTarget: KeepAwakeStatusBarTarget?
 
+    private static let assertionHealthKey = "assertion"
+    private static let clamshellHealthKey = "clamshell"
+
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
-        moduleContext = context
-        loadConfig(from: context.configStore)
+    public func start(_ rt: ModuleRuntime) async throws {
+        runtime = rt
+        session = nil
+        state.isActive = false
+        state.clamshellApplied = false
+        loadConfig(rt.config)
 
-        context.hotkeyRegistry.bindCarbonAction(id: "keepAwake.toggle") { [weak self] in
+        rt.hotkeys.bind("keepAwake.toggle") { [weak self] in
             self?.toggleManual(showHUD: true)
         }
 
-        state.power = PowerSourceSnapshot.current()
-        wasPluggedInLastCheck = state.power.isPluggedIn
+        rt.observe(.workspace, NSWorkspace.didLaunchApplicationNotification, "apps.launch") { [weak self] note in
+            guard let self else { return }
+            if let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier {
+                self.state.snoozedBundleIDs.remove(bid)
+            }
+            self.evaluateSmartTriggers()
+        }
+        rt.observe(.workspace, NSWorkspace.didTerminateApplicationNotification, "apps.terminate") { [weak self] note in
+            guard let self else { return }
+            if let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier {
+                self.state.snoozedBundleIDs.remove(bid)
+            }
+            self.evaluateSmartTriggers()
+        }
+        rt.observe(.workspace, NSWorkspace.didWakeNotification, "wake") { [weak self] _ in
+            self?.recomputeRemainingFromEndDate()
+            self?.schedulePowerRefresh()
+        }
 
-        installWorkspaceObservers()
-        installPowerSourceObserver()
+        let powerObserver = PowerSourceObserver { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.schedulePowerRefresh()
+            }
+        }
+        rt.onClose { powerObserver.invalidate() }
+
+        // Also retries a lid-closed hold or an assertion that failed (C7).
+        rt.every(.seconds(30), "power.poll") { [weak self] in
+            self?.schedulePowerRefresh()
+            self?.schedulePowerSync()
+        }
+
+        // Fallbacks for a stop that ran out of time; willStop normally releases both.
+        let assertion = assertion
+        let workQueue = rt.workQueue
+        let helper = rt.services.helper
+        rt.onClose { [weak self] in
+            if assertion.current != nil {
+                workQueue.async { _ = assertion.apply(nil) }
+            }
+            if let self, self.state.clamshellApplied, let helper {
+                self.state.clamshellApplied = false
+                Task { @MainActor in _ = await helper.setClamshellSleepDisabled(false) }
+            }
+            self?.removeMenuBarItem()
+        }
+
         syncMenuBarItem()
-        evaluateSmartTriggers()
+
+        // The triggers need the real power state first; reading it is IPC.
+        rt.task("power.initial") { [weak self] in
+            await self?.refreshPower()
+            await self?.checkStaleSleepDisabled()
+        }
     }
 
-    public func stop() async {
-        removeWorkspaceObservers()
-        removePowerSourceObserver()
-        stopCountdownTimer()
+    public func willStop(_ rt: ModuleRuntime) async {
+        session = nil
+        countdown?.cancel()
+        countdown = nil
+        await syncPower()
         removeMenuBarItem()
-        moduleContext?.hotkeyRegistry.unbindCarbonAction(id: "keepAwake.toggle")
-
         state.isActive = false
         state.reason = nil
         state.endDate = nil
         state.remainingSeconds = nil
-        releaseAssertion()
-
-        if state.clamshellApplied || state.clamshellEnabled {
-            _ = await moduleContext?.helperManager.setClamshellSleepDisabled(false)
-            state.clamshellApplied = false
-        }
+        runtime = nil
     }
 
-    public func reloadConfig(context: ModuleContext) async {
-        let previousPreventDisplay = state.preventDisplaySleep
-        loadConfig(from: context.configStore)
-
-        if hasAssertion && previousPreventDisplay != state.preventDisplaySleep {
-            replaceAssertionForCurrentMode()
-        }
-
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        loadConfig(rt.config)
         syncMenuBarItem()
         evaluateSmartTriggers()
-        await syncClamshellOverride()
+        // Picks up a changed display mode and the lid-closed setting.
+        await syncPower()
     }
 
-    private func loadConfig(from store: ConfigStore) {
-        var loaded = store.decodeModuleConfig(KeepAwakeConfig.self, moduleID: id, default: KeepAwakeConfig())
+    // MARK: Config
+
+    private var configAccess: ModuleConfigStore? {
+        runtime?.config ?? settingsConfig
+    }
+
+    private func loadConfig(_ access: ModuleConfigStore) {
+        var loaded = access.load(KeepAwakeConfig.self)
         if loaded.watchedApps.isEmpty,
-           let legacyBundleIDs = store.moduleValue(moduleID: id, key: "watchedBundleIDs")?.stringArrayValue,
+           let legacyBundleIDs = access.value("watchedBundleIDs")?.stringArrayValue,
            !legacyBundleIDs.isEmpty {
             loaded.watchedApps = legacyBundleIDs.map { bid in
                 WatchedAppItem(bundleID: bid, name: Self.displayName(forBundleID: bid))
@@ -250,10 +354,13 @@ public final class KeepAwakeModule: UtilityModule {
         state.preventDisplaySleep = loaded.preventDisplaySleep
         state.watchedApps = loaded.watchedApps
         state.stopOnLowBattery = loaded.stopOnLowBattery
-        state.lowBatteryPercent = max(5, min(50, loaded.lowBatteryPercent))
+        state.lowBatteryPercent = loaded.lowBatteryPercent
         state.autoActivateOnAC = loaded.autoActivateOnAC
         state.clamshellEnabled = loaded.clamshellEnabled
         state.showMenuBarIcon = loaded.showMenuBarIcon
+        if loaded.sleepRestoreOfferAnswered {
+            state.staleSleepOffer = false
+        }
     }
 
     private func persistConfig() {
@@ -265,11 +372,14 @@ public final class KeepAwakeModule: UtilityModule {
         config.autoActivateOnAC = state.autoActivateOnAC
         config.clamshellEnabled = state.clamshellEnabled
         config.showMenuBarIcon = state.showMenuBarIcon
-        moduleContext?.configStore.encodeModuleConfig(config, moduleID: id)
+        config = config.sanitized()
+        configAccess?.save(config)
     }
 
+    // MARK: User actions
+
     public func toggleManual(showHUD: Bool = false) {
-        if state.isActive {
+        if session != nil {
             deactivateByUser(showHUD: showHUD)
         } else {
             activate(minutes: state.selectedMinutes, showHUD: showHUD)
@@ -277,30 +387,28 @@ public final class KeepAwakeModule: UtilityModule {
     }
 
     public func activate(minutes: Int, showHUD: Bool = false) {
+        guard runtime != nil else { return }
+        let minutes = minutes.clamped(to: KeepAwakeConfig.durationRange)
         state.selectedMinutes = minutes
         state.snoozedBundleIDs.removeAll()
         manualACOverride = false
 
         let targetEndDate: Date? = minutes > 0 ? Date().addingTimeInterval(TimeInterval(minutes * 60)) : nil
-        applyActiveSession(reason: .manual, endDate: targetEndDate)
-
-        if showHUD {
-            let subtitle: String
-            if minutes == 0 {
-                subtitle = "Indefinitely"
-            } else if minutes >= 60 && minutes % 60 == 0 {
-                subtitle = "\(minutes / 60)h"
-            } else {
-                subtitle = "\(minutes)m"
-            }
-            HUDController.shared.show(symbol: "cup.and.saucer.fill", title: "Keep Awake On", subtitle: subtitle)
+        let subtitle: String
+        if minutes == 0 {
+            subtitle = "Indefinitely"
+        } else if minutes >= 60 && minutes % 60 == 0 {
+            subtitle = "\(minutes / 60)h"
+        } else {
+            subtitle = "\(minutes)m"
         }
+        beginSession(Session(reason: .manual, endDate: targetEndDate), hudSubtitle: showHUD ? subtitle : nil)
     }
 
     public func deactivateByUser(showHUD: Bool = false) {
         let watchedIDs = Set(state.watchedApps.map(\.bundleID))
-        for app in NSWorkspace.shared.runningApplications {
-            if let bid = app.bundleIdentifier, watchedIDs.contains(bid) {
+        if !watchedIDs.isEmpty {
+            for bid in runningApps().keys where watchedIDs.contains(bid) {
                 state.snoozedBundleIDs.insert(bid)
             }
         }
@@ -308,14 +416,14 @@ public final class KeepAwakeModule: UtilityModule {
             manualACOverride = true
         }
 
-        deactivateInternal()
+        endSession()
         if showHUD {
             HUDController.shared.show(symbol: "cup.and.saucer", title: "Keep Awake Off")
         }
     }
 
     public func setDefaultDuration(minutes: Int) {
-        state.selectedMinutes = max(0, minutes)
+        state.selectedMinutes = minutes.clamped(to: KeepAwakeConfig.durationRange)
         persistConfig()
     }
 
@@ -323,9 +431,7 @@ public final class KeepAwakeModule: UtilityModule {
         guard state.preventDisplaySleep != prevent else { return }
         state.preventDisplaySleep = prevent
         persistConfig()
-        if hasAssertion {
-            replaceAssertionForCurrentMode()
-        }
+        schedulePowerSync()
     }
 
     public func setStopOnLowBattery(_ enabled: Bool) {
@@ -335,7 +441,7 @@ public final class KeepAwakeModule: UtilityModule {
     }
 
     public func setLowBatteryPercent(_ percent: Int) {
-        state.lowBatteryPercent = max(5, min(50, percent))
+        state.lowBatteryPercent = percent.clamped(to: KeepAwakeConfig.lowBatteryRange)
         persistConfig()
         evaluateSmartTriggers()
     }
@@ -344,8 +450,8 @@ public final class KeepAwakeModule: UtilityModule {
         state.autoActivateOnAC = enabled
         if !enabled {
             manualACOverride = false
-            if state.reason == .acPower {
-                deactivateInternal()
+            if session?.reason == .acPower {
+                endSession()
             }
         }
         persistConfig()
@@ -354,10 +460,11 @@ public final class KeepAwakeModule: UtilityModule {
 
     public func setClamshellEnabled(_ enabled: Bool) {
         state.clamshellEnabled = enabled
-        persistConfig()
-        Task { @MainActor [weak self] in
-            await self?.syncClamshellOverride()
+        if enabled {
+            state.staleSleepOffer = false
         }
+        persistConfig()
+        schedulePowerSync()
     }
 
     public func setShowMenuBarIcon(_ show: Bool) {
@@ -392,290 +499,285 @@ public final class KeepAwakeModule: UtilityModule {
         return bundleID.split(separator: ".").last.map(String.init) ?? bundleID
     }
 
-    private func applyActiveSession(reason: KeepAwakeReason, endDate: Date?) {
-        state.reason = reason
-        state.isActive = true
-        state.endDate = endDate
-        acquireAssertionIfNeeded()
+    // MARK: Session
 
-        if let endDate {
-            state.remainingSeconds = max(0, Int(ceil(endDate.timeIntervalSinceNow)))
-            startCountdownTimer()
-        } else {
-            stopCountdownTimer()
-            state.remainingSeconds = nil
-        }
-
-        updateMenuBarIcon()
-        Task { @MainActor [weak self] in
-            await self?.syncClamshellOverride()
-        }
-    }
-
-    private func deactivateInternal() {
-        stopCountdownTimer()
-        state.endDate = nil
-        state.remainingSeconds = nil
-        state.isActive = false
-        state.reason = nil
-        releaseAssertion()
-        updateMenuBarIcon()
-        Task { @MainActor [weak self] in
-            await self?.syncClamshellOverride()
-        }
-    }
-
-    private func startCountdownTimer() {
-        stopCountdownTimer()
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.recomputeRemainingFromEndDate()
+    private func beginSession(_ next: Session, hudSubtitle: String?) {
+        session = next
+        updateCountdown()
+        guard let rt = runtime else { return }
+        rt.task("session.begin") { [weak self] in
+            guard let self else { return }
+            await self.syncPower()
+            guard let hudSubtitle else { return }
+            if self.state.isActive, self.session == next {
+                HUDController.shared.show(symbol: "cup.and.saucer.fill", title: "Keep Awake On", subtitle: hudSubtitle)
+            } else if self.session == nil, self.assertionRefused {
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Keep Awake Failed", subtitle: "macOS refused the power assertion")
             }
         }
     }
 
-    private func stopCountdownTimer() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
+    private func endSession() {
+        session = nil
+        updateCountdown()
+        publish()
+        schedulePowerSync()
+    }
+
+    private func updateCountdown() {
+        if session?.endDate != nil {
+            guard countdown == nil, let rt = runtime else { return }
+            countdown = rt.every(.seconds(1), "countdown") { [weak self] in
+                self?.recomputeRemainingFromEndDate()
+            }
+        } else {
+            countdown?.cancel()
+            countdown = nil
+        }
     }
 
     private func recomputeRemainingFromEndDate() {
-        guard state.isActive, let endDate = state.endDate else {
-            stopCountdownTimer()
+        guard let session, let endDate = session.endDate else {
+            updateCountdown()
             return
         }
-        let rem = Int(ceil(endDate.timeIntervalSinceNow))
+        let rem = Int(clamping: endDate.timeIntervalSinceNow.rounded(.up), nanDefault: 0)
         if rem <= 0 {
-            deactivateInternal()
+            endSession()
             HUDController.shared.show(symbol: "cup.and.saucer", title: "Keep Awake Off")
             evaluateSmartTriggers()
-        } else {
+        } else if state.isActive {
             state.remainingSeconds = rem
             updateMenuBarIcon()
         }
     }
 
-    private func acquireAssertionIfNeeded() {
-        if hasAssertion {
-            if activeAssertionPreventsDisplaySleep != state.preventDisplaySleep {
-                replaceAssertionForCurrentMode()
-            }
-            return
-        }
-        let type: CFString = state.preventDisplaySleep
-            ? (kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString)
-            : (kIOPMAssertionTypePreventUserIdleSystemSleep as CFString)
-        var newID: IOPMAssertionID = 0
-        let result = IOPMAssertionCreateWithName(
-            type,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "Rig Keep Awake" as CFString,
-            &newID
-        )
-        if result == kIOReturnSuccess {
-            assertionID = newID
-            hasAssertion = true
-            activeAssertionPreventsDisplaySleep = state.preventDisplaySleep
-        }
-    }
-
-    private func replaceAssertionForCurrentMode() {
-        let oldID = assertionID
-        let hadOld = hasAssertion
-
-        let type: CFString = state.preventDisplaySleep
-            ? (kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString)
-            : (kIOPMAssertionTypePreventUserIdleSystemSleep as CFString)
-        var newID: IOPMAssertionID = 0
-        let result = IOPMAssertionCreateWithName(
-            type,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "Rig Keep Awake" as CFString,
-            &newID
-        )
-        if result == kIOReturnSuccess {
-            assertionID = newID
-            hasAssertion = true
-            activeAssertionPreventsDisplaySleep = state.preventDisplaySleep
-            if hadOld {
-                IOPMAssertionRelease(oldID)
-            }
-        }
-    }
-
-    private func releaseAssertion() {
-        guard hasAssertion else { return }
-        IOPMAssertionRelease(assertionID)
-        assertionID = 0
-        hasAssertion = false
-    }
-
-    private func syncClamshellOverride() async {
-        guard let helper = moduleContext?.helperManager else { return }
-        let shouldDisableClamshellSleep = state.isActive && state.clamshellEnabled
-        if shouldDisableClamshellSleep == state.clamshellApplied {
-            return
-        }
-        let (ok, _) = await helper.setClamshellSleepDisabled(shouldDisableClamshellSleep)
-        if ok {
-            state.clamshellApplied = shouldDisableClamshellSleep
-        } else if !shouldDisableClamshellSleep {
-            state.clamshellApplied = false
-        }
-    }
-
-    private func installWorkspaceObservers() {
-        removeWorkspaceObservers()
-        let nc = NSWorkspace.shared.notificationCenter
-
-        launchObserver = nc.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let launchedBundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let bid = launchedBundleID {
-                    self.state.snoozedBundleIDs.remove(bid)
-                }
-                self.evaluateSmartTriggers()
-            }
-        }
-
-        terminateObserver = nc.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let terminatedBundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let bid = terminatedBundleID {
-                    self.state.snoozedBundleIDs.remove(bid)
-                }
-                self.evaluateSmartTriggers()
-            }
-        }
-
-        wakeObserver = nc.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.recomputeRemainingFromEndDate()
-                self?.handlePowerSourceChanged()
-            }
-        }
-    }
-
-    private func removeWorkspaceObservers() {
-        let nc = NSWorkspace.shared.notificationCenter
-        if let o = launchObserver { nc.removeObserver(o); launchObserver = nil }
-        if let o = terminateObserver { nc.removeObserver(o); terminateObserver = nil }
-        if let o = wakeObserver { nc.removeObserver(o); wakeObserver = nil }
-    }
-
-    private func installPowerSourceObserver() {
-        removePowerSourceObserver()
-        let box = PowerCallbackBox { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handlePowerSourceChanged()
-            }
-        }
-        let unmanaged = Unmanaged.passRetained(box)
-        if let source = IOPSNotificationCreateRunLoopSource(rigPowerSourceCallback, unmanaged.toOpaque())?.takeRetainedValue() {
-            powerCallbackUnmanaged = unmanaged
-            powerRunLoopSource = source
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    /// Shows the session only while the assertion exists (C7).
+    private func publish() {
+        let active = session != nil && assertion.current != nil
+        state.isActive = active
+        state.reason = active ? session?.reason : nil
+        state.endDate = active ? session?.endDate : nil
+        if active, let endDate = session?.endDate {
+            state.remainingSeconds = max(0, Int(clamping: endDate.timeIntervalSinceNow.rounded(.up), nanDefault: 0))
         } else {
-            unmanaged.release()
+            state.remainingSeconds = nil
         }
+        updateMenuBarIcon()
+    }
 
-        powerPollTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handlePowerSourceChanged()
+    // MARK: Power changes (serialized)
+
+    private func schedulePowerSync() {
+        guard runtime != nil else { return }
+        lane.enqueue("power") { [weak self] in
+            await self?.applyPowerState()
+        }
+    }
+
+    /// Brings the assertion and the lid-closed hold in line with the session and waits.
+    private func syncPower() async {
+        await lane.run("power") { [weak self] in
+            await self?.applyPowerState()
+        }
+    }
+
+    private func applyPowerState() async {
+        await applyAssertion()
+        publish()
+        await applyClamshell()
+    }
+
+    private func applyAssertion() async {
+        guard let rt = runtime, rt.isOpen else { return }
+        let want: PowerAssertionKind? = session == nil ? nil : (state.preventDisplaySleep ? .preventDisplaySleep : .preventSystemSleep)
+        guard want != assertion.current else {
+            rt.recover(key: Self.assertionHealthKey)
+            return
+        }
+        let box = assertion
+        do {
+            let outcome = try await rt.blocking("assertion", timeout: .seconds(2)) { box.apply(want) }
+            if case .failed(let error) = outcome {
+                rt.log.error("could not create the power assertion: \(error.description, privacy: .public)")
+                rt.degrade("Could not keep the Mac awake (\(error.description))", key: Self.assertionHealthKey)
+            } else {
+                rt.recover(key: Self.assertionHealthKey)
             }
+        } catch {
+            rt.log.error("power assertion change failed: \(String(describing: error), privacy: .public)")
+        }
+        // A session macOS refused ends; triggers ask again on the next check.
+        assertionRefused = session != nil && assertion.current == nil
+        if assertionRefused {
+            session = nil
+            updateCountdown()
         }
     }
 
-    private func removePowerSourceObserver() {
-        powerPollTimer?.invalidate()
-        powerPollTimer = nil
-        if let source = powerRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            CFRunLoopSourceInvalidate(source)
-            powerRunLoopSource = nil
+    /// Holds or releases `disablesleep` through RigSystemHelper. The helper ties the hold to
+    /// this connection, so a crash releases it (§5.3).
+    private func applyClamshell() async {
+        guard let rt = runtime, rt.isOpen, let helper = rt.services.helper else { return }
+        let want = state.isActive && state.clamshellEnabled
+        guard want != state.clamshellApplied else {
+            rt.recover(key: Self.clamshellHealthKey)
+            return
         }
-        if let unmanaged = powerCallbackUnmanaged {
-            unmanaged.release()
-            powerCallbackUnmanaged = nil
+        let (ok, message) = await helper.setClamshellSleepDisabled(want)
+        if ok {
+            state.clamshellApplied = want
+            rt.recover(key: Self.clamshellHealthKey)
+        } else if helper.status != .enabled {
+            // Without the helper nothing is held; Settings asks to install it.
+            state.clamshellApplied = false
+            rt.recover(key: Self.clamshellHealthKey)
+        } else {
+            rt.log.error("lid-closed hold \(want ? "on" : "off", privacy: .public) failed: \(message ?? "no reply", privacy: .public)")
+            rt.degrade("Keep awake with the lid closed: \(message ?? "the helper did not reply")", key: Self.clamshellHealthKey)
         }
     }
 
-    private func handlePowerSourceChanged() {
-        let snapshot = PowerSourceSnapshot.current()
+    // MARK: Power source and triggers
+
+    private func schedulePowerRefresh() {
+        runtime?.task("power.refresh") { [weak self] in
+            await self?.refreshPower()
+        }
+    }
+
+    private func refreshPower() async {
+        guard let rt = runtime else { return }
+        let snapshot: PowerSourceSnapshot
+        do {
+            snapshot = try await rt.blocking("power.read", coalesce: true) { PowerSourceSnapshot.current() }
+        } catch {
+            return
+        }
         let prevPlugged = wasPluggedInLastCheck
         state.power = snapshot
         wasPluggedInLastCheck = snapshot.isPluggedIn
-
         if prevPlugged && !snapshot.isPluggedIn {
             manualACOverride = false
         }
         evaluateSmartTriggers()
     }
 
+    /// Running apps by bundle ID, with their names. pid <= 0 and duplicates are skipped (§6.3).
+    private func runningApps() -> [String: String] {
+        let byPID = RunningApps.map { app -> (String, String)? in
+            guard let bid = app.bundleIdentifier else { return nil }
+            return (bid, app.localizedName ?? "")
+        }
+        return Dictionary(firstWins: byPID.values.map { ($0.0, $0.1) })
+    }
+
     private func evaluateSmartTriggers() {
-        let power = state.power
-
-        if state.stopOnLowBattery && power.hasBattery && !power.isPluggedIn && power.batteryPercent <= state.lowBatteryPercent {
-            if state.isActive {
-                deactivateInternal()
-                HUDController.shared.show(
-                    symbol: "battery.25percent",
-                    title: "Keep Awake Off",
-                    subtitle: "Battery at \(power.batteryPercent)%"
-                )
-            }
-            return
-        }
-
-        if state.isActive && state.reason == .manual {
-            return
-        }
-
-        let runningByBundle = Dictionary(
-            NSWorkspace.shared.runningApplications.compactMap { app -> (String, NSRunningApplication)? in
-                guard let bid = app.bundleIdentifier else { return nil }
-                return (bid, app)
-            },
-            uniquingKeysWith: { first, _ in first }
+        guard runtime != nil else { return }
+        let input = SmartTriggerInput(
+            power: state.power,
+            stopOnLowBattery: state.stopOnLowBattery,
+            lowBatteryPercent: state.lowBatteryPercent,
+            autoActivateOnAC: state.autoActivateOnAC,
+            manualACOverride: manualACOverride,
+            reason: session?.reason,
+            watchedApps: state.watchedApps,
+            snoozedBundleIDs: state.snoozedBundleIDs,
+            runningApps: state.watchedApps.isEmpty ? [:] : runningApps()
         )
-
-        if let matchingWatched = state.watchedApps.first(where: { item in
-            runningByBundle[item.bundleID] != nil && !state.snoozedBundleIDs.contains(item.bundleID)
-        }) {
-            let displayName = runningByBundle[matchingWatched.bundleID]?.localizedName ?? matchingWatched.name
-            if !state.isActive || state.reason != .watchedApp(displayName) {
-                applyActiveSession(reason: .watchedApp(displayName), endDate: nil)
-            }
-            return
-        } else if case .watchedApp = state.reason {
-            deactivateInternal()
-        }
-
-        if state.autoActivateOnAC && power.isPluggedIn && !manualACOverride {
-            if !state.isActive {
-                applyActiveSession(reason: .acPower, endDate: nil)
-            }
-        } else if state.reason == .acPower {
-            deactivateInternal()
+        switch SmartTriggers.decide(input) {
+        case .keep:
+            break
+        case .stopForLowBattery(let percent):
+            endSession()
+            HUDController.shared.show(
+                symbol: "battery.25percent",
+                title: "Keep Awake Off",
+                subtitle: "Battery at \(percent)%"
+            )
+        case .activate(let reason):
+            beginSession(Session(reason: reason, endDate: nil), hudSubtitle: nil)
+        case .deactivate:
+            endSession()
         }
     }
 
+    // MARK: Stale disablesleep (§13)
+
+    /// Offers once, in Settings, to undo a system-wide `disablesleep` that Rig's helper did
+    /// not set (an earlier Rig may have left it after a crash). Never reverts it alone.
+    private func checkStaleSleepDisabled() async {
+        guard let rt = runtime, let helper = rt.services.helper, !config.sleepRestoreOfferAnswered else { return }
+        await lane.run { [weak self] in
+            guard let self, rt.isOpen else { return }
+            helper.refreshStatus()
+            guard helper.status == .enabled else { return }
+            let sleepDisabled = await helper.getClamshellSleepDisabled()
+            guard sleepDisabled else {
+                self.state.staleSleepOffer = false
+                return
+            }
+            let path = StaleSleepOffer.helperMarkerPath
+            let markerExists = (try? await rt.blocking("helper.marker") { FileManager.default.fileExists(atPath: path) }) ?? true
+            self.state.staleSleepOffer = StaleSleepOffer.shouldOffer(
+                alreadyAnswered: self.config.sleepRestoreOfferAnswered,
+                helperEnabled: true,
+                sleepDisabled: sleepDisabled,
+                helperMarkerExists: markerExists,
+                clamshellEnabled: self.state.clamshellEnabled,
+                clamshellApplied: self.state.clamshellApplied
+            )
+            if self.state.staleSleepOffer {
+                rt.log.info("sleep is disabled system-wide without a helper hold; offering to restore it")
+            }
+        }
+    }
+
+    /// The user chose to restore sleep. The helper only reverts a hold it made, so it takes
+    /// the hold and drops it, which runs `pmset disablesleep 0` as root.
+    public func restoreSystemSleep() {
+        guard let rt = runtime, let helper = rt.services.helper, !state.isRestoringSleep else { return }
+        state.isRestoringSleep = true
+        state.restoreSleepError = nil
+        rt.task("sleep.restore") { [weak self] in
+            await self?.lane.run { [weak self] in
+                guard let self, rt.isOpen else { return }
+                guard !self.state.clamshellEnabled, !self.state.clamshellApplied else {
+                    self.state.staleSleepOffer = false
+                    return
+                }
+                let (held, holdMessage) = await helper.setClamshellSleepDisabled(true)
+                let (released, releaseMessage) = await helper.setClamshellSleepDisabled(false)
+                let stillDisabled = await helper.getClamshellSleepDisabled()
+                if held, released, !stillDisabled {
+                    rt.log.info("restored system sleep at the user's request")
+                    self.answerStaleSleepOffer()
+                    HUDController.shared.show(symbol: "moon.zzz", title: "Sleep Restored")
+                } else {
+                    let detail = holdMessage ?? releaseMessage ?? "sleep is still disabled"
+                    rt.log.error("could not restore system sleep: \(detail, privacy: .public)")
+                    self.state.restoreSleepError = "Could not restore sleep (\(detail))."
+                }
+            }
+            self?.state.isRestoringSleep = false
+        }
+    }
+
+    public func dismissStaleSleepOffer() {
+        answerStaleSleepOffer()
+    }
+
+    private func answerStaleSleepOffer() {
+        state.staleSleepOffer = false
+        state.restoreSleepError = nil
+        config.sleepRestoreOfferAnswered = true
+        persistConfig()
+    }
+
+    // MARK: Menu bar
+
     private func syncMenuBarItem() {
-        if state.showMenuBarIcon {
+        if state.showMenuBarIcon && runtime != nil {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
                 let target = KeepAwakeStatusBarTarget { [weak self] in
@@ -714,11 +816,18 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
-        AnyView(KeepAwakeSettingsView(module: self, state: state, context: context))
+    // MARK: Views
+
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
+        let access = ModuleConfigStore(moduleID: id, store: context.configStore)
+        settingsConfig = access
+        if runtime == nil {
+            loadConfig(access)
+        }
+        return AnyView(KeepAwakeSettingsView(module: self, state: state, context: context))
     }
 
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [ControlCenterItem(id: "keepAwake.tile") { KeepAwakeTile(module: self, state: state) }]
     }
 }
@@ -749,10 +858,11 @@ private struct KeepAwakeTile: View {
     }
 }
 
+
 private struct KeepAwakeSettingsView: View {
     let module: KeepAwakeModule
     let state: KeepAwakeState
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
     private var batteryStopBinding: Binding<Int> {
         Binding(
@@ -769,6 +879,24 @@ private struct KeepAwakeSettingsView: View {
     }
 
     var body: some View {
+        if state.staleSleepOffer {
+            Section {
+                SettingsNotice(
+                    "Sleep is turned off for this whole Mac, and Rig's helper did not do it. An earlier version of Rig may have left it after quitting unexpectedly. Restore normal sleep?",
+                    actionTitle: state.isRestoringSleep ? nil : "Restore Sleep"
+                ) {
+                    module.restoreSystemSleep()
+                }
+                if let error = state.restoreSleepError {
+                    SettingsNotice(error, severity: .error)
+                }
+                Button("Keep Sleep Off") {
+                    module.dismissStaleSleepOffer()
+                }
+                .disabled(state.isRestoringSleep)
+            }
+        }
+
         Section {
             Picker("Default duration", selection: Binding(
                 get: { state.selectedMinutes },

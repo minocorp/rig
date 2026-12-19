@@ -30,10 +30,6 @@ typedef struct {
 
 bool RigParseMediaKeyEvent(CGEventRef event, RigMediaKeyInfo *outInfo);
 
-// MARK: - Keyboard Layout Translation
-
-bool RigTranslateKeyCode(uint32_t keyCode, char *buffer, int32_t bufferLen);
-
 // MARK: - Mouse Acceleration (IOHID)
 
 bool RigGetMouseScaling(double *outScaling);
@@ -85,29 +81,74 @@ int32_t RigReadProcesses(RigProcessSample *buffer, int32_t maxCount);
 // MARK: - Apple Silicon DDC/CI & Display Services
 
 typedef struct {
+    /// A stable handle for the monitor, not a position: it comes from the model, serial
+    /// number and port, and is what RigDDCWriteVCP and RigDDCReadVCP take. The top bit is
+    /// always clear.
     uint32_t index;
     uint32_t cgDisplayID;
     uint32_t vendorID;
     uint32_t productID;
     bool supportsDDC;
     char name[128];
+    uint32_t serialNumber;
 } RigDDCDisplayInfo;
 
+/// What identifies a monitor behind a DCPAVServiceProxy. Zero means unknown.
+typedef struct {
+    uint32_t vendorID;
+    uint32_t productID;
+    uint32_t serialNumber;
+} RigDDCDisplayKey;
+
+/// An online, non-built-in CoreGraphics display.
+typedef struct {
+    uint32_t displayID;
+    uint32_t vendorID;
+    uint32_t productID;
+    uint32_t serialNumber;
+} RigDDCOnlineDisplay;
+
 int32_t RigDDCEnumerateExternalDisplays(RigDDCDisplayInfo *buffer, int32_t maxCount);
-bool RigDDCWriteVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t value);
-bool RigDDCReadVCP(uint32_t displayIndex, uint8_t vcpCode, uint16_t *outCurrent, uint16_t *outMax);
+/// Fails, rather than reaching another monitor, when no proxy has this handle any more.
+bool RigDDCWriteVCP(uint32_t displayHandle, uint8_t vcpCode, uint16_t value);
+bool RigDDCReadVCP(uint32_t displayHandle, uint8_t vcpCode, uint16_t *outCurrent, uint16_t *outMax);
+
+/// The handle for a monitor key on a port (an IORegistry path). Deterministic; top bit clear.
+uint32_t RigDDCDisplayHandle(RigDDCDisplayKey key, const char * _Nullable location);
+
+/// Picks a CoreGraphics display for each key, writing 0 where none fits: same model and
+/// serial first, then same model not yet taken (so identical monitors get one each), then a
+/// display already taken by the same model (a second proxy for one monitor), and last the
+/// next display not taken, skipping Rig's virtual displays and same-model monitors with
+/// another serial number.
+void RigDDCAssignDisplayIDs(
+    const RigDDCDisplayKey * _Nullable keys,
+    int32_t keyCount,
+    const RigDDCOnlineDisplay * _Nullable displays,
+    int32_t displayCount,
+    uint32_t * _Nullable outDisplayIDs
+);
+
+/// A percentage (clamped to 0...100) as a VCP value for a maximum clamped to 1...65535.
+uint16_t RigDDCScaledValue(int64_t percent, int64_t maxValue);
+/// A VCP value as a percentage of its maximum, 0...100; 0 when the maximum is 0.
+int32_t RigDDCPercent(uint16_t current, uint16_t maxValue);
 
 bool RigAppleDisplayGetBrightness(uint32_t displayID, float *outBrightness);
 bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness);
 
 // MARK: - Virtual Display (CoreGraphics SPI via runtime lookup)
 
+/// Creates a virtual display, or returns nil when the SPI is missing, raises, cannot apply
+/// its settings or has no display ID. Keep the returned object alive; releasing it removes
+/// the display. A serial number of 0 is replaced by 1.
 id _Nullable RigCreateVirtualDisplay(
     const char *name,
     uint32_t width,
     uint32_t height,
     uint32_t ppi,
     bool hiDPI,
+    uint32_t serialNumber,
     uint32_t *outDisplayID
 );
 
@@ -141,10 +182,6 @@ void RigMenuBarVisibilityActivate(
 );
 
 void RigMenuBarVisibilityInvalidate(id _Nullable assertion);
-
-// MARK: - XPC Audit Token Code Signing Verification
-
-bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID);
 
 NS_ASSUME_NONNULL_END
 

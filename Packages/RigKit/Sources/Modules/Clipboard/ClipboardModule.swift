@@ -1,15 +1,13 @@
 import AppKit
 import Carbon
 import CoreGraphics
-import ImageIO
 import Observation
 import SwiftUI
-import UniformTypeIdentifiers
 import CoreKit
 import CoreUI
 import PlatformCBridge
 
-public struct ClipboardConfig: Codable, Equatable, Sendable {
+public struct ClipboardConfig: ModuleConfig {
     public var maxHistoryCount: Int
     public var purePasteEnabled: Bool
     public var stripTrackingParameters: Bool
@@ -38,6 +36,19 @@ public struct ClipboardConfig: Codable, Equatable, Sendable {
         self.stripTrackingParameters = stripTrackingParameters
         self.autoPasteEnabled = autoPasteEnabled
         self.excludedBundleIDs = excludedBundleIDs
+    }
+
+    public init() {
+        self.init(maxHistoryCount: 200)
+    }
+
+    /// The Settings picker offers 50 to 1000 items; anything else is clamped (§7).
+    public static let historyCountRange = 10...1000
+
+    public func sanitized() -> ClipboardConfig {
+        var copy = self
+        copy.maxHistoryCount = maxHistoryCount.clamped(to: Self.historyCountRange)
+        return copy
     }
 }
 
@@ -269,247 +280,25 @@ public enum URLTrackingStripper {
 
 @MainActor
 @Observable
-public final class ClipboardStore {
-    public private(set) var items: [ClipboardItem] = []
-
-    public let baseDirectory: URL
-    public let blobsDirectory: URL
-    public let historyFileURL: URL
-
-    private let thumbnailCache = NSCache<NSString, NSImage>()
-    private let appIconCache = NSCache<NSString, NSImage>()
-    private var saveWorkItem: DispatchWorkItem?
-
-    public init() {
-        let appSupport = ConfigStore.defaultConfigDirectory()
-        self.baseDirectory = appSupport.appendingPathComponent("clipboard", isDirectory: true)
-        self.blobsDirectory = baseDirectory.appendingPathComponent("blobs", isDirectory: true)
-        self.historyFileURL = baseDirectory.appendingPathComponent("history.json")
-
-        thumbnailCache.countLimit = 48
-        thumbnailCache.totalCostLimit = 24 * 1024 * 1024
-        appIconCache.countLimit = 64
-
-        loadFromDisk()
-    }
-
-    public func addOrPromote(_ newItem: ClipboardItem, maxHistoryCount: Int) {
-        if let existingIdx = items.firstIndex(where: { $0.contentHash == newItem.contentHash && $0.kind == newItem.kind }) {
-            var existing = items.remove(at: existingIdx)
-            existing.copiedAt = newItem.copiedAt
-            existing.sourceBundleID = newItem.sourceBundleID ?? existing.sourceBundleID
-            existing.sourceAppName = newItem.sourceAppName ?? existing.sourceAppName
-            if let dupBlob = newItem.imageBlobFilename, dupBlob != existing.imageBlobFilename {
-                deleteBlob(filename: dupBlob)
-            }
-            items.insert(existing, at: 0)
-        } else {
-            items.insert(newItem, at: 0)
-        }
-
-        enforceLimit(maxHistoryCount: maxHistoryCount)
-        scheduleSave()
-    }
-
-    public func togglePin(id: UUID) {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        items[idx].isPinned.toggle()
-        scheduleSave()
-    }
-
-    public func delete(id: UUID) {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let removed = items.remove(at: idx)
-        if let blob = removed.imageBlobFilename {
-            deleteBlob(filename: blob)
-            thumbnailCache.removeObject(forKey: blob as NSString)
-        }
-        scheduleSave()
-    }
-
-    public func clearUnpinned() {
-        let toRemove = items.filter { !$0.isPinned }
-        for item in toRemove {
-            if let blob = item.imageBlobFilename {
-                deleteBlob(filename: blob)
-                thumbnailCache.removeObject(forKey: blob as NSString)
-            }
-        }
-        items.removeAll { !$0.isPinned }
-        scheduleSave()
-    }
-
-    public func clearAll() {
-        for item in items {
-            if let blob = item.imageBlobFilename {
-                deleteBlob(filename: blob)
-            }
-        }
-        thumbnailCache.removeAllObjects()
-        items.removeAll()
-        scheduleSave()
-    }
-
-    public func enforceLimit(maxHistoryCount: Int) {
-        let limit = max(10, maxHistoryCount)
-        var unpinnedSeen = 0
-        var kept: [ClipboardItem] = []
-        var evictedBlobs: [String] = []
-
-        for item in items {
-            if item.isPinned {
-                kept.append(item)
-            } else if unpinnedSeen < limit {
-                unpinnedSeen += 1
-                kept.append(item)
-            } else if let blob = item.imageBlobFilename {
-                evictedBlobs.append(blob)
-            }
-        }
-
-        if evictedBlobs.count > 0 || kept.count != items.count {
-            items = kept
-            for blob in evictedBlobs {
-                deleteBlob(filename: blob)
-                thumbnailCache.removeObject(forKey: blob as NSString)
-            }
-            scheduleSave()
-        }
-    }
-
-    public func saveImageBlob(_ pngData: Data) -> String? {
-        do {
-            try FileManager.default.createDirectory(at: blobsDirectory, withIntermediateDirectories: true)
-            let filename = "\(UUID().uuidString).png"
-            let url = blobsDirectory.appendingPathComponent(filename)
-            try pngData.write(to: url, options: .atomic)
-            return filename
-        } catch {
-            return nil
-        }
-    }
-
-    public func blobURL(for filename: String) -> URL {
-        blobsDirectory.appendingPathComponent(filename)
-    }
-
-    public func loadFullImage(for item: ClipboardItem) -> NSImage? {
-        guard let filename = item.imageBlobFilename else { return nil }
-        let url = blobURL(for: filename)
-        return NSImage(contentsOf: url)
-    }
-
-    public func thumbnailImage(for item: ClipboardItem, maxPixelSize: Int = 360) -> NSImage? {
-        guard let filename = item.imageBlobFilename else { return nil }
-        let cacheKey = "\(filename)_\(maxPixelSize)" as NSString
-        if let cached = thumbnailCache.object(forKey: cacheKey) {
-            return cached
-        }
-        let url = blobURL(for: filename)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ]
-        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        let nsImage = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-        let cost = cgThumb.width * cgThumb.height * 4
-        thumbnailCache.setObject(nsImage, forKey: cacheKey, cost: cost)
-        return nsImage
-    }
-
-    public func appIcon(forBundleID bundleID: String?) -> NSImage? {
-        guard let bundleID, !bundleID.isEmpty else { return nil }
-        let key = bundleID as NSString
-        if let cached = appIconCache.object(forKey: key) {
-            return cached
-        }
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return nil
-        }
-        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        appIconCache.setObject(icon, forKey: key)
-        return icon
-    }
-
-    public func flushNow() {
-        saveWorkItem?.cancel()
-        saveWorkItem = nil
-        writeHistoryToDisk()
-    }
-
-    private func deleteBlob(filename: String) {
-        let url = blobURL(for: filename)
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    private func scheduleSave() {
-        saveWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.writeHistoryToDisk()
-            }
-        }
-        saveWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
-    }
-
-    private func writeHistoryToDisk() {
-        do {
-            try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted]
-            let data = try encoder.encode(items)
-            try data.write(to: historyFileURL, options: .atomic)
-        } catch {
-        }
-    }
-
-    private func loadFromDisk() {
-        guard FileManager.default.fileExists(atPath: historyFileURL.path),
-              let data = try? Data(contentsOf: historyFileURL) else {
-            return
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode([ClipboardItem].self, from: data) {
-            items = decoded
-            pruneOrphanedBlobs()
-        }
-    }
-
-    private func pruneOrphanedBlobs() {
-        let validBlobs = Set(items.compactMap(\.imageBlobFilename))
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: blobsDirectory.path) else { return }
-        for file in files where !validBlobs.contains(file) {
-            deleteBlob(filename: file)
-        }
-    }
-}
-
-@MainActor
-@Observable
 public final class ClipboardUIState {
     public var config: ClipboardConfig = ClipboardConfig()
     public var searchQuery: String = ""
     public var selectedFilter: ClipboardFilter = .all
     public var selectedItemID: UUID?
-    public var isPollingPausedForSleep: Bool = false
     public var totalStrippedCount: Int = 0
+    /// Why recent copies were not recorded, for Settings (C2).
+    public var readIssue: String?
 }
 
 @MainActor
 public final class ClipboardModule: UtilityModule {
-    public let id = RigModuleID.clipboard
-    public let name = "Clipboard"
-    public let symbolName = "doc.on.clipboard"
-    public let requiredPermissions: Set<SystemPermission> = []
-    public let optionalPermissions: Set<SystemPermission> = [.accessibility]
-    public let supportsControlCenter: Bool = true
+    public static let descriptor = ModuleDescriptor(
+        id: RigModuleID.clipboard,
+        name: "Clipboard",
+        symbolName: "doc.on.clipboard",
+        optionalPermissions: [.accessibility],
+        supportsControlCenter: true
+    )
 
     public enum ActionID {
         public static let togglePopup = "clipboard.togglePopup"
@@ -533,14 +322,18 @@ public final class ClipboardModule: UtilityModule {
     public let store = ClipboardStore()
     public let uiState = ClipboardUIState()
 
-    private weak var moduleContext: ModuleContext?
+    private var runtime: ModuleRuntime?
+    /// Settings can change the configuration while the module is off.
+    private var settingsConfig: ModuleConfigStore?
     private let popupController = FloatingPanelController<ClipboardPopupView>()
-    private var pollTimer: Timer?
-    private var lastChangeCount: Int = NSPasteboard.general.changeCount
+    private var lastChangeCount: Int = 0
+    private var readHealth = PasteboardReadHealth()
     private var previousFrontmostApp: NSRunningApplication?
     private var popupKeyMonitor: Any?
-    private var sleepObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
+
+    private static let pollInterval: Duration = .milliseconds(400)
+    private static let readHealthKey = "pasteboard.read"
+    private static let saveHealthKey = "history.write"
 
     private static let concealedPasteboardTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
@@ -560,125 +353,138 @@ public final class ClipboardModule: UtilityModule {
 
     public init() {}
 
-    public func start(context: ModuleContext) async throws {
-        self.moduleContext = context
-        loadConfig(from: context.configStore)
+    public func start(_ rt: ModuleRuntime) async throws {
+        runtime = rt
+        readHealth = PasteboardReadHealth()
+        uiState.readIssue = nil
+        loadConfig(rt.config)
 
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.togglePopup) { [weak self] in
+        store.onSaveResult = { [weak rt] failure in
+            guard let rt else { return }
+            if let failure {
+                rt.degrade(failure, key: Self.saveHealthKey)
+            } else {
+                rt.recover(key: Self.saveHealthKey)
+            }
+        }
+
+        rt.hotkeys.bind(ActionID.togglePopup) { [weak self] in
             self?.togglePopup()
         }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.pastePlainText) { [weak self] in
+        rt.hotkeys.bind(ActionID.pastePlainText) { [weak self] in
             self?.pasteCurrentClipboardAsPlainText()
         }
 
         popupController.onDismiss = { [weak self] in
             self?.removePopupKeyMonitor()
         }
+        // The panel and its local key monitor are AppKit objects with no runtime API.
+        rt.onClose { [weak self] in
+            self?.hidePopup()
+        }
 
         lastChangeCount = NSPasteboard.general.changeCount
-        installSleepWakeObservers()
-        startPollingTimer()
-    }
+        if NSPasteboard.general.accessBehavior == .alwaysDeny {
+            reportReadIssue(rt)
+        }
 
-    public func stop() async {
-        stopPollingTimer()
-        removeSleepWakeObservers()
-        hidePopup()
-        store.flushNow()
-        moduleContext = nil
-    }
-
-    public func reloadConfig(context: ModuleContext) async {
-        loadConfig(from: context.configStore)
-        store.enforceLimit(maxHistoryCount: uiState.config.maxHistoryCount)
-    }
-
-    private func loadConfig(from configStore: ConfigStore) {
-        uiState.config = configStore.decodeModuleConfig(ClipboardConfig.self, moduleID: id, default: ClipboardConfig())
-    }
-
-    public func updateConfig(_ mutate: (inout ClipboardConfig) -> Void) {
-        var next = uiState.config
-        mutate(&next)
-        uiState.config = next
-        moduleContext?.configStore.encodeModuleConfig(next, moduleID: id)
-        store.enforceLimit(maxHistoryCount: next.maxHistoryCount)
-    }
-
-    private func startPollingTimer() {
-        stopPollingTimer()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        // History loads off the main actor; polling starts once it is in, so nothing
+        // copied meanwhile is lost (the first tick sees the changed count).
+        rt.task("history.load") { [weak self] in
+            guard let self else { return }
+            await self.store.load()
+            rt.every(Self.pollInterval, "pasteboard.poll") { [weak self] in
                 self?.pollPasteboard()
             }
         }
     }
 
-    private func stopPollingTimer() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+    public func willStop(_ rt: ModuleRuntime) async {
+        hidePopup()
+        await store.flush()
+        store.onSaveResult = nil
+        runtime = nil
     }
 
-    private func installSleepWakeObservers() {
-        removeSleepWakeObservers()
-        let nc = NSWorkspace.shared.notificationCenter
-        sleepObserver = nc.addObserver(
-            forName: NSWorkspace.willSleepNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.uiState.isPollingPausedForSleep = true
-                self?.stopPollingTimer()
-            }
-        }
-        wakeObserver = nc.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.uiState.isPollingPausedForSleep = false
-                self.lastChangeCount = NSPasteboard.general.changeCount
-                self.startPollingTimer()
-            }
-        }
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        loadConfig(rt.config)
     }
 
-    private func removeSleepWakeObservers() {
-        let nc = NSWorkspace.shared.notificationCenter
-        if let obs = sleepObserver {
-            nc.removeObserver(obs)
-            sleepObserver = nil
-        }
-        if let obs = wakeObserver {
-            nc.removeObserver(obs)
-            wakeObserver = nil
-        }
+    private func loadConfig(_ config: ModuleConfigStore) {
+        uiState.config = config.load(ClipboardConfig.self)
+        store.setMaxHistoryCount(uiState.config.maxHistoryCount)
     }
+
+    private var configAccess: ModuleConfigStore? {
+        runtime?.config ?? settingsConfig
+    }
+
+    public func updateConfig(_ mutate: (inout ClipboardConfig) -> Void) {
+        var next = uiState.config
+        mutate(&next)
+        next = next.sanitized()
+        uiState.config = next
+        configAccess?.save(next)
+        store.setMaxHistoryCount(next.maxHistoryCount)
+    }
+
+    // MARK: Recording
 
     private func pollPasteboard() {
         let pb = NSPasteboard.general
         let currentCount = pb.changeCount
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
+        noteCapture(capture(pb))
+    }
 
-        if isSensitivePasteboard(pb) {
-            return
+    /// Feeds the read-failure counter into module health (C2).
+    private func noteCapture(_ outcome: PasteboardCaptureOutcome) {
+        guard let rt = runtime else { return }
+        readHealth.record(outcome)
+        if readHealth.isDegraded {
+            if readHealth.consecutiveFailures == PasteboardReadHealth.threshold {
+                rt.log.error("\(self.readHealth.consecutiveFailures) clipboard changes in a row could not be read (access: \(NSPasteboard.general.accessBehavior.rawValue))")
+            }
+            reportReadIssue(rt)
+        } else if outcome == .recorded, uiState.readIssue != nil {
+            uiState.readIssue = nil
+            rt.recover(key: Self.readHealthKey)
+        }
+    }
+
+    private func reportReadIssue(_ rt: ModuleRuntime) {
+        let message: String
+        if NSPasteboard.general.accessBehavior == .alwaysDeny {
+            message = "Rig is not allowed to read the clipboard. Allow it in System Settings > Privacy & Security > Paste from Other Apps."
+        } else {
+            message = "The last \(readHealth.consecutiveFailures) clipboard changes could not be read, so they are not in the history."
+        }
+        uiState.readIssue = message
+        rt.degrade(message, key: Self.readHealthKey)
+    }
+
+    private func capture(_ pb: NSPasteboard) -> PasteboardCaptureOutcome {
+        guard let types = pb.types else { return .unreadable }
+        if types.isEmpty || isSensitivePasteboard(pb) {
+            return .ignored
         }
 
         let frontApp = NSWorkspace.shared.frontmostApplication
         let bundleID = frontApp?.bundleIdentifier
         let appName = frontApp?.localizedName
         if let bundleID, uiState.config.excludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
-            return
+            return .ignored
         }
+
+        let typeSet = Set(types)
+        let offersImage = typeSet.contains(.png) || typeSet.contains(.tiff)
+        let offersSupported = offersImage || typeSet.contains(.string) || typeSet.contains(.fileURL)
 
         if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !fileURLs.isEmpty {
             let paths = fileURLs.map(\.path)
-            let hash = Self.fnv1a64Hex("files:" + paths.joined(separator: "\0"))
+            let hash = ClipboardHash.fnv1a64Hex("files:" + paths.joined(separator: "\0"))
             let item = ClipboardItem(
                 kind: .files,
                 contentHash: hash,
@@ -686,52 +492,18 @@ public final class ClipboardModule: UtilityModule {
                 sourceBundleID: bundleID,
                 sourceAppName: appName
             )
-            store.addOrPromote(item, maxHistoryCount: uiState.config.maxHistoryCount)
-            return
+            store.addOrPromote(item)
+            return .recorded
         }
 
-        let types = Set(pb.types ?? [])
-        let hasString = (pb.string(forType: .string)?.isEmpty == false)
-        let hasImageType = types.contains(.png) || types.contains(.tiff)
-        if hasImageType && !hasString {
-            if let pngData = extractPNGData(from: pb),
-               let dims = Self.pngPixelDimensions(from: pngData),
-               let blobFilename = store.saveImageBlob(pngData) {
-                let hash = Self.fnv1a64Hex(data: pngData)
-                let item = ClipboardItem(
-                    kind: .image,
-                    contentHash: hash,
-                    imageBlobFilename: blobFilename,
-                    imageWidth: dims.width,
-                    imageHeight: dims.height,
-                    imageByteCount: pngData.count,
-                    sourceBundleID: bundleID,
-                    sourceAppName: appName
-                )
-                store.addOrPromote(item, maxHistoryCount: uiState.config.maxHistoryCount)
-            }
-            return
+        let string = pb.string(forType: .string)
+        let hasString = string?.isEmpty == false
+        if offersImage && !hasString {
+            return captureImage(pb, bundleID: bundleID, appName: appName)
         }
 
-        guard var rawString = pb.string(forType: .string), !rawString.isEmpty else {
-            if hasImageType,
-               let pngData = extractPNGData(from: pb),
-               let dims = Self.pngPixelDimensions(from: pngData),
-               let blobFilename = store.saveImageBlob(pngData) {
-                let hash = Self.fnv1a64Hex(data: pngData)
-                let item = ClipboardItem(
-                    kind: .image,
-                    contentHash: hash,
-                    imageBlobFilename: blobFilename,
-                    imageWidth: dims.width,
-                    imageHeight: dims.height,
-                    imageByteCount: pngData.count,
-                    sourceBundleID: bundleID,
-                    sourceAppName: appName
-                )
-                store.addOrPromote(item, maxHistoryCount: uiState.config.maxHistoryCount)
-            }
-            return
+        guard var rawString = string, !rawString.isEmpty else {
+            return .classify(typesListed: true, offersSupportedType: offersSupported, readSomething: false)
         }
 
         var shouldRewritePasteboard = false
@@ -745,7 +517,7 @@ public final class ClipboardModule: UtilityModule {
             }
         }
 
-        let hasRichFormatting = !types.isDisjoint(with: Self.richTextTypes)
+        let hasRichFormatting = !typeSet.isDisjoint(with: Self.richTextTypes)
         if uiState.config.purePasteEnabled && hasRichFormatting {
             shouldRewritePasteboard = true
             uiState.totalStrippedCount += 1
@@ -755,6 +527,12 @@ public final class ClipboardModule: UtilityModule {
             pb.clearContents()
             pb.setString(rawString, forType: .string)
             lastChangeCount = pb.changeCount
+        }
+
+        let byteCount = rawString.utf8.count
+        guard ClipboardBudget.admitsText(byteCount: byteCount) else {
+            runtime?.log.info("not recording a \(byteCount)-byte text copy (limit \(ClipboardBudget.maxTextBytes) bytes)")
+            return .tooLarge
         }
 
         let kind: ClipboardItemKind
@@ -768,7 +546,7 @@ public final class ClipboardModule: UtilityModule {
             kind = .text
         }
 
-        let hash = Self.fnv1a64Hex("\(kind.rawValue):" + rawString)
+        let hash = ClipboardHash.fnv1a64Hex("\(kind.rawValue):" + rawString)
         let item = ClipboardItem(
             kind: kind,
             contentHash: hash,
@@ -777,7 +555,66 @@ public final class ClipboardModule: UtilityModule {
             sourceBundleID: bundleID,
             sourceAppName: appName
         )
-        store.addOrPromote(item, maxHistoryCount: uiState.config.maxHistoryCount)
+        store.addOrPromote(item)
+        return .recorded
+    }
+
+    /// Reads the image data here; checking, converting, hashing and writing it happen off
+    /// the main actor (§9, C3).
+    private func captureImage(_ pb: NSPasteboard, bundleID: String?, appName: String?) -> PasteboardCaptureOutcome {
+        guard let rt = runtime else { return .ignored }
+        let raw: Data
+        let isPNG: Bool
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            raw = png
+            isPNG = true
+        } else if let tiff = pb.data(forType: .tiff), !tiff.isEmpty {
+            raw = tiff
+            isPNG = false
+        } else {
+            return .unreadable
+        }
+        if isPNG, !ClipboardBudget.admitsImage(byteCount: raw.count) {
+            rt.log.info("not recording a \(raw.count)-byte image (limit \(ClipboardBudget.maxImageBytes) bytes)")
+            return .tooLarge
+        }
+
+        rt.task("pasteboard.image") { [weak self] in
+            do {
+                let prepared = try await rt.blocking("image.prepare", timeout: .seconds(10)) {
+                    try ClipboardImagePrep.prepare(raw, isPNG: isPNG)
+                }
+                await self?.recordImage(prepared, bundleID: bundleID, appName: appName)
+            } catch let failure as ClipboardImagePrep.Failure {
+                if failure.isOverBudget {
+                    rt.log.info("not recording an image: \(failure.description, privacy: .public)")
+                } else {
+                    rt.log.error("could not record an image: \(failure.description, privacy: .public)")
+                }
+            } catch {
+                rt.log.error("could not record an image: \(String(describing: error), privacy: .public)")
+            }
+        }
+        return .recorded
+    }
+
+    private func recordImage(_ prepared: ClipboardImagePrep.Prepared, bundleID: String?, appName: String?) async {
+        // Re-copying an image already in history only moves it up; nothing is written.
+        if store.promoteExisting(kind: .image, contentHash: prepared.hash, sourceBundleID: bundleID, sourceAppName: appName) {
+            return
+        }
+        guard let blobFilename = await store.saveImageBlob(prepared.png) else { return }
+        let item = ClipboardItem(
+            kind: .image,
+            contentHash: prepared.hash,
+            imageBlobFilename: blobFilename,
+            imageWidth: prepared.width,
+            imageHeight: prepared.height,
+            imageByteCount: prepared.png.count,
+            sourceBundleID: bundleID,
+            sourceAppName: appName
+        )
+        store.addOrPromote(item)
     }
 
     private func isSensitivePasteboard(_ pb: NSPasteboard) -> Bool {
@@ -796,17 +633,7 @@ public final class ClipboardModule: UtilityModule {
         return false
     }
 
-    private func extractPNGData(from pb: NSPasteboard) -> Data? {
-        if let png = pb.data(forType: .png), !png.isEmpty {
-            return png
-        }
-        if let tiff = pb.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            return png
-        }
-        return nil
-    }
+    // MARK: Popup
 
     public func togglePopup() {
         if popupController.isVisible {
@@ -817,6 +644,7 @@ public final class ClipboardModule: UtilityModule {
     }
 
     public func showPopup() {
+        guard runtime != nil else { return }
         let currentFront = NSWorkspace.shared.frontmostApplication
         if currentFront?.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousFrontmostApp = currentFront
@@ -938,26 +766,35 @@ public final class ClipboardModule: UtilityModule {
         }
     }
 
-    public func selectAndPaste(_ item: ClipboardItem, plainTextOnly: Bool) {
-        writeItemToPasteboard(item, plainTextOnly: plainTextOnly)
-        hidePopup()
+    // MARK: Pasting
 
-        let canPaste = Self.canAutoPaste(into: previousFrontmostApp)
-        let shouldAutoPaste = uiState.config.autoPasteEnabled && canPaste
-        if shouldAutoPaste, let targetApp = previousFrontmostApp, !targetApp.isTerminated {
-            targetApp.activate()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(95))
-                Self.synthesizeCommandV()
+    public func selectAndPaste(_ item: ClipboardItem, plainTextOnly: Bool) {
+        let target = previousFrontmostApp
+        hidePopup()
+        guard let rt = runtime else { return }
+        rt.task("paste.item") { [weak self] in
+            guard let self else { return }
+            guard await self.writeItemToPasteboard(item, plainTextOnly: plainTextOnly) else {
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Could Not Copy", subtitle: "The image file could not be read")
+                return
             }
-        } else {
-            HUDController.shared.show(
-                symbol: "doc.on.clipboard",
-                title: plainTextOnly ? "Copied Plain Text" : "Copied",
-                subtitle: uiState.config.autoPasteEnabled && !canPaste
-                    ? "Grant Accessibility for auto-paste"
-                    : nil
-            )
+
+            let canPaste = Self.canAutoPaste(into: target)
+            if self.uiState.config.autoPasteEnabled && canPaste, let target, !target.isTerminated {
+                target.activate()
+                let pasted = await self.pasteWhenFrontmost(target, minimumDelay: AutoPastePolicy.minimumDelayAfterActivation)
+                if !pasted {
+                    self.showNotPastedHUD(target, plainTextOnly: plainTextOnly)
+                }
+            } else {
+                HUDController.shared.show(
+                    symbol: "doc.on.clipboard",
+                    title: plainTextOnly ? "Copied Plain Text" : "Copied",
+                    subtitle: self.uiState.config.autoPasteEnabled && !canPaste
+                        ? "Grant Accessibility for auto-paste"
+                        : nil
+                )
+            }
         }
     }
 
@@ -973,24 +810,62 @@ public final class ClipboardModule: UtilityModule {
             text = cleaned
         }
 
+        let target = NSWorkspace.shared.frontmostApplication
         pb.clearContents()
         pb.setString(text, forType: .string)
         lastChangeCount = pb.changeCount
         uiState.totalStrippedCount += 1
 
-        if uiState.config.autoPasteEnabled && Self.canAutoPaste(into: NSWorkspace.shared.frontmostApplication) {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(60))
-                Self.synthesizeCommandV()
+        if uiState.config.autoPasteEnabled, Self.canAutoPaste(into: target), let target, let rt = runtime {
+            rt.task("paste.plain") { [weak self] in
+                guard let self else { return }
+                if !(await self.pasteWhenFrontmost(target, minimumDelay: AutoPastePolicy.minimumDelayInPlace)) {
+                    self.showNotPastedHUD(target, plainTextOnly: true)
+                }
             }
         } else {
             HUDController.shared.show(symbol: "text.alignleft", title: "Copied Plain Text")
         }
     }
 
-    private func writeItemToPasteboard(_ item: ClipboardItem, plainTextOnly: Bool) {
+    /// Sends ⌘V only once `target` is the frontmost app, so the paste cannot land in
+    /// another app (§8, C10).
+    private func pasteWhenFrontmost(_ target: NSRunningApplication, minimumDelay: Duration) async -> Bool {
+        let clock = ContinuousClock()
+        let start = clock.now
+        while !Task.isCancelled {
+            let step = AutoPastePolicy.step(
+                targetPID: target.processIdentifier,
+                frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                targetTerminated: target.isTerminated,
+                elapsed: clock.now - start,
+                minimumDelay: minimumDelay
+            )
+            switch step {
+            case .paste:
+                Self.synthesizeCommandV()
+                return true
+            case .giveUp:
+                runtime?.log.info("not pasting: \(target.bundleIdentifier ?? "the target app", privacy: .public) is not frontmost")
+                return false
+            case .wait:
+                try? await Task.sleep(for: AutoPastePolicy.pollInterval)
+            }
+        }
+        return false
+    }
+
+    private func showNotPastedHUD(_ target: NSRunningApplication, plainTextOnly: Bool) {
+        HUDController.shared.show(
+            symbol: "doc.on.clipboard",
+            title: plainTextOnly ? "Copied Plain Text" : "Copied",
+            subtitle: "Not pasted: \(target.localizedName ?? "the app") is not in front"
+        )
+    }
+
+    /// Puts an item on the pasteboard. Images are read and converted off the main actor.
+    private func writeItemToPasteboard(_ item: ClipboardItem, plainTextOnly: Bool) async -> Bool {
         let pb = NSPasteboard.general
-        pb.clearContents()
 
         switch item.kind {
         case .text, .url, .color:
@@ -998,10 +873,12 @@ public final class ClipboardModule: UtilityModule {
             if plainTextOnly && uiState.config.stripTrackingParameters {
                 value = URLTrackingStripper.stripTrackingIfURL(value).cleaned
             }
+            pb.clearContents()
             pb.setString(value, forType: .string)
 
         case .files:
             let paths = item.filePaths ?? []
+            pb.clearContents()
             if plainTextOnly {
                 pb.setString(paths.joined(separator: "\n"), forType: .string)
             } else {
@@ -1010,18 +887,26 @@ public final class ClipboardModule: UtilityModule {
             }
 
         case .image:
-            if let blob = item.imageBlobFilename {
-                let url = store.blobURL(for: blob)
-                if let pngData = try? Data(contentsOf: url) {
-                    pb.setData(pngData, forType: .png)
-                    if let nsImage = NSImage(data: pngData), let tiff = nsImage.tiffRepresentation {
-                        pb.setData(tiff, forType: .tiff)
-                    }
-                }
+            guard let blob = item.imageBlobFilename, let rt = runtime else { return false }
+            let png: Data
+            do {
+                png = try await store.readImageBlob(blob)
+            } catch {
+                rt.log.error("could not read an image from history: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+            let tiff = try? await rt.blocking("image.tiff", timeout: .seconds(10)) {
+                ClipboardImagePrep.tiff(fromPNG: png)
+            }
+            pb.clearContents()
+            pb.setData(png, forType: .png)
+            if let tiff = tiff ?? nil {
+                pb.setData(tiff, forType: .tiff)
             }
         }
 
         lastChangeCount = pb.changeCount
+        return true
     }
 
     /// From macOS 27.3 Accessibility can be allowed per app, so ask about the app that gets ⌘V.
@@ -1041,34 +926,18 @@ public final class ClipboardModule: UtilityModule {
         }
     }
 
-    private static func pngPixelDimensions(from data: Data) -> (width: Int, height: Int)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? Int,
-              let h = props[kCGImagePropertyPixelHeight] as? Int else {
-            return nil
+    // MARK: Views
+
+    public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
+        let config = ModuleConfigStore(moduleID: id, store: context.configStore)
+        settingsConfig = config
+        if runtime == nil {
+            uiState.config = config.load(ClipboardConfig.self)
         }
-        return (w, h)
+        return AnyView(ClipboardSettingsView(module: self, context: context))
     }
 
-    private static func fnv1a64Hex(_ string: String) -> String {
-        fnv1a64Hex(data: Data(string.utf8))
-    }
-
-    private static func fnv1a64Hex(data: Data) -> String {
-        var hash: UInt64 = 14695981039346656037
-        for byte in data {
-            hash ^= UInt64(byte)
-            hash &*= 1099511628211
-        }
-        return String(format: "%016llx", hash)
-    }
-
-    public func makeSettingsView(context: ModuleContext) -> AnyView {
-        AnyView(ClipboardSettingsView(module: self, context: context))
-    }
-
-    public func makeControls(context: ModuleContext) -> [ControlCenterItem] {
+    public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
         [
             ControlCenterItem(id: "clipboard.history") {
                 ControlTile("Clipboard", status: "History", symbolName: "doc.on.clipboard", isOn: false) { [weak self] in
@@ -1477,10 +1346,37 @@ private struct ClipboardListRow: View {
 
 private struct ClipboardSettingsView: View {
     let module: ClipboardModule
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
     var body: some View {
         let cfg = module.uiState.config
+        let store = module.store
+
+        if let readIssue = module.uiState.readIssue {
+            Section {
+                SettingsNotice(readIssue, severity: .error)
+            }
+        }
+
+        if store.loadIssue != nil || store.writeError != nil || store.pinnedImagesOverBudget {
+            Section {
+                if let loadIssue = store.loadIssue {
+                    if store.isSavingBlocked {
+                        SettingsNotice(loadIssue, severity: .error, actionTitle: "Start Fresh") {
+                            Task { await store.startFresh() }
+                        }
+                    } else {
+                        SettingsNotice(loadIssue)
+                    }
+                }
+                if let writeError = store.writeError {
+                    SettingsNotice(writeError, severity: .error)
+                }
+                if store.pinnedImagesOverBudget {
+                    SettingsNotice("Pinned images use more than 1 GB, so new images are not kept. Unpin some images to make room.")
+                }
+            }
+        }
 
         Section {
             Picker("Keep history", selection: Binding(
@@ -1531,7 +1427,7 @@ private struct ClipboardSettingsView: View {
         } header: {
             Text("Ignore copies from")
         } footer: {
-            Text("Passwords and other private items are always ignored.")
+            Text("Passwords and other private items are always ignored. Text over 1 MB and images over 40 megapixels or 50 MB are not kept.")
         }
     }
 }

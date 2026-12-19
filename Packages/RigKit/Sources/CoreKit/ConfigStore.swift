@@ -1,6 +1,90 @@
 import Foundation
 import Observation
 
+/// Why the config file could not be used. While one is set, Rig runs on defaults, shows a
+/// banner and does not write the file, so nothing the user wrote is overwritten (K9).
+public enum ConfigLoadIssue: Equatable, Sendable {
+    /// The file is not a JSON object. A copy was kept at `backup`.
+    case corrupt(backup: URL?, detail: String)
+    /// The file exists but could not be read (permissions, a sync folder that is offline).
+    case unreadable(detail: String)
+
+    public var message: String {
+        switch self {
+        case .corrupt(let backup, _):
+            if let backup {
+                return "config.json could not be read, so Rig started with default settings. A copy was saved as \(backup.lastPathComponent)."
+            }
+            return "config.json could not be read, so Rig started with default settings."
+        case .unreadable(let detail):
+            return "config.json could not be opened (\(detail)). Rig is using default settings and will not change the file."
+        }
+    }
+}
+
+/// File IO for config.json, off the main actor (K12).
+actor ConfigFileIO {
+    enum ReadResult: Sendable {
+        case missing
+        case data(Data)
+        case failed(String)
+    }
+
+    func read(_ url: URL) -> ReadResult {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Copies the unusable file next to it as `config.corrupt-<time>.json`. A copy with the
+    /// same bytes from an earlier launch is reused, so a file left broken does not gain a
+    /// new copy on every launch.
+    func preserveCorrupt(_ url: URL, now: Date = Date()) -> URL? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "config.corrupt-\(formatter.string(from: now)).json"
+        let folder = url.deletingLastPathComponent()
+        let backup = folder.appendingPathComponent(name)
+        do {
+            if FileManager.default.fileExists(atPath: backup.path) {
+                return backup
+            }
+            if let existing = existingCopy(of: url, in: folder) {
+                return existing
+            }
+            try FileManager.default.copyItem(at: url, to: backup)
+            return backup
+        } catch {
+            RigLog.config.error("could not keep a copy of the corrupt config: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private func existingCopy(of url: URL, in folder: URL) -> URL? {
+        guard let data = try? Data(contentsOf: url),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        for name in names.sorted().reversed() where name.hasPrefix("config.corrupt-") && name.hasSuffix(".json") {
+            let candidate = folder.appendingPathComponent(name)
+            if (try? Data(contentsOf: candidate)) == data {
+                return candidate
+            }
+        }
+        return nil
+    }
+}
+
+/// config.json (§7). Reads and writes happen on `ConfigFileIO`; writes are atomic and
+/// debounced by 150 ms; `flush()` writes what is pending. `load()` must finish before
+/// modules start: until then, and while `loadIssue` is set, nothing is written.
 @MainActor
 @Observable
 public final class ConfigStore {
@@ -9,26 +93,34 @@ public final class ConfigStore {
     public private(set) var config: RigConfig
     public private(set) var configFileURL: URL
     public private(set) var lastError: String?
+    /// Set when config.json was corrupt or unreadable; the app shows a banner.
+    public private(set) var loadIssue: ConfigLoadIssue?
+    public private(set) var isLoaded = false
 
-    public var onConfigChanged: ((String?) -> Void)?
+    /// Called with the module whose settings changed, or nil for a change that may affect
+    /// any module (a reload, an import), which needs a full reconcile.
+    @ObservationIgnored public var onConfigChanged: ((String?) -> Void)?
 
-    private var registeredDefaultHotkeys: [String: HotkeySpec] = [:]
-    private var saveWorkItem: DispatchWorkItem?
-    private var directoryWatcher: DispatchSourceFileSystemObject?
-    private var watchedDirectoryFD: Int32 = -1
-    private var lastWriteDate: Date = .distantPast
+    @ObservationIgnored private var registeredDefaultHotkeys: [String: HotkeySpec] = [:]
+    @ObservationIgnored private let io = ConfigFileIO()
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var writeChain: Task<Void, Never>?
+    @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var writesInFlight = 0
+    @ObservationIgnored private var lastWrittenData: Data?
+    @ObservationIgnored private var lastCorruptData: Data?
+    @ObservationIgnored private var watchers: [FileWatcher] = []
+    @ObservationIgnored private let watchQueue = DispatchQueue(label: RigQueueLabel.core("config-watch"), qos: .utility)
+    @ObservationIgnored private let debounce: Duration
 
-    public init() {
-        let url = Self.resolveConfigURL()
-        self.configFileURL = url
-        self.config = Self.loadFromDisk(url: url) ?? RigConfig()
-        startExternalWatcherIfCustom()
+    public init(configFileURL: URL? = nil, debounce: Duration = .milliseconds(150)) {
+        self.configFileURL = configFileURL ?? Self.resolveConfigURL()
+        self.config = RigConfig()
+        self.debounce = debounce
     }
 
     public nonisolated static func defaultConfigDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return appSupport.appendingPathComponent("Rig", isDirectory: true)
+        RigPaths.defaultApplicationSupport()
     }
 
     public static func resolveConfigURL() -> URL {
@@ -46,6 +138,96 @@ public final class ConfigStore {
         return false
     }
 
+    // MARK: Loading
+
+    /// Reads config.json. Call once at launch, before modules start.
+    public func load() async {
+        await reload(notify: false)
+        isLoaded = true
+        startWatching()
+    }
+
+    /// Reads the file again; for the banner's Try Again and for external edits.
+    public func reloadFromDisk() async {
+        await reload(notify: true)
+    }
+
+    private func externalChange() async {
+        // Rig's own pending or in-flight write wins (last writer wins); the write's own
+        // event brings us back here once it lands.
+        guard !dirty, writesInFlight == 0 else { return }
+        await reload(notify: true)
+    }
+
+    /// Leaves the broken file behind (its copy stays) and writes the current settings.
+    public func startFresh() {
+        loadIssue = nil
+        dirty = true
+        flushNow()
+    }
+
+    private func reload(notify: Bool) async {
+        let url = configFileURL
+        switch await io.read(url) {
+        case .missing:
+            loadIssue = nil
+            if !isLoaded {
+                applyRegisteredDefaults()
+            }
+        case .failed(let detail):
+            RigLog.config.error("config unreadable: \(detail, privacy: .public)")
+            loadIssue = .unreadable(detail: detail)
+        case .data(let data):
+            if data == lastWrittenData, loadIssue == nil, isLoaded {
+                return
+            }
+            switch Self.decode(data) {
+            case .success(let decoded):
+                lastWrittenData = data
+                loadIssue = nil
+                guard decoded != config || !isLoaded else { return }
+                config = decoded
+                applyRegisteredDefaults()
+                if notify {
+                    onConfigChanged?(nil)
+                }
+            case .failure(let error):
+                // Keeping the copy changes the folder, which brings us back here; the same
+                // bytes are already kept.
+                if case .corrupt = loadIssue, data == lastCorruptData { return }
+                lastCorruptData = data
+                let backup = await io.preserveCorrupt(url)
+                RigLog.config.error("config corrupt, started with defaults: \(String(describing: error), privacy: .public)")
+                loadIssue = .corrupt(backup: backup, detail: String(describing: error))
+            }
+        }
+    }
+
+    /// Decodes config.json. Fails only when the top level is not a JSON object; fields are
+    /// absorbed one by one (see `RigConfig.init(from:)`).
+    nonisolated static func decode(_ data: Data) -> Result<RigConfig, Error> {
+        Result {
+            let decoded = try JSONDecoder().decode(RigConfig.self, from: data)
+            return migrateIfNeeded(decoded)
+        }
+    }
+
+    private func startWatching() {
+        watchers.forEach { $0.cancel() }
+        let dir = configFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // The folder sees config.json created, deleted or replaced atomically; the file
+        // itself sees edits written in place, which leave the folder unchanged.
+        watchers = [dir, configFileURL].map { url in
+            FileWatcher(url: url, queue: watchQueue) { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.externalChange()
+                }
+            }
+        }
+        watchers.forEach { $0.start() }
+    }
+
     public func registerDefaultHotkeys(_ defaults: [String: HotkeySpec]) {
         for (actionID, spec) in defaults {
             registeredDefaultHotkeys[actionID] = spec
@@ -55,24 +237,28 @@ public final class ConfigStore {
         }
     }
 
-    public func setConfigFolder(_ folderURL: URL?) {
+    public func setConfigFolder(_ folderURL: URL?) async {
+        await flush()
         if let folderURL {
             UserDefaults.standard.set(folderURL.path, forKey: Self.customFolderKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Self.customFolderKey)
         }
-        let nextURL = Self.resolveConfigURL()
-        self.configFileURL = nextURL
-        stopExternalWatcher()
-        if let existing = Self.loadFromDisk(url: nextURL) {
-            self.config = existing
-            applyRegisteredDefaults()
-            onConfigChanged?(nil)
-        } else {
+        configFileURL = Self.resolveConfigURL()
+        lastWrittenData = nil
+        switch await io.read(configFileURL) {
+        case .missing:
+            // Take the current settings to the new folder.
+            loadIssue = nil
+            dirty = true
             flushNow()
+        default:
+            await reload(notify: true)
         }
-        startExternalWatcherIfCustom()
+        startWatching()
     }
+
+    // MARK: Values
 
     public func isModuleEnabled(_ id: String) -> Bool {
         config.enabledModules.contains(id)
@@ -116,24 +302,33 @@ public final class ConfigStore {
     }
 
     public func setModuleValue(moduleID: String, key: String, value: JSONValue) {
+        guard value.isEncodable else {
+            RigLog.config.error("refused a non-finite value for \(moduleID, privacy: .public).\(key, privacy: .public)")
+            return
+        }
         var dict = config.modules[moduleID] ?? [:]
         dict[key] = value
         config.modules[moduleID] = dict
         scheduleSave(changedModuleID: moduleID)
     }
 
+    /// Typed module settings: lenient decode, then `sanitized()`.
+    public func moduleConfig<C: ModuleConfig>(_ type: C.Type, moduleID: String) -> C {
+        LenientConfigDecoder.decode(C.self, from: config.modules[moduleID] ?? [:], default: C()).sanitized()
+    }
+
+    public func setModuleConfig<C: ModuleConfig>(_ value: C, moduleID: String) {
+        encodeModuleConfig(value.sanitized(), moduleID: moduleID)
+    }
+
+    /// Decodes a module's settings, keeping every stored key that still decodes (§7).
     public func decodeModuleConfig<T: Codable>(_ type: T.Type, moduleID: String, default defaultValue: T) -> T {
-        guard let dict = config.modules[moduleID],
-              let data = try? JSONEncoder().encode(dict),
-              let decoded = try? JSONDecoder().decode(T.self, from: data) else {
-            return defaultValue
-        }
-        return decoded
+        LenientConfigDecoder.decode(T.self, from: config.modules[moduleID] ?? [:], default: defaultValue)
     }
 
     public func encodeModuleConfig<T: Codable>(_ value: T, moduleID: String) {
-        guard let data = try? JSONEncoder().encode(value),
-              let dict = try? JSONDecoder().decode([String: JSONValue].self, from: data) else {
+        guard let dict = try? LenientConfigDecoder.dictionary(from: value) else {
+            RigLog.config.error("could not encode settings for \(moduleID, privacy: .public)")
             return
         }
         config.modules[moduleID] = dict
@@ -172,62 +367,96 @@ public final class ConfigStore {
     }
 
     public func prettyJSONString() -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(config),
+        guard let data = try? Self.encode(config),
               let string = String(data: data, encoding: .utf8) else {
             return "{}"
         }
         return string
     }
 
+    // MARK: Saving
+
     public func scheduleSave(changedModuleID: String?) {
         onConfigChanged?(changedModuleID)
-        saveWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.writeToDisk()
-            }
+        dirty = true
+        saveTask?.cancel()
+        let debounce = debounce
+        saveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: debounce)
+            guard !Task.isCancelled else { return }
+            self?.writePending()
         }
-        saveWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
+    /// Starts writing pending changes now, without waiting for the debounce.
     public func flushNow() {
-        saveWorkItem?.cancel()
-        saveWorkItem = nil
-        writeToDisk()
+        saveTask?.cancel()
+        saveTask = nil
+        writePending()
     }
 
-    private func writeToDisk() {
+    /// Writes pending changes and waits for every write to finish. Call before quitting.
+    public func flush() async {
+        flushNow()
+        await writeChain?.value
+    }
+
+    private var writesAllowed: Bool { isLoaded && loadIssue == nil }
+
+    private func writePending() {
+        guard dirty else { return }
+        guard writesAllowed else {
+            // Kept dirty: written once the load finishes or the issue is resolved.
+            return
+        }
+        dirty = false
+        let data: Data
         do {
-            let dir = configFileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(config)
-            lastWriteDate = Date()
-            try data.write(to: configFileURL, options: .atomic)
-            lastError = nil
+            data = try Self.encode(config)
         } catch {
             lastError = error.localizedDescription
+            RigLog.config.error("could not encode config: \(error.localizedDescription, privacy: .public)")
+            return
         }
+        if data == lastWrittenData { return }
+        lastWrittenData = data
+        let url = configFileURL
+        let previous = writeChain
+        let io = io
+        writesInFlight += 1
+        writeChain = Task { @MainActor [weak self] in
+            await previous?.value
+            do {
+                try await io.write(data, to: url)
+                self?.lastError = nil
+            } catch {
+                RigLog.config.error("could not write config: \(error.localizedDescription, privacy: .public)")
+                self?.lastError = error.localizedDescription
+                self?.lastWrittenData = nil
+            }
+            self?.writesInFlight -= 1
+        }
+    }
+
+    private nonisolated static func encode(_ config: RigConfig) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(config)
     }
 
     public func exportConfig(to destinationURL: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(config)
+        let data = try Self.encode(config)
         try data.write(to: destinationURL, options: .atomic)
     }
 
     public func importConfig(from sourceURL: URL) throws {
         let data = try Data(contentsOf: sourceURL)
-        var decoded = try JSONDecoder().decode(RigConfig.self, from: data)
-        decoded = Self.migrateIfNeeded(decoded)
+        var decoded = try Self.decode(data).get()
         decoded.hasCompletedOnboarding = true
-        self.config = decoded
+        config = decoded
         applyRegisteredDefaults()
+        loadIssue = nil
+        dirty = true
         flushNow()
         onConfigChanged?(nil)
     }
@@ -238,50 +467,7 @@ public final class ConfigStore {
         }
     }
 
-    private func startExternalWatcherIfCustom() {
-        guard isUsingCustomLocation else { return }
-        let dirPath = configFileURL.deletingLastPathComponent().path
-        try? FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true)
-        let fd = open(dirPath, O_EVTONLY)
-        guard fd >= 0 else { return }
-        watchedDirectoryFD = fd
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename],
-            queue: .main
-        )
-        source.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if Date().timeIntervalSince(self.lastWriteDate) < 0.8 { return }
-                if let reloaded = Self.loadFromDisk(url: self.configFileURL), reloaded != self.config {
-                    self.config = reloaded
-                    self.applyRegisteredDefaults()
-                    self.onConfigChanged?(nil)
-                }
-            }
-        }
-        source.setCancelHandler { [fd] in
-            close(fd)
-        }
-        directoryWatcher = source
-        source.resume()
-    }
-
-    private func stopExternalWatcher() {
-        directoryWatcher?.cancel()
-        directoryWatcher = nil
-        watchedDirectoryFD = -1
-    }
-
-    private static func loadFromDisk(url: URL) -> RigConfig? {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(RigConfig.self, from: data) else {
-            return nil
-        }
-        return migrateIfNeeded(decoded)
-    }
+    // MARK: Migration
 
     nonisolated static func migrateIfNeeded(_ input: RigConfig) -> RigConfig {
         var cfg = input

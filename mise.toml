@@ -1,0 +1,32 @@
+# Developer tasks. Run with `mise run <task>`.
+
+[tasks.lint]
+description = "Reliability lint (design 2026-12-reliability 11.1); fails on any finding, as in CI"
+run = "scripts/lint-reliability.sh --list --strict"
+
+[tasks.test]
+description = "Build and test the RigKit package"
+dir = "Packages/RigKit"
+run = "swift test"
+
+[tasks.attribution]
+description = "Check CrashAttribution.json in the Debug and Release builds (run after building)"
+run = """
+for CONFIG in Debug Release; do
+  APP="build/DerivedData/Build/Products/${CONFIG}/Rig.app"
+  [ -d "$APP" ] && python3 scripts/gen-crash-attribution.py --verify-app "$APP" --configuration "$CONFIG"
+done
+"""
+
+[tasks.build]
+description = "Debug build of Rig.app without code signing"
+run = """
+xcodebuild \
+  -project Rig.xcodeproj \
+  -scheme Rig \
+  -configuration Debug \
+  -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  build
+"""

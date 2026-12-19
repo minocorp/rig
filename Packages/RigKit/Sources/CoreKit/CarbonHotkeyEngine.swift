@@ -8,6 +8,8 @@ public final class CarbonHotkeyEngine {
         let spec: HotkeySpec
         let handler: @MainActor () -> Void
         var ref: UnsafeMutableRawPointer?
+        /// RegisterEventHotKey refused the combination, usually because another app owns it.
+        var failed: Bool
     }
 
     private var nextID: UInt32 = 1
@@ -25,18 +27,29 @@ public final class CarbonHotkeyEngine {
         }, selfPtr)
     }
 
-    public func register(spec: HotkeySpec, handler: @escaping @MainActor () -> Void) -> UInt32? {
+    /// Registers a hotkey and returns its ID. A refused registration is kept (and retried on
+    /// `resume()`); `didFail(_:)` reports it so the UI can show the conflict (K13).
+    @discardableResult
+    public func register(spec: HotkeySpec, handler: @escaping @MainActor () -> Void) -> UInt32 {
         let id = nextID
         nextID &+= 1
         if nextID == 0 { nextID = 1 }
 
         var ref: UnsafeMutableRawPointer? = nil
+        var failed = false
         if !isSuspended {
             ref = RigCarbonRegisterHotKey(id, spec.keyCode, spec.carbonModifiers)
-            guard ref != nil else { return nil }
+            failed = ref == nil
         }
-        registrations[id] = Registration(id: id, spec: spec, handler: handler, ref: ref)
+        if failed {
+            RigLog.core.error("hotkey \(spec.displayString, privacy: .public) could not be registered; another app may own it")
+        }
+        registrations[id] = Registration(id: id, spec: spec, handler: handler, ref: ref, failed: failed)
         return id
+    }
+
+    public func didFail(_ id: UInt32) -> Bool {
+        registrations[id]?.failed ?? false
     }
 
     public func unregister(id: UInt32) {
@@ -66,13 +79,22 @@ public final class CarbonHotkeyEngine {
         }
     }
 
-    public func resume() {
-        guard isSuspended else { return }
+    /// Registers everything again and returns the IDs that failed.
+    @discardableResult
+    public func resume() -> Set<UInt32> {
+        guard isSuspended else { return Set(registrations.values.filter(\.failed).map(\.id)) }
         isSuspended = false
+        var failures: Set<UInt32> = []
         for id in registrations.keys {
             guard let reg = registrations[id] else { continue }
-            registrations[id]?.ref = RigCarbonRegisterHotKey(reg.id, reg.spec.keyCode, reg.spec.carbonModifiers)
+            let ref = RigCarbonRegisterHotKey(reg.id, reg.spec.keyCode, reg.spec.carbonModifiers)
+            registrations[id]?.ref = ref
+            registrations[id]?.failed = ref == nil
+            if ref == nil {
+                failures.insert(id)
+            }
         }
+        return failures
     }
 
     public func shutdown() {

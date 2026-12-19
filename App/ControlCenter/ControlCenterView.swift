@@ -4,13 +4,16 @@ import CoreUI
 
 struct ControlCenterView: View {
     let host: ModuleHost
+    let recovery: RecoveryCenter
     let onOpenSettings: () -> Void
+    let onShowRecovery: () -> Void
     let onSizeChange: (CGSize) -> Void
 
     @State private var isEditing = false
 
     var body: some View {
         VStack(spacing: 8) {
+            RecoveryBanner(recovery: recovery, onDetails: onShowRecovery)
             if isEditing {
                 editor
             } else {
@@ -84,7 +87,7 @@ struct ControlCenterView: View {
             guard let module = host.module(id: id),
                   module.supportsControlCenter,
                   host.state(for: id).isRunning else { return [] }
-            return module.makeControls(context: host.context)
+            return module.makeControls(host.context)
         }
         var rows: [[ControlCenterItem]] = []
         var pendingHalf: ControlCenterItem?

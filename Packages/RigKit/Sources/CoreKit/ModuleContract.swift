@@ -35,16 +35,53 @@ public enum SystemPermission: String, Codable, Hashable, Sendable, CaseIterable,
     }
 }
 
+/// How a running module is doing. Degraded means it runs but part of it does not work, for
+/// example a blocked call timed out or an input handler was suspended.
+public enum ModuleHealth: Equatable, Sendable {
+    case ok
+    case degraded(String)
+
+    public var isDegraded: Bool {
+        if case .degraded = self { return true }
+        return false
+    }
+}
+
+public enum ModuleFailureReason: Equatable, Sendable, CustomStringConvertible {
+    case startTimeout
+    case stopTimeout
+    case threw(String)
+
+    public var description: String {
+        switch self {
+        case .startTimeout: return "Did not finish starting within 10 seconds"
+        case .stopTimeout: return "Did not finish stopping within 10 seconds"
+        case .threw(let message): return message
+        }
+    }
+}
+
+/// A module's state as the host sees it (§3.3).
 public enum ModuleState: Equatable, Sendable {
-    case stopped
-    case running
+    case off
+    case starting
+    case running(ModuleHealth)
     case needsPermission(Set<SystemPermission>)
-    case circuitOpen(String)
-    case error(String)
+    /// `nextRetry` is nil once automatic retries are used up; the user retries by hand.
+    case failed(reason: ModuleFailureReason, nextRetry: Date?)
+    /// Crashed repeatedly; the supervisor keeps it off until the user turns it back on.
+    case quarantined(CrashSummary)
+    /// Rig is in safe mode; no module runs until the user leaves it.
+    case safeMode
 
     public var isRunning: Bool {
         if case .running = self { return true }
         return false
+    }
+
+    public var health: ModuleHealth? {
+        if case .running(let health) = self { return health }
+        return nil
     }
 }
 
@@ -80,39 +117,81 @@ public struct ControlCenterItem: Identifiable {
     }
 }
 
+/// What the host needs to know about a module before it runs (§3.1).
+public struct ModuleDescriptor: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let symbolName: String
+    public let requiredPermissions: Set<SystemPermission>
+    public let optionalPermissions: Set<SystemPermission>
+    /// Event tap lanes the module registers handlers on (§4).
+    public let inputLanes: Set<InputLane>
+    /// Persistent system changes the module may own (§5).
+    public let effects: Set<SystemEffectKind>
+    public let supportsControlCenter: Bool
+
+    public init(
+        id: String,
+        name: String,
+        symbolName: String,
+        requiredPermissions: Set<SystemPermission> = [],
+        optionalPermissions: Set<SystemPermission> = [],
+        inputLanes: Set<InputLane> = [],
+        effects: Set<SystemEffectKind> = [],
+        supportsControlCenter: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.symbolName = symbolName
+        self.requiredPermissions = requiredPermissions
+        self.optionalPermissions = optionalPermissions
+        self.inputLanes = inputLanes
+        self.effects = effects
+        self.supportsControlCenter = supportsControlCenter
+    }
+}
+
+/// A feature module (§3.1). Every start gets a fresh `ModuleRuntime`; resources made
+/// through it are released when it closes (stop, failed start, quarantine), and callbacks
+/// of a closed runtime never run.
 @MainActor
-public protocol UtilityModule: AnyObject {
-    var id: String { get }
-    var name: String { get }
-    var symbolName: String { get }
-    var requiredPermissions: Set<SystemPermission> { get }
-    var optionalPermissions: Set<SystemPermission> { get }
+public protocol UtilityModule: AnyObject, Sendable {
+    static var descriptor: ModuleDescriptor { get }
+
     var defaultHotkeys: [String: HotkeySpec] { get }
     var hotkeyDescriptors: [HotkeyDescriptor] { get }
-    var supportsControlCenter: Bool { get }
 
-    func start(context: ModuleContext) async throws
-    func stop() async
-    func reloadConfig(context: ModuleContext) async
-    func makeSettingsView(context: ModuleContext) -> AnyView
-    func makeControls(context: ModuleContext) -> [ControlCenterItem]
+    func start(_ rt: ModuleRuntime) async throws
+    /// Optional. Runs before the runtime closes; the runtime releases what it made anyway.
+    func willStop(_ rt: ModuleRuntime) async
+    func configDidChange(_ rt: ModuleRuntime) async
+    /// Works whether or not the module is running.
+    func makeSettingsView(_ ctx: ModuleSettingsContext) -> AnyView
+    func makeControls(_ ctx: ModuleSettingsContext) -> [ControlCenterItem]
 }
 
 public extension UtilityModule {
-    var optionalPermissions: Set<SystemPermission> { [] }
+    var descriptor: ModuleDescriptor { Self.descriptor }
+    var id: String { Self.descriptor.id }
+    var name: String { Self.descriptor.name }
+    var symbolName: String { Self.descriptor.symbolName }
+    var requiredPermissions: Set<SystemPermission> { Self.descriptor.requiredPermissions }
+    var optionalPermissions: Set<SystemPermission> { Self.descriptor.optionalPermissions }
+    var supportsControlCenter: Bool { Self.descriptor.supportsControlCenter }
+
     var defaultHotkeys: [String: HotkeySpec] { [:] }
     var hotkeyDescriptors: [HotkeyDescriptor] { [] }
-    var supportsControlCenter: Bool { false }
-    func reloadConfig(context: ModuleContext) async {}
-    func makeControls(context: ModuleContext) -> [ControlCenterItem] { [] }
+    func willStop(_ rt: ModuleRuntime) async {}
+    func configDidChange(_ rt: ModuleRuntime) async {}
+    func makeControls(_ ctx: ModuleSettingsContext) -> [ControlCenterItem] { [] }
 }
 
+/// What settings views and Control Center items get. It works without a running module.
 @MainActor
-public final class ModuleContext {
+public final class ModuleSettingsContext {
     public let configStore: ConfigStore
     public let permissionCenter: PermissionCenter
     public let hotkeyRegistry: HotkeyRegistry
-    public let eventTap: EventTapEngine
     public let helperManager: PrivilegedHelperManager
     public weak var host: ModuleHost?
 
@@ -120,15 +199,17 @@ public final class ModuleContext {
         configStore: ConfigStore,
         permissionCenter: PermissionCenter,
         hotkeyRegistry: HotkeyRegistry,
-        eventTap: EventTapEngine,
         helperManager: PrivilegedHelperManager,
         host: ModuleHost? = nil
     ) {
         self.configStore = configStore
         self.permissionCenter = permissionCenter
         self.hotkeyRegistry = hotkeyRegistry
-        self.eventTap = eventTap
         self.helperManager = helperManager
         self.host = host
     }
 }
+
+/// Temporary, for modules not yet ported to the runtime API (phase B). The event tap is no
+/// longer reachable from here; input goes through `rt.input`.
+public typealias ModuleContext = ModuleSettingsContext
