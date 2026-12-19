@@ -80,36 +80,14 @@
 		17A0864F22D6D381F8D552BE /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
-			dstSubfolderSpec = 16;
+			dstPath = Contents/Library/LaunchDaemons;
+			dstSubfolderSpec = 1;
 			files = (
-				DD8CBBF68006D5B9B9DDD4FB /* RigMonitorWorker.xpc in CopyFiles */,
-				6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */,
+				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		5CCC855BA53CA4E99481C985 /* Embed Dependencies */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = Contents/Library/HelperTools;
-			dstSubfolderSpec = 1;
-			files = (
-				77864CDEB3ECDF63F30E9A11 /* RigSystemHelper in Embed Dependencies */,
-			);
-			name = "Embed Dependencies";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		806825861CAAE8704B3887B0 /* CopyFiles */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = Contents/Library/LaunchAgents;
-			dstSubfolderSpec = 1;
-			files = (
-				13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		B3D1E4A540B1757BB7C7CAFB /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
@@ -120,13 +98,35 @@
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		806825861CAAE8704B3887B0 /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				DD8CBBF68006D5B9B9DDD4FB /* RigMonitorWorker.xpc in CopyFiles */,
+				6F5279CD9DBAE3598B55F8E1 /* RigDisplayWorker.xpc in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B3D1E4A540B1757BB7C7CAFB /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/HelperTools;
+			dstSubfolderSpec = 1;
+			files = (
+				77864CDEB3ECDF63F30E9A11 /* RigSystemHelper in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EC3250244014C5FB1963959C /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Library/LaunchDaemons;
+			dstPath = Contents/Library/LaunchAgents;
 			dstSubfolderSpec = 1;
 			files = (
-				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
+				13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -352,6 +352,7 @@
 				A86F5902E901B84A8AEE1548 /* Frameworks */,
 				B3D1E4A540B1757BB7C7CAFB /* Embed Dependencies */,
 				5CCC855BA53CA4E99481C985 /* Embed Dependencies */,
+				460C6E19C05BEF01D4B365DC /* Generate Crash Attribution */,
 			);
 			buildRules = (
 			);
@@ -518,6 +519,31 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		460C6E19C05BEF01D4B365DC /* Generate Crash Attribution */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/gen-crash-attribution.py",
+				"$(LD_MAP_FILE_PATH)",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			name = "Generate Crash Attribution";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/CrashAttribution.json",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n/usr/bin/python3 \"${SRCROOT}/scripts/gen-crash-attribution.py\" \\\n  --map \"${LD_MAP_FILE_PATH}\" \\\n  --binary \"${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}\" \\\n  --output \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CrashAttribution.json\" \\\n  --configuration \"${CONFIGURATION}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		07106A0456AAF7951077E015 /* Sources */ = {
@@ -776,7 +802,10 @@
 				CODE_SIGN_ENTITLEMENTS = App/Rig.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 6;
+				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				LD_GENERATE_MAP_FILE = YES;
+				LD_MAP_FILE_PATH = "$(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap.txt";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -880,7 +909,10 @@
 				CODE_SIGN_ENTITLEMENTS = App/Rig.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 6;
+				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = App/Info.plist;
+				LD_GENERATE_MAP_FILE = YES;
+				LD_MAP_FILE_PATH = "$(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap.txt";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

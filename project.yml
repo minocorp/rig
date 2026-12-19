@@ -26,6 +26,7 @@ settings:
       CODE_SIGN_STYLE: Automatic
     Release:
       CODE_SIGN_STYLE: Manual
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
       CODE_SIGN_IDENTITY: "Developer ID Application: Mino Jeon (6M2785TSD2)"
       OTHER_CODE_SIGN_FLAGS: "--timestamp --options=runtime"
 
@@ -59,6 +60,28 @@ targets:
         CURRENT_PROJECT_VERSION: "6"
         COMBINE_HIDPI_IMAGES: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Crash attribution (design 2026-12-reliability 2.3): the link map maps code
+        # addresses to SwiftPM targets. The debug dylib is off so Debug builds keep all
+        # code in Contents/MacOS/Rig, where crash reports and the map point.
+        LD_GENERATE_MAP_FILE: YES
+        LD_MAP_FILE_PATH: $(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap.txt
+        ENABLE_DEBUG_DYLIB: NO
+    postBuildScripts:
+      - name: Generate Crash Attribution
+        shell: /bin/sh
+        script: |
+          set -e
+          /usr/bin/python3 "${SRCROOT}/scripts/gen-crash-attribution.py" \
+            --map "${LD_MAP_FILE_PATH}" \
+            --binary "${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}" \
+            --output "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CrashAttribution.json" \
+            --configuration "${CONFIGURATION}"
+        inputFiles:
+          - $(SRCROOT)/scripts/gen-crash-attribution.py
+          - $(LD_MAP_FILE_PATH)
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/CrashAttribution.json
     dependencies:
       - package: RigKit
         product: PlatformCBridge
