@@ -3,6 +3,15 @@ import os
 import ServiceManagement
 import Synchronization
 
+/// The parts of `SMAppService` the login item migration uses, so tests can fake them.
+public protocol LoginItemService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+extension SMAppService: LoginItemService {}
+
 /// The supervisor LaunchAgent as a login item (§2.1, §13). Login launch lives in
 /// `runtime/supervisor-policy.json` and is carried out by the supervisor, so Rig has one
 /// background item instead of two.
@@ -19,34 +28,51 @@ public enum SupervisorAgent {
     /// The first time this app bundle runs with a supervisor, register the agent and move
     /// launch at login off `SMAppService.mainApp` (§13). Later runs never register on
     /// their own; only the user's toggles do. Returns true when it migrated now.
+    ///
+    /// The old login item is removed only once the agent is enabled: if registering fails
+    /// or needs approval, Rig keeps opening at login the old way instead of not at all.
     @discardableResult
-    public static func migrateIfNeeded(paths: RigPaths = .standard, appPath: String = Bundle.main.bundlePath) -> Bool {
+    public static func migrateIfNeeded(
+        paths: RigPaths = .standard,
+        appPath: String = Bundle.main.bundlePath,
+        mainApp: any LoginItemService = SMAppService.mainApp,
+        agent: any LoginItemService = SupervisorAgent.service
+    ) -> Bool {
         var policy = SupervisorPolicyStore.load(paths.supervisorPolicy)
         guard !policy.migratedAppPaths.contains(appPath) else { return false }
 
-        let mainApp = SMAppService.mainApp
-        let wasLoginItem = mainApp.status == .enabled
-        if wasLoginItem {
+        if agent.status != .enabled {
             do {
-                try mainApp.unregister()
-                policy.launchAtLogin = true
-            } catch {
-                log.error("could not unregister the old login item: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        if service.status != .enabled {
-            do {
-                try service.register()
+                try agent.register()
                 log.notice("registered the supervisor agent (first run of this app)")
             } catch {
                 log.error("could not register the supervisor agent: \(error.localizedDescription, privacy: .public)")
             }
         }
+        let moved = retireMainAppLoginItem(&policy, mainApp: mainApp, agent: agent)
         policy.migratedAppPaths.append(appPath)
         policy.agentMigratedAt = Date()
-        policy.migratedFromMainApp = wasLoginItem
+        policy.migratedFromMainApp = moved
         save(policy, paths: paths)
         return true
+    }
+
+    /// Hands login launch from an `SMAppService.mainApp` login item to the agent, once the
+    /// agent is enabled. Returns true when it removed the old item.
+    private static func retireMainAppLoginItem(_ policy: inout SupervisorPolicy, mainApp: any LoginItemService, agent: any LoginItemService) -> Bool {
+        guard mainApp.status == .enabled else { return false }
+        guard agent.status == .enabled else {
+            log.error("the supervisor agent is not enabled (\(String(describing: agent.status), privacy: .public)); keeping the old login item")
+            return false
+        }
+        do {
+            try mainApp.unregister()
+            policy.launchAtLogin = true
+            return true
+        } catch {
+            log.error("could not unregister the old login item: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
     }
 
     /// Keeps the policy file and the user setting in step at launch. A migration that found
@@ -68,13 +94,27 @@ public enum SupervisorAgent {
     }
 
     /// The "Open at login" toggle. Turning it on also registers the agent, since the agent
-    /// is what opens Rig at login.
-    public static func setLaunchAtLogin(_ enabled: Bool, paths: RigPaths = .standard) throws {
+    /// is what opens Rig at login. An old `SMAppService.mainApp` item that the migration
+    /// had to keep goes away here: when turning off, and when turning on once the agent is
+    /// enabled.
+    public static func setLaunchAtLogin(
+        _ enabled: Bool,
+        paths: RigPaths = .standard,
+        mainApp: any LoginItemService = SMAppService.mainApp,
+        agent: any LoginItemService = SupervisorAgent.service
+    ) throws {
         var policy = SupervisorPolicyStore.load(paths.supervisorPolicy)
         policy.launchAtLogin = enabled
         try SupervisorPolicyStore.save(policy, to: paths.supervisorPolicy)
-        if enabled, service.status != .enabled {
-            try service.register()
+        if enabled, agent.status != .enabled {
+            try agent.register()
+        }
+        if mainApp.status == .enabled, !enabled || agent.status == .enabled {
+            do {
+                try mainApp.unregister()
+            } catch {
+                log.error("could not unregister the old login item: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
