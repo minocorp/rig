@@ -227,4 +227,26 @@ struct CrashLedgerTests {
         try file.save(ledger)
         #expect(CrashLedgerStore.load(file.url).records.count == 6)
     }
+
+    @Test func flushWritesAKeptLedgerOnceWritingWorksAgain() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("x".utf8).write(to: directory)
+        let file = CrashLedgerFile(url: directory.appendingPathComponent("runtime/crash-ledger.json"))
+        #expect(file.flush())
+
+        var ledger = file.load()
+        _ = RecoveryPolicy.standard.apply(crash("unknown", at: 0), to: &ledger)
+        #expect(throws: (any Error).self) { try file.save(ledger) }
+        // The supervisor stays while this is false, so the next one does not start from
+        // the old file and forget this exit.
+        #expect(file.hasUnsavedLedger)
+        #expect(!file.flush())
+        #expect(file.hasUnsavedLedger)
+
+        try FileManager.default.removeItem(at: directory)
+        #expect(file.flush())
+        #expect(!file.hasUnsavedLedger)
+        #expect(CrashLedgerStore.load(file.url).records.count == 1)
+    }
 }

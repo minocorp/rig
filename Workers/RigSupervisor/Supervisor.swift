@@ -42,6 +42,8 @@ final class Supervisor {
     static let idleGrace: TimeInterval = 5
     static let relaunchHelloWait: TimeInterval = 60
     static let startupGrace: TimeInterval = 3
+    /// How often an idle supervisor holding an unwritable ledger tries to write it again.
+    static let unsavedLedgerRetry: TimeInterval = 60
 
     let env: SupervisorEnvironment
     private let policy = RecoveryPolicy.standard
@@ -54,6 +56,8 @@ final class Supervisor {
     /// A Rig said hello or goodbye since this supervisor started, so it was not started at
     /// login and `startupCheck` must not open Rig.
     private var heardFromRig = false
+    /// Logged once: the supervisor stays because the ledger lives only in memory.
+    private var stayingForLedger = false
 
     init(env: SupervisorEnvironment) {
         self.env = env
@@ -81,11 +85,10 @@ final class Supervisor {
             scheduleIdleExit(after: Self.relaunchHelloWait)
         case .exit:
             if heardFromRig {
-                log.notice("Rig quit since this supervisor started on demand; not opening it; exiting")
+                exitWhenLedgerSaved("Rig quit since this supervisor started on demand; not opening it; exiting")
             } else {
-                log.notice("launch at login is off and Rig is not running; exiting")
+                exitWhenLedgerSaved("launch at login is off and Rig is not running; exiting")
             }
-            exitNow()
         case .openRig:
             log.notice("launch at login is on; opening Rig")
             open(arguments: [], activates: false) { [weak self] in
@@ -355,12 +358,31 @@ final class Supervisor {
             // rig-allow: assume-isolated dispatched to the main queue
             MainActor.assumeIsolated {
                 guard self.sessions.isEmpty, self.analyses == 0, self.pendingRelaunch == nil else { return }
-                log.notice("no Rig to watch; exiting")
-                self.exitNow()
+                self.exitWhenLedgerSaved("no Rig to watch; exiting")
             }
         }
         idleExit = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    /// Exits only once the crash ledger is on disk. A ledger that could not be written lives
+    /// only in this process; exiting would let the next launch start outside safe mode and
+    /// count its crashes from zero, so the relaunch stop would never hold for long.
+    private func exitWhenLedgerSaved(_ message: String) {
+        guard ledgerFile.flush() else {
+            if !stayingForLedger {
+                stayingForLedger = true
+                log.error("the crash ledger cannot be written; staying so the relaunch stop, quarantine and safe mode still apply; retrying every \(Int(Self.unsavedLedgerRetry)) s")
+            }
+            scheduleIdleExit(after: Self.unsavedLedgerRetry)
+            return
+        }
+        if stayingForLedger {
+            stayingForLedger = false
+            log.notice("wrote the crash ledger kept in memory")
+        }
+        log.notice("\(message, privacy: .public)")
+        exitNow()
     }
 
     private func exitNow() {

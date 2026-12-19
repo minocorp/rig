@@ -84,7 +84,7 @@
 - **등록**: `Contents/Library/LaunchAgents/ai.minocorp.rig.supervisor.plist`을 `SMAppService.agent(plistName:)`로 등록한다. 실행 파일은 `Contents/MacOS/RigSupervisor`(BundleProgram)다.
 - **plist**: `RunAtLoad=true`, `KeepAlive=false`, `MachServices={ai.minocorp.rig.supervisor=true}`, `LimitLoadToSessionType=Aqua`, `ProcessType=Background`.
 - **로그인 시**: 정책 파일 `runtime/supervisor-policy.json`의 `launchAtLogin`을 본다. 참이면 앱을 띄우고, 거짓이면 바로 종료한다. 이후에는 앱이 연결할 때 on-demand로 다시 뜬다.
-- **상주 범위**: 앱이 살아 있는 동안만 상주한다. 앱이 정상 종료하면 정리하고 같이 종료한다.
+- **상주 범위**: 앱이 살아 있는 동안만 상주한다. 앱이 정상 종료하면 정리하고 같이 종료한다. 단, 원장을 쓰지 못해 메모리에만 들고 있으면 쓸 수 있을 때까지 남아 60초마다 다시 쓴다. 종료하면 다음 실행이 옛 파일을 읽어 안전 모드와 재실행 중단 횟수를 잃는다 [VM].
 - **로그인 항목 일원화**: 로그인 시 실행은 `SMAppService.mainApp` 대신 supervisor가 맡는다. 메커니즘을 하나로 줄인다.
 - **버전 일치**: 앱이 `hello`에 빌드 번호를 보낸다. supervisor의 빌드와 다르면 supervisor가 `exit(0)`한다. 다음 연결 때 새 바이너리로 뜬다(Sparkle 업데이트 이후 상황).
 - **supervisor가 없을 때**: 등록되지 않았거나 사용자가 로그인 항목에서 끈 경우다.

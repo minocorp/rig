@@ -227,6 +227,18 @@ public final class CrashLedgerFile {
             throw error
         }
     }
+
+    /// A ledger is held only in memory because the file could not be written.
+    public var hasUnsavedLedger: Bool { unsaved != nil }
+
+    /// Tries again to write a ledger held in memory. True when nothing is left unsaved.
+    /// The supervisor must not exit while this is false: the next one would read the old
+    /// file and forget the exits that count toward the relaunch stop and safe mode.
+    @discardableResult
+    public func flush() -> Bool {
+        guard let unsaved else { return true }
+        return (try? save(unsaved)) != nil
+    }
 }
 
 public enum CrashLedgerStore {
