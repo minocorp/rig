@@ -44,16 +44,22 @@ actor ConfigFileIO {
         try data.write(to: url, options: .atomic)
     }
 
-    /// Copies the unusable file next to it as `config.corrupt-<time>.json`.
+    /// Copies the unusable file next to it as `config.corrupt-<time>.json`. A copy with the
+    /// same bytes from an earlier launch is reused, so a file left broken does not gain a
+    /// new copy on every launch.
     func preserveCorrupt(_ url: URL, now: Date = Date()) -> URL? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let name = "config.corrupt-\(formatter.string(from: now)).json"
-        let backup = url.deletingLastPathComponent().appendingPathComponent(name)
+        let folder = url.deletingLastPathComponent()
+        let backup = folder.appendingPathComponent(name)
         do {
             if FileManager.default.fileExists(atPath: backup.path) {
                 return backup
+            }
+            if let existing = existingCopy(of: url, in: folder) {
+                return existing
             }
             try FileManager.default.copyItem(at: url, to: backup)
             return backup
@@ -61,6 +67,18 @@ actor ConfigFileIO {
             RigLog.config.error("could not keep a copy of the corrupt config: \(error.localizedDescription, privacy: .public)")
             return nil
         }
+    }
+
+    private func existingCopy(of url: URL, in folder: URL) -> URL? {
+        guard let data = try? Data(contentsOf: url),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        for name in names.sorted().reversed() where name.hasPrefix("config.corrupt-") && name.hasSuffix(".json") {
+            let candidate = folder.appendingPathComponent(name)
+            if (try? Data(contentsOf: candidate)) == data {
+                return candidate
+            }
+        }
+        return nil
     }
 }
 

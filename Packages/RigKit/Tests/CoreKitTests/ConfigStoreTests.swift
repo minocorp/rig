@@ -125,6 +125,8 @@ struct ConfigStoreTests {
         let store = ConfigStore(configFileURL: url, debounce: .milliseconds(1))
         await store.load()
         #expect(store.loadIssue == nil)
+        // The watchers arm on their queue after load returns; edit only once they have.
+        try await Task.sleep(for: .milliseconds(300))
 
         let broken = #"{"enabledModules": ["#
         let handle = try FileHandle(forWritingTo: url)
@@ -141,6 +143,20 @@ struct ConfigStoreTests {
         #expect(contents(url) == broken)
         // The copy lands in the watched folder; it must not lead to more copies.
         try await Task.sleep(for: .milliseconds(1500))
+        let copies = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            .filter { $0.hasPrefix("config.corrupt-") }
+        #expect(copies.count == 1)
+    }
+
+    @Test func aFileLeftBrokenKeepsOneCopyAcrossLaunches() async throws {
+        let url = Self.tempURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"enabledModules": ["#.write(to: url, atomically: true, encoding: .utf8)
+        let io = ConfigFileIO()
+        let first = await io.preserveCorrupt(url, now: Date(timeIntervalSince1970: 1_000_000))
+        let second = await io.preserveCorrupt(url, now: Date(timeIntervalSince1970: 2_000_000))
+        #expect(first != nil)
+        #expect(second == first)
         let copies = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
             .filter { $0.hasPrefix("config.corrupt-") }
         #expect(copies.count == 1)
