@@ -1222,14 +1222,19 @@ void RigMenuBarVisibilityInvalidate(id assertion) {
 
 // MARK: - Virtual Display (CGVirtualDisplay runtime bridge)
 
+#import <os/log.h>
+
 id RigCreateVirtualDisplay(
     const char *name,
     uint32_t width,
     uint32_t height,
     uint32_t ppi,
     bool hiDPI,
+    uint32_t serialNumber,
     uint32_t *outDisplayID
 ) {
+    if (outDisplayID) *outDisplayID = 0;
+
     Class descClass = NSClassFromString(@"CGVirtualDisplayDescriptor");
     Class displayClass = NSClassFromString(@"CGVirtualDisplay");
     Class settingsClass = NSClassFromString(@"CGVirtualDisplaySettings");
@@ -1237,54 +1242,74 @@ id RigCreateVirtualDisplay(
     if (!descClass || !displayClass || !settingsClass || !modeClass) {
         return nil;
     }
-
-    id desc = [[descClass alloc] init];
-    if (!desc) return nil;
-
-    NSString *nsName = name ? [NSString stringWithUTF8String:name] : @"Rig Virtual Display";
-    [desc setValue:nsName forKey:@"name"];
-    [desc setValue:@(width * (hiDPI ? 2 : 1)) forKey:@"maxPixelsWide"];
-    [desc setValue:@(height * (hiDPI ? 2 : 1)) forKey:@"maxPixelsHigh"];
-
-    double mmPerInch = 25.4;
-    double physW = (double)width / (double)MAX(ppi, 72u) * mmPerInch;
-    double physH = (double)height / (double)MAX(ppi, 72u) * mmPerInch;
-    [desc setValue:[NSValue valueWithSize:NSMakeSize(physW, physH)] forKey:@"sizeInMillimeters"];
-    [desc setValue:@(0x1234) forKey:@"productID"];
-    [desc setValue:@(0x5678) forKey:@"vendorID"];
-    [desc setValue:@(0x0001) forKey:@"serialNum"];
-    [desc setValue:dispatch_get_main_queue() forKey:@"queue"];
-
     SEL initDescSel = NSSelectorFromString(@"initWithDescriptor:");
-    if (![displayClass instancesRespondToSelector:initDescSel]) {
-        return nil;
-    }
-    id display = ((id (*)(id, SEL, id))objc_msgSend)([displayClass alloc], initDescSel, desc);
-    if (!display) return nil;
-
     SEL modeInitSel = NSSelectorFromString(@"initWithWidth:height:refreshRate:");
-    if (![modeClass instancesRespondToSelector:modeInitSel]) {
+    SEL applySel = NSSelectorFromString(@"applySettings:");
+    if (![displayClass instancesRespondToSelector:initDescSel]
+        || ![modeClass instancesRespondToSelector:modeInitSel]
+        || ![displayClass instancesRespondToSelector:applySel]) {
         return nil;
     }
-    id mode = ((id (*)(id, SEL, NSUInteger, NSUInteger, double))objc_msgSend)(
-        [modeClass alloc], modeInitSel, (NSUInteger)width, (NSUInteger)height, 60.0
-    );
 
-    id settings = [[settingsClass alloc] init];
-    [settings setValue:@(hiDPI ? 1 : 0) forKey:@"hiDPI"];
-    if (mode) {
+    // Declared outside @try so that ARC releases them normally after a caught exception:
+    // a display that failed must not stay alive (D7).
+    id desc = nil;
+    id display = nil;
+    id mode = nil;
+    id settings = nil;
+    uint32_t displayID = 0;
+    @try {
+        desc = [[descClass alloc] init];
+        if (!desc) return nil;
+
+        NSString *nsName = name ? [NSString stringWithUTF8String:name] : nil;
+        [desc setValue:(nsName ?: @"Rig Virtual Display") forKey:@"name"];
+        [desc setValue:@(width * (hiDPI ? 2 : 1)) forKey:@"maxPixelsWide"];
+        [desc setValue:@(height * (hiDPI ? 2 : 1)) forKey:@"maxPixelsHigh"];
+
+        double mmPerInch = 25.4;
+        double physW = (double)width / (double)MAX(ppi, 72u) * mmPerInch;
+        double physH = (double)height / (double)MAX(ppi, 72u) * mmPerInch;
+        [desc setValue:[NSValue valueWithSize:NSMakeSize(physW, physH)] forKey:@"sizeInMillimeters"];
+        [desc setValue:@(kRigVirtualDisplayProductID) forKey:@"productID"];
+        [desc setValue:@(kRigVirtualDisplayVendorID) forKey:@"vendorID"];
+        // A serial number per display, so macOS keeps their arrangements apart.
+        [desc setValue:@(serialNumber == 0 ? 1u : serialNumber) forKey:@"serialNum"];
+        [desc setValue:dispatch_get_main_queue() forKey:@"queue"];
+
+        display = ((id (*)(id, SEL, id))objc_msgSend)([displayClass alloc], initDescSel, desc);
+        if (!display) return nil;
+
+        mode = ((id (*)(id, SEL, NSUInteger, NSUInteger, double))objc_msgSend)(
+            [modeClass alloc], modeInitSel, (NSUInteger)width, (NSUInteger)height, 60.0
+        );
+        settings = [[settingsClass alloc] init];
+        if (!mode || !settings) {
+            display = nil;
+            return nil;
+        }
+        [settings setValue:@(hiDPI ? 1 : 0) forKey:@"hiDPI"];
         [settings setValue:@[mode] forKey:@"modes"];
+
+        BOOL applied = ((BOOL (*)(id, SEL, id))objc_msgSend)(display, applySel, settings);
+        if (!applied) {
+            os_log_error(OS_LOG_DEFAULT, "Rig: CGVirtualDisplay applySettings failed");
+            display = nil;
+            return nil;
+        }
+
+        id did = [display valueForKey:@"displayID"];
+        displayID = [did isKindOfClass:[NSNumber class]] ? [(NSNumber *)did unsignedIntValue] : 0;
+    } @catch (NSException *exception) {
+        os_log_error(OS_LOG_DEFAULT, "Rig: CGVirtualDisplay raised %{public}@: %{public}@", exception.name, exception.reason);
+        display = nil;
+        return nil;
     }
 
-    SEL applySel = NSSelectorFromString(@"applySettings:");
-    if ([display respondsToSelector:applySel]) {
-        ((BOOL (*)(id, SEL, id))objc_msgSend)(display, applySel, settings);
+    if (displayID == 0) {
+        display = nil;
+        return nil;
     }
-
-    if (outDisplayID) {
-        NSNumber *did = [display valueForKey:@"displayID"];
-        *outDisplayID = did ? [did unsignedIntValue] : 0;
-    }
+    if (outDisplayID) *outDisplayID = displayID;
     return display;
 }
-

@@ -139,12 +139,16 @@ bool RigAppleDisplaySetBrightness(uint32_t displayID, float brightness);
 
 // MARK: - Virtual Display (CoreGraphics SPI via runtime lookup)
 
+/// Creates a virtual display, or returns nil when the SPI is missing, raises, cannot apply
+/// its settings or has no display ID. Keep the returned object alive; releasing it removes
+/// the display. A serial number of 0 is replaced by 1.
 id _Nullable RigCreateVirtualDisplay(
     const char *name,
     uint32_t width,
     uint32_t height,
     uint32_t ppi,
     bool hiDPI,
+    uint32_t serialNumber,
     uint32_t *outDisplayID
 );
 

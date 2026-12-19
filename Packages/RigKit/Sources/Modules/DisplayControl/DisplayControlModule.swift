@@ -956,7 +956,7 @@ public final class DisplayControlModule: UtilityModule {
     public func createVirtualDisplay(name: String, width: UInt32, height: UInt32, ppi: UInt32, hiDPI: Bool) {
         var displayID: UInt32 = 0
         let handle = name.withCString { cName in
-            RigCreateVirtualDisplay(cName, width, height, ppi, hiDPI, &displayID)
+            RigCreateVirtualDisplay(cName, width, height, ppi, hiDPI, 0, &displayID)
         }
         guard let handle else {
             state.lastVirtualDisplayError = "Virtual Display API unavailable on this macOS build."
