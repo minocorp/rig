@@ -117,3 +117,16 @@ let package = Package(
         )
     ] + moduleTargets
 )
+
+// Pure logic of the window modules (snap geometry, snap memory, switcher key handling and
+// ordering). A separate target so the module ports can be merged independently.
+package.targets.append(
+    .testTarget(
+        name: "WindowModulesTests",
+        dependencies: ["WindowManager", "WindowSwitcher", "CoreKit"],
+        path: "Tests/WindowModulesTests",
+        swiftSettings: [
+            .swiftLanguageMode(.v6)
+        ]
+    )
+)
