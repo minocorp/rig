@@ -2,7 +2,7 @@
 
 - **상태**: 설계안, 구현 전. 에이전트가 구현하므로 범위는 나누지 않는다. 다만 의존 순서는 있다(§14).
 - **근거**: [audit.md](audit.md)는 7개 영역을 전수 점검한 결과다. 발견 ID는 W, C, A, D, S, M, K, X로 붙였다. 2.0.0–2.2.0 크래시 리포트 11건도 근거로 썼다.
-- **증거 표기**: research 문서와 같다. [로컬]은 이 맥(macOS 27.3)에서 직접 확인한 것, [문서]는 Apple 문서, [판단]은 설계 판단이다.
+- **증거 표기**: research 문서와 같다. [로컬]은 이 맥(macOS 27.3)에서 직접 확인한 것, [VM]은 Tart VM(27.2, 26.6)에서 확인한 것, [문서]는 Apple 문서, [판단]은 설계 판단이다.
 
 ## 0. 요약
 
@@ -88,23 +88,28 @@
 - **로그인 항목 일원화**: 로그인 시 실행은 `SMAppService.mainApp` 대신 supervisor가 맡는다. 메커니즘을 하나로 줄인다.
 - **버전 일치**: 앱이 `hello`에 빌드 번호를 보낸다. supervisor의 빌드와 다르면 supervisor가 `exit(0)`한다. 다음 연결 때 새 바이너리로 뜬다(Sparkle 업데이트 이후 상황).
 - **supervisor가 없을 때**: 등록되지 않았거나 사용자가 로그인 항목에서 끈 경우다.
+  - `SMAppService` 상태가 `notFound`나 `notRegistered`면 둘 다 "자동 복구 꺼짐"으로 본다. 처음 `register()` 전 상태는 `notFound`다 [VM].
+  - 버전 불일치로 supervisor를 내린 게 아닌데 XPC interruption이 오면, 사용자가 로그인 항목에서 끈 것으로 본다. `unregister()`는 실행 중인 supervisor를 즉시 종료한다 [VM]. 크래시로 세지 않는다.
   - 앱은 정상 동작한다.
-  - 설정 화면에 "자동 복구 꺼짐"과 켜기 버튼을 보여 준다.
+  - 설정 화면에 "자동 복구 꺼짐"과 켜기 버튼을 보여 준다. 안내 문구는 "로그인 항목 및 확장 프로그램"을 가리킨다.
   - 원장은 앱이 직접 읽으므로 격리는 계속 적용된다.
+- **등록 UX** [VM]: ad-hoc 서명으로도 `register()` 직후 `enabled`가 되고 사용자 승인은 필요 없다. 약 10초 뒤 "App Background Activity" 알림이 한 번 뜬다. 재부팅 후 `RunAtLoad`로 뜬 supervisor가 앱을 띄우는 것도 확인했다.
 
 ### 2.2 종료 판별과 재실행 정책
 
-앱은 연결하자마자 `hello(pid, build)`를 보낸다. 정상 종료 직전에는 `goodbye(reason)`을 보내며, reason은 `.userQuit | .update | .logout | .relaunchForPermission` 중 하나다. supervisor는 XPC invalidation과 kqueue `EVFILT_PROC NOTE_EXIT`로 종료를 감지한다.
+앱은 연결하자마자 `hello(pid, build)`를 보낸다. 정상 종료 직전에는 `goodbye(reason)`을 보내며, reason은 `.userQuit | .update | .logout | .relaunchForPermission` 중 하나다.
+
+supervisor는 kqueue `EVFILT_PROC NOTE_EXIT`를 종료 트리거로 쓴다. XPC invalidation은 크래시 후 1–4ms에, NOTE_EXIT보다 약 15ms 먼저 오지만 신호로만 쓴다 [VM]. 크래시 판별은 pid가 같은 `.ips`가 나타나는 즉시 끝낸다. 보통 0.2–0.4초, 부팅 후 첫 크래시는 최대 9.7초 걸렸으므로 최대 30초까지 기다린다 [VM].
 
 | 종료 | 판별 | 재실행 | 영구 효과 되돌림 | 원장 |
 |---|---|---|---|---|
 | 정상 종료 | goodbye를 받음 | 안 함. update와 relaunch는 Sparkle이나 앱이 직접 띄운다 | 앱이 stop에서 이미 처리 | 기록 안 함 |
-| 크래시 | goodbye 없음, 15초 안에 pid가 같은 `Rig-*.ips`가 생김 | 함. 2s → 10s → 60s 백오프 | 즉시 | 크래시 기록과 귀속 |
+| 크래시 | goodbye 없음, 30초 안에 pid가 같은 `Rig-*.ips`가 생김 (생기는 즉시 판정) | 함. 2s → 10s → 60s 백오프 | 즉시 | 크래시 기록과 귀속 |
 | 메모리 강제 종료 | goodbye 없음, `JetsamEvent`에 pid가 있음(읽을 수 있을 때) | 함 | 즉시 | 기록 |
 | 사용자 강제 종료 (`kill -9`, 활동 모니터) | goodbye 없음, 리포트도 없음 | 안 함 | 즉시 | unclean만 기록 |
 
 - **재실행 중단**: 10분 안에 비정상 종료가 5회면 재실행을 멈춘다. 다음에 사용자가 직접 실행하면 안전 모드로 뜬다.
-- **재실행 방법**: `NSWorkspace.openApplication(at:configuration:)`에 `activates=false`, 인자 `--recovered <crashID>`를 넘긴다.
+- **재실행 방법**: `NSWorkspace.openApplication(at:configuration:)`에 `activates=false`, 인자 `--recovered <crashID>`를 넘긴다. LaunchAgent로 뜬 도구에서 호출해도 앱은 accessory로 뜨고, 부모는 launchd(ppid 1)이며 responsible 프로세스는 앱 자신이다. 인자도 전달된다 [VM].
 
 ### 2.3 크래시 귀속
 
@@ -304,6 +309,9 @@ public final class ModuleRuntime {
   - 아니면 `original`로 되돌린다.
   - 캐시된 플래그로 판단하지 않는다. C1의 UserDefaults 캐시는 삭제한다.
 - **hidutil**: 현재 매핑을 읽어 Rig의 쌍만 더하거나 뺀다. 사용자의 다른 매핑은 보존한다(C4).
+  - `hidutil property --get UserKeyMapping`의 출력은 JSON이 아니다. HID 서비스마다 `RegistryID  Key  Value` 줄이 있고, 값은 십진수를 쓰는 옛 plist 텍스트다. 설정한 적 없는 서비스는 `(null)`이다 [VM].
+  - 그래서 키보드 서비스 줄만 고르는 관대한 파서를 쓰거나(캡처한 출력을 픽스처로 테스트), IOKit(`IOHIDEventSystemClient`)으로 직접 읽고 쓴다.
+  - 재부팅하면 매핑이 모두 사라진다. 부팅 reconcile은 hidutil 효과가 없어진 상태를 정상으로 다룬다 [VM].
 - **직렬화**: 모든 효과 조작은 하나의 직렬 큐에서 한다(C4의 순서 뒤바뀜).
 - **포인터 설정**: Rig가 바꾼 적이 있을 때만 되돌린다(C9).
 - **비정상 종료**: supervisor가 종료 직후 저널을 읽어, 사용자 권한으로 되돌릴 수 있는 효과를 즉시 되돌린다. 앱이 재실행되면 모듈이 다시 hold한다.
@@ -650,12 +658,12 @@ public final class ModuleRuntime {
 
 ## 16. 먼저 확인할 것 (스파이크)
 
-구현 1단계와 함께, 설계가 기대는 가정부터 확인한다.
+구현 1단계와 함께, 설계가 기대는 가정부터 확인한다. 2026-12-19 결과를 각 항목 끝에 적었다. VM 이미지는 SIP가 꺼져 있으므로, 서명·실행 규칙은 SIP가 켜진 일반 맥에서 Developer ID 빌드로 한 번 더 확인한다(§14의 E2E).
 
-1. **앱 실행**: LaunchAgent(BundleProgram)로 띄운 도구에서 `NSWorkspace.openApplication`으로 LSUIElement 앱을 실행할 수 있는가. 27.3과 26.x VM에서 확인한다.
-2. **링크 맵**: Xcode 27과 CI SDK 26.5에서 Release 링크 맵이 만들어지는가. WMO를 켠 상태에서 모듈별 오브젝트 파일로 구간이 나뉘는가.
-3. **크래시 리포트 위치와 지연**: ReportCrash가 `.ips`를 쓰는 데 얼마나 걸리는가. 경로는 `~/Library/Logs/DiagnosticReports/Rig-*.ips`이고 나중에 `Retired/`로 옮겨진다 [로컬, 이번 11건은 Retired에 있었음].
-4. **agent 등록 UX**: `SMAppService.agent` 등록에 사용자 승인이 필요한가. 26과 27에서 백그라운드 항목 알림 문구는 무엇인가.
-5. **hidutil 병합**: 사용자 권한으로 매핑을 병합해 설정할 수 있는가.
-6. **헬퍼 invalidation 지연**: 앱이 크래시하면 헬퍼가 invalidation을 받기까지 얼마나 걸리는가.
+1. **앱 실행**: LaunchAgent(BundleProgram)로 띄운 도구에서 `NSWorkspace.openApplication`으로 LSUIElement 앱을 실행할 수 있는가. 27.3과 26.x VM에서 확인한다. **통과** [VM 27.2, 26.6].
+2. **링크 맵**: Xcode 27과 CI SDK 26.5에서 Release 링크 맵이 만들어지는가. WMO를 켠 상태에서 모듈별 오브젝트 파일로 구간이 나뉘는가. **통과** [로컬, Xcode 27.3]. Xcode는 SwiftPM 타깃마다 `Products/Release/<타깃>.o`를 미리 링크하므로 맵의 오브젝트 단위가 곧 타깃이다. 지금은 `Modules.o` 하나라서 타깃 분리가 전제다. CI의 SDK 26.5에서는 아직 확인하지 않았다.
+3. **크래시 리포트 위치와 지연**: ReportCrash가 `.ips`를 쓰는 데 얼마나 걸리는가. 경로는 `~/Library/Logs/DiagnosticReports/Rig-*.ips`이고 나중에 `Retired/`로 옮겨진다 [로컬, 이번 11건은 Retired에 있었음]. **확인**: 보통 0.2–1초, 부팅 후 첫 크래시는 최대 9.7초 [로컬, VM]. 본문 JSON 최상위에 `pid`가 있다.
+4. **agent 등록 UX**: `SMAppService.agent` 등록에 사용자 승인이 필요한가. 26과 27에서 백그라운드 항목 알림 문구는 무엇인가. **통과**: 승인 불필요, "App Background Activity" 알림 [VM]. 업데이트로 번들을 통째로 바꾼 뒤에도 on-demand 실행이 됐다.
+5. **hidutil 병합**: 사용자 권한으로 매핑을 병합해 설정할 수 있는가. **통과**. 다만 `--get` 출력은 JSON이 아니다(§5.2).
+6. **헬퍼 invalidation 지연**: 앱이 크래시하면 헬퍼가 invalidation을 받기까지 얼마나 걸리는가. **확인**: XPC 상대는 크래시 후 1–4ms에 invalidation을 받는다 [VM, supervisor 연결로 측정].
 7. **Jetsam 리포트 접근**: supervisor가 `JetsamEvent`(root:_analyticsusers 0660)를 읽을 수 있는 조건은 무엇인가.
