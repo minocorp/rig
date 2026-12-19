@@ -60,7 +60,7 @@ public struct KeyboardInputSourceInfo: Identifiable, Hashable, Sendable {
     public let shortLabel: String
 }
 
-private struct InputControlConfig: Codable, Equatable, Sendable {
+struct InputControlConfig: ModuleConfig {
     var reverseMouseScroll: Bool
     var scrollMultiplier: Double
     var smoothScroll: Bool
@@ -74,47 +74,28 @@ private struct InputControlConfig: Codable, Equatable, Sendable {
     var showInputSourceHUD: Bool
     var appInputSourceRules: [String: String]
 
-    static let defaultValue = InputControlConfig(
-        reverseMouseScroll: true,
-        scrollMultiplier: 1.0,
-        smoothScroll: false,
-        linearPointer: false,
-        sideButtonNavigation: true,
-        sideButtonStyle: .brackets,
-        middleButtonMode: .off,
-        hyperkeyEnabled: false,
-        hyperkeyTapEscape: true,
-        inputSourceMode: .remember,
-        showInputSourceHUD: true,
-        appInputSourceRules: [:]
-    )
+    /// The Settings slider's range.
+    static let scrollMultiplierRange = 0.5...3.0
 
-    init(
-        reverseMouseScroll: Bool = true,
-        scrollMultiplier: Double = 1.0,
-        smoothScroll: Bool = false,
-        linearPointer: Bool = false,
-        sideButtonNavigation: Bool = true,
-        sideButtonStyle: SideButtonNavStyle = .brackets,
-        middleButtonMode: MiddleButtonMode = .off,
-        hyperkeyEnabled: Bool = false,
-        hyperkeyTapEscape: Bool = true,
-        inputSourceMode: InputSourceMode = .remember,
-        showInputSourceHUD: Bool = true,
-        appInputSourceRules: [String: String] = [:]
-    ) {
-        self.reverseMouseScroll = reverseMouseScroll
-        self.scrollMultiplier = scrollMultiplier
-        self.smoothScroll = smoothScroll
-        self.linearPointer = linearPointer
-        self.sideButtonNavigation = sideButtonNavigation
-        self.sideButtonStyle = sideButtonStyle
-        self.middleButtonMode = middleButtonMode
-        self.hyperkeyEnabled = hyperkeyEnabled
-        self.hyperkeyTapEscape = hyperkeyTapEscape
-        self.inputSourceMode = inputSourceMode
-        self.showInputSourceHUD = showInputSourceHUD
-        self.appInputSourceRules = appInputSourceRules
+    init() {
+        self.reverseMouseScroll = true
+        self.scrollMultiplier = 1.0
+        self.smoothScroll = false
+        self.linearPointer = false
+        self.sideButtonNavigation = true
+        self.sideButtonStyle = .brackets
+        self.middleButtonMode = .off
+        self.hyperkeyEnabled = false
+        self.hyperkeyTapEscape = true
+        self.inputSourceMode = .remember
+        self.showInputSourceHUD = true
+        self.appInputSourceRules = [:]
+    }
+
+    func sanitized() -> InputControlConfig {
+        var copy = self
+        copy.scrollMultiplier = scrollMultiplier.clamped(to: Self.scrollMultiplierRange, nanDefault: 1.0)
+        return copy
     }
 
     private enum LegacyCodingKeys: String, CodingKey {
@@ -163,14 +144,6 @@ private struct PointerTapState: Sendable {
     var swallowedButtons: Set<Int64> = []
     var middleDownPoint: CGPoint? = nil
     var middleGestureFired: Bool = false
-}
-
-private struct HyperkeyTapState: Sendable {
-    var enabled: Bool = false
-    var tapEscape: Bool = true
-    var hyperHeld: Bool = false
-    var usedWithOtherKey: Bool = false
-    var downTimestamp: CFAbsoluteTime = 0
 }
 
 private final class SmoothScrollAnimator: @unchecked Sendable {
@@ -319,18 +292,14 @@ public final class InputControlModule: UtilityModule {
     public private(set) var availableInputSources: [KeyboardInputSourceInfo] = []
 
     private let pointerState = OSAllocatedUnfairLock(initialState: PointerTapState())
-    private let hyperState = OSAllocatedUnfairLock(initialState: HyperkeyTapState())
+    private let hyperState = OSAllocatedUnfairLock(initialState: HyperKeyMachine())
     private let smoothAnimator = SmoothScrollAnimator()
 
-    private var config: InputControlConfig = .defaultValue
+    private var config = InputControlConfig()
     private var rememberedSourceByBundleID: [String: String] = [:]
     private var lastReportedInputSourceID: String?
     private var suppressNextHUDForAutoSwitch: Bool = false
 
-    private var appActivateObserver: NSObjectProtocol?
-    private var inputSourceChangedObserver: NSObjectProtocol?
-    private var enabledSourcesChangedObserver: NSObjectProtocol?
-    private weak var moduleContext: ModuleContext?
     private var runtime: ModuleRuntime?
     private var effectTask: Task<Void, Never>?
 
@@ -339,48 +308,42 @@ public final class InputControlModule: UtilityModule {
     }
 
     public func start(_ rt: ModuleRuntime) async throws {
-        let context = rt.context
-        moduleContext = context
         runtime = rt
         refreshAvailableInputSources()
         lastReportedInputSourceID = Self.currentKeyboardInputSource()?.id
-        applyConfiguration(from: context)
+        applyConfiguration(rt.config.load(InputControlConfig.self))
         installEventTapHandlers(rt)
-        installInputSourceObservers()
+        installInputSourceObservers(rt)
         // Hold the effects before start returns, so the boot reconcile sees them claimed.
         await effectTask?.value
     }
 
     public func willStop(_ rt: ModuleRuntime) async {
         smoothAnimator.stop()
-        removeInputSourceObservers()
+        resetHyperState()
+        resetPointerState()
         await effectTask?.value
         effectTask = nil
         runtime = nil
-        // The runtime removes the input handlers and releases the Caps Lock mapping and the
-        // pointer settings when it closes.
+        // The runtime removes the input handlers and observers and releases the Caps Lock
+        // mapping and the pointer settings when it closes.
     }
 
     public func configDidChange(_ rt: ModuleRuntime) async {
-        let context = rt.context
-        applyConfiguration(from: context)
+        applyConfiguration(rt.config.load(InputControlConfig.self))
     }
 
     public func refreshAvailableInputSources() {
         availableInputSources = Self.fetchEnabledKeyboardInputSources()
     }
 
-    private func applyConfiguration(from context: ModuleContext) {
-        let cfg = context.configStore.decodeModuleConfig(
-            InputControlConfig.self,
-            moduleID: id,
-            default: .defaultValue
-        )
+    /// `cfg` comes sanitized from the config store (§7).
+    private func applyConfiguration(_ cfg: InputControlConfig) {
         config = cfg
 
         pointerState.withLock { state in
             state.reverseMouseScroll = cfg.reverseMouseScroll
-            state.scrollMultiplier = max(0.5, min(3.0, cfg.scrollMultiplier))
+            state.scrollMultiplier = cfg.scrollMultiplier
             state.smoothScroll = cfg.smoothScroll
             state.sideButtonNavigation = cfg.sideButtonNavigation
             state.sideButtonStyle = cfg.sideButtonStyle
@@ -395,8 +358,7 @@ public final class InputControlModule: UtilityModule {
             state.enabled = cfg.hyperkeyEnabled
             state.tapEscape = cfg.hyperkeyTapEscape
             if !cfg.hyperkeyEnabled {
-                state.hyperHeld = false
-                state.usedWithOtherKey = false
+                state.reset()
             }
         }
 
@@ -462,10 +424,7 @@ public final class InputControlModule: UtilityModule {
 
     /// Lane reset: Caps Lock's key-up may have been lost, so Hyper must not stay held (C6).
     private nonisolated func resetHyperState() {
-        hyperState.withLock { state in
-            state.hyperHeld = false
-            state.usedWithOtherKey = false
-        }
+        hyperState.withLock { $0.reset() }
     }
 
     private nonisolated func handlePointerEvent(type: CGEventType, event: CGEvent) -> InputDecision {
@@ -654,54 +613,33 @@ public final class InputControlModule: UtilityModule {
             return .passThrough
         }
 
-        let hyperTriggerKey = UInt32(kVK_F18)
+        let kind: HyperKeyMachine.EventKind
+        switch type {
+        case .keyDown: kind = .keyDown
+        case .keyUp: kind = .keyUp
+        default: kind = .other
+        }
         let now = CFAbsoluteTimeGetCurrent()
-
-        if keyCode == hyperTriggerKey {
-            if type == .keyDown {
-                let handled = hyperState.withLock { state -> Bool in
-                    guard state.enabled else { return false }
-                    if !state.hyperHeld {
-                        state.hyperHeld = true
-                        state.usedWithOtherKey = false
-                        state.downTimestamp = now
-                    }
-                    return true
-                }
-                return handled ? .swallow : .passThrough
-            }
-
-            if type == .keyUp {
-                let outcome = hyperState.withLock { state -> (handled: Bool, sendEscape: Bool) in
-                    guard state.enabled else { return (false, false) }
-                    let shouldEsc = state.hyperHeld
-                        && !state.usedWithOtherKey
-                        && state.tapEscape
-                        && (now - state.downTimestamp) < 0.30
-                    state.hyperHeld = false
-                    state.usedWithOtherKey = false
-                    return (true, shouldEsc)
-                }
-                if outcome.sendEscape {
-                    Self.postSyntheticKey(keyCode: CGKeyCode(kVK_Escape), flags: [])
-                }
-                return outcome.handled ? .swallow : .passThrough
+        let action = hyperState.withLock { state in
+            state.handle(isTrigger: keyCode == UInt32(kVK_F18), kind: kind, now: now) {
+                // Reads the HID state; only after F18 has not been seen for a while.
+                CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_F18))
             }
         }
 
-        if type == .keyDown || type == .keyUp {
-            let isHyperHeld = hyperState.withLock { state -> Bool in
-                guard state.enabled && state.hyperHeld else { return false }
-                state.usedWithOtherKey = true
-                return true
-            }
-            if isHyperHeld {
-                let hyperFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
-                event.flags = flags.union(hyperFlags)
-            }
+        switch action {
+        case .passThrough:
+            return .passThrough
+        case .swallow:
+            return .swallow
+        case .swallowAndSendEscape:
+            Self.postSyntheticKey(keyCode: CGKeyCode(kVK_Escape), flags: [])
+            return .swallow
+        case .addHyperFlags:
+            let hyperFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+            event.flags = flags.union(hyperFlags)
+            return .passThrough
         }
-
-        return .passThrough
     }
 
     private nonisolated static func postSyntheticKey(keyCode: CGKeyCode, flags: CGEventFlags) {
@@ -717,58 +655,23 @@ public final class InputControlModule: UtilityModule {
         up.post(tap: .cgSessionEventTap)
     }
 
-    private func installInputSourceObservers() {
-        removeInputSourceObservers()
-
-        appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
+    private func installInputSourceObservers(_ rt: ModuleRuntime) {
+        rt.observe(.workspace, NSWorkspace.didActivateApplicationNotification, "app.activate") { [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundleID = app.bundleIdentifier else {
                 return
             }
-            Task { @MainActor [weak self] in
-                self?.handleAppActivated(bundleID: bundleID)
-            }
+            self?.handleAppActivated(bundleID: bundleID)
         }
 
         let selectedName = Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)
-        inputSourceChangedObserver = DistributedNotificationCenter.default().addObserver(
-            forName: selectedName,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleSelectedInputSourceChanged()
-            }
+        rt.observe(.distributed, selectedName, "inputSource.selected") { [weak self] _ in
+            self?.handleSelectedInputSourceChanged()
         }
 
         let enabledName = Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String)
-        enabledSourcesChangedObserver = DistributedNotificationCenter.default().addObserver(
-            forName: enabledName,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshAvailableInputSources()
-            }
-        }
-    }
-
-    private func removeInputSourceObservers() {
-        if let obs = appActivateObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-            appActivateObserver = nil
-        }
-        if let obs = inputSourceChangedObserver {
-            DistributedNotificationCenter.default().removeObserver(obs)
-            inputSourceChangedObserver = nil
-        }
-        if let obs = enabledSourcesChangedObserver {
-            DistributedNotificationCenter.default().removeObserver(obs)
-            enabledSourcesChangedObserver = nil
+        rt.observe(.distributed, enabledName, "inputSource.enabled") { [weak self] _ in
+            self?.refreshAvailableInputSources()
         }
     }
 
@@ -914,20 +817,16 @@ public final class InputControlModule: UtilityModule {
 
 private struct InputControlSettingsView: View {
     let module: InputControlModule
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
     private var config: InputControlConfig {
-        context.configStore.decodeModuleConfig(
-            InputControlConfig.self,
-            moduleID: RigModuleID.input,
-            default: .defaultValue
-        )
+        context.configStore.moduleConfig(InputControlConfig.self, moduleID: RigModuleID.input)
     }
 
     private func updateConfig(_ mutate: (inout InputControlConfig) -> Void) {
         var copy = config
         mutate(&copy)
-        context.configStore.encodeModuleConfig(copy, moduleID: RigModuleID.input)
+        context.configStore.setModuleConfig(copy, moduleID: RigModuleID.input)
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<InputControlConfig, Value>) -> Binding<Value> {
