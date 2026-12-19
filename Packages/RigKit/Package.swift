@@ -18,6 +18,13 @@ let moduleNames = [
     "AppUninstaller"
 ]
 
+/// Module targets that exist only for development. Their sources are wrapped in
+/// `#if DEBUG`, so Release builds link an empty object, and ModuleRegistry registers them
+/// only in Debug builds.
+let debugModuleNames = [
+    "CrashLab"
+]
+
 let moduleFrameworks: [LinkerSetting] = [
     .linkedFramework("ScreenCaptureKit"),
     .linkedFramework("CoreAudio"),
@@ -27,7 +34,7 @@ let moduleFrameworks: [LinkerSetting] = [
     .linkedFramework("IOKit")
 ]
 
-let moduleTargets: [Target] = moduleNames.map { name in
+let moduleTargets: [Target] = (moduleNames + debugModuleNames).map { name in
     .target(
         name: name,
         dependencies: ["PlatformCBridge", "RigIPC", "CoreKit", "CoreUI"],
@@ -102,9 +109,9 @@ let package = Package(
         // depends on every module target, so `import Modules` keeps working.
         .target(
             name: "Modules",
-            dependencies: ["CoreKit"] + moduleNames.map { .target(name: $0) },
+            dependencies: ["CoreKit"] + (moduleNames + debugModuleNames).map { .target(name: $0) },
             path: "Sources/Modules",
-            exclude: moduleNames,
+            exclude: moduleNames + debugModuleNames,
             sources: ["ModuleRegistry.swift"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
