@@ -1047,31 +1047,51 @@ private final class PixelRulerView: NSView {
     }
 }
 
+/// The PNG a Quick Access thumbnail drags (S5). The module writes it off the main thread
+/// after the card appears and deletes it when the card is dismissed; until it exists, a
+/// drag hands over the image itself.
+@MainActor
+public final class QuickAccessDragFile {
+    public internal(set) var url: URL?
+    public private(set) var isDiscarded = false
+
+    public init() {}
+
+    /// Marks the file unwanted and returns its URL for deletion, if it was written.
+    func discard() -> URL? {
+        isDiscarded = true
+        let current = url
+        url = nil
+        return current
+    }
+}
+
 @MainActor
 public final class QuickAccessOverlayController {
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
     private var isHovered: Bool = false
     private var autoDismissSeconds: TimeInterval = 0
-    private var dragTempFileURL: URL?
+    private var onDismissed: (() -> Void)?
 
     public init() {}
 
+    /// `onDismissed` runs once when the card goes away, however that happens.
     public func show(
         image: CGImage,
         autoDismissSeconds: TimeInterval,
+        dragFile: QuickAccessDragFile,
         onCopy: @escaping () -> Void,
         onSave: @escaping () -> Void,
         onAnnotate: @escaping () -> Void,
         onPin: @escaping () -> Void,
-        onOCR: @escaping () -> Void
+        onOCR: @escaping () -> Void,
+        onDismissed: @escaping () -> Void
     ) {
         dismiss()
         self.autoDismissSeconds = autoDismissSeconds
         self.isHovered = false
-
-        let tempURL = Self.writeTempPNG(image)
-        self.dragTempFileURL = tempURL
+        self.onDismissed = onDismissed
 
         let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
         let cardSize = NSSize(width: 312, height: 226)
@@ -1097,7 +1117,7 @@ public final class QuickAccessOverlayController {
             image: nsImage,
             pixelWidth: image.width,
             pixelHeight: image.height,
-            dragFileURL: tempURL,
+            dragFile: dragFile,
             onCopy: { [weak self] in
                 onCopy()
                 self?.dismiss()
@@ -1136,6 +1156,9 @@ public final class QuickAccessOverlayController {
         dismissTask = nil
         panel?.orderOut(nil)
         panel = nil
+        let dismissed = onDismissed
+        onDismissed = nil
+        dismissed?()
     }
 
     private func handleHoverChanged(_ hovering: Bool) {
@@ -1150,27 +1173,13 @@ public final class QuickAccessOverlayController {
 
     private func scheduleAutoDismissIfNeeded() {
         dismissTask?.cancel()
-        guard autoDismissSeconds > 0, !isHovered else { return }
-        let seconds = autoDismissSeconds
+        guard autoDismissSeconds > 0, autoDismissSeconds.isFinite, !isHovered else { return }
+        let delay = Duration.seconds(min(autoDismissSeconds, 3_600))
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.dismiss()
         }
-    }
-
-    private static func writeTempPNG(_ image: CGImage) -> URL? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("RigQuickAccess", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let url = dir.appendingPathComponent("Capture-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(4)).png")
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return url
     }
 }
 
@@ -1178,7 +1187,7 @@ private struct QuickAccessCardView: View {
     let image: NSImage
     let pixelWidth: Int
     let pixelHeight: Int
-    let dragFileURL: URL?
+    let dragFile: QuickAccessDragFile
     let onCopy: () -> Void
     let onSave: () -> Void
     let onAnnotate: () -> Void
@@ -1196,8 +1205,8 @@ private struct QuickAccessCardView: View {
                     .frame(maxWidth: .infinity, maxHeight: 152)
                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .onDrag {
-                        if let dragFileURL, let provider = NSItemProvider(contentsOf: dragFileURL) {
-                            provider.suggestedName = dragFileURL.lastPathComponent
+                        if let url = dragFile.url, let provider = NSItemProvider(contentsOf: url) {
+                            provider.suggestedName = url.lastPathComponent
                             return provider
                         }
                         return NSItemProvider(object: image)

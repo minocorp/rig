@@ -3,6 +3,7 @@ import Carbon
 import CoreGraphics
 import ImageIO
 import Observation
+import os
 @preconcurrency import ScreenCaptureKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,7 +11,7 @@ import Vision
 import CoreKit
 import CoreUI
 
-public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
+public struct ScreenCaptureConfig: ModuleConfig {
     public var saveDirectoryPath: String
     public var copyScreenshotToClipboard: Bool
     public var showQuickAccessOverlay: Bool
@@ -24,8 +25,14 @@ public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
     public var scrollingMaxFrames: Int
     public var scrollingStepPixels: Int
 
+    public static let defaultSaveDirectoryPath = "~/Desktop"
+
+    public init() {
+        self.init(saveDirectoryPath: Self.defaultSaveDirectoryPath)
+    }
+
     public init(
-        saveDirectoryPath: String = "~/Desktop",
+        saveDirectoryPath: String,
         copyScreenshotToClipboard: Bool = true,
         showQuickAccessOverlay: Bool = true,
         quickAccessAutoDismissSeconds: Int = 8,
@@ -50,6 +57,21 @@ public struct ScreenCaptureConfig: Codable, Equatable, Sendable {
         self.colorFormat = colorFormat
         self.scrollingMaxFrames = scrollingMaxFrames
         self.scrollingStepPixels = scrollingStepPixels
+    }
+
+    /// Clamps every number into the range the module uses (§7). A hand-edited thumbnail
+    /// delay no longer reaches the sleep duration unbounded.
+    public func sanitized() -> ScreenCaptureConfig {
+        var config = self
+        if config.saveDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            config.saveDirectoryPath = Self.defaultSaveDirectoryPath
+        }
+        config.quickAccessAutoDismissSeconds = config.quickAccessAutoDismissSeconds.clamped(to: 0...600)
+        config.recordingFPS = config.recordingFPS.clamped(to: 15...60)
+        config.gifFPS = config.gifFPS.clamped(to: 5...20)
+        config.scrollingMaxFrames = config.scrollingMaxFrames.clamped(to: 3...40)
+        config.scrollingStepPixels = config.scrollingStepPixels.clamped(to: 80...1200)
+        return config
     }
 
     public var resolvedSaveDirectoryURL: URL {
@@ -117,7 +139,7 @@ public final class ScreenCaptureModule: UtilityModule {
     public let state = ScreenCaptureState()
     public let recordingEngine = ScreenRecordingEngine()
 
-    private weak var moduleContext: ModuleContext?
+    private var runtime: ModuleRuntime?
     private let areaSelector = AreaSelectionOverlayController()
     private let colorPicker = ColorPickerOverlayController()
     private let pixelRuler = PixelRulerOverlayController()
@@ -125,86 +147,108 @@ public final class ScreenCaptureModule: UtilityModule {
     private var annotationWindows: [CaptureAnnotationWindowController] = []
     private var pinnedWindows: [PinnedCaptureWindow] = []
 
-    private var scrollingTask: Task<Void, Never>?
-    private var scrollingStopRequested = false
+    private var scrolling = ScrollingSession()
+    private var scrollingTask: RuntimeHandle?
     private var scrollingPillPanel: NSPanel?
     private var scrollingKeyMonitor: Any?
+
+    /// The PNG of the image on the Quick Access card, so Copy, Save and drag reuse one
+    /// encode (S4). Cleared when the card goes away.
+    private var cardPNG: (image: CGImage, data: Data)?
 
     public init() {}
 
     public func start(_ rt: ModuleRuntime) async throws {
-        let context = rt.context
-        self.moduleContext = context
-        loadConfig(from: context.configStore)
+        runtime = rt
+        state.config = rt.config.load(ScreenCaptureConfig.self)
 
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.area) { [weak self] in
-            self?.triggerAreaCapture()
+        rt.hotkeys.bind(ActionID.area) { [weak self] in self?.triggerAreaCapture() }
+        rt.hotkeys.bind(ActionID.fullscreen) { [weak self] in self?.triggerFullscreenCapture() }
+        rt.hotkeys.bind(ActionID.scrolling) { [weak self] in self?.triggerScrollingCapture() }
+        rt.hotkeys.bind(ActionID.ocr) { [weak self] in self?.triggerAreaOCR() }
+        rt.hotkeys.bind(ActionID.colorPicker) { [weak self] in self?.triggerColorPicker() }
+        rt.hotkeys.bind(ActionID.ruler) { [weak self] in self?.triggerPixelRuler() }
+        rt.hotkeys.bind(ActionID.record) { [weak self] in self?.triggerOrToggleRecording() }
+
+        // Overlay panels, NSEvent monitors and the cursor stack have no runtime API. This
+        // takes them down when the runtime closes, also when willStop ran out of time.
+        rt.onClose { [weak self, weak rt] in
+            guard let self else { return }
+            self.tearDownUI()
+            if self.runtime === rt {
+                self.runtime = nil
+            }
         }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.fullscreen) { [weak self] in
-            self?.triggerFullscreenCapture()
-        }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.scrolling) { [weak self] in
-            self?.triggerScrollingCapture()
-        }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.ocr) { [weak self] in
-            self?.triggerAreaOCR()
-        }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.colorPicker) { [weak self] in
-            self?.triggerColorPicker()
-        }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.ruler) { [weak self] in
-            self?.triggerPixelRuler()
-        }
-        context.hotkeyRegistry.bindCarbonAction(id: ActionID.record) { [weak self] in
-            self?.triggerOrToggleRecording()
+
+        // Thumbnail files a previous run could not delete (S5).
+        rt.task("quickAccess.sweep") { [weak self] in
+            await self?.sweepQuickAccessFiles()
         }
     }
 
     public func willStop(_ rt: ModuleRuntime) async {
+        tearDownUI()
+        await recordingEngine.shutdown()
+        await sweepQuickAccessFiles()
+    }
+
+    public func configDidChange(_ rt: ModuleRuntime) async {
+        state.config = rt.config.load(ScreenCaptureConfig.self)
+    }
+
+    /// Changes a setting from the running module, for example the color picker's format.
+    public func updateConfig(_ mutate: (inout ScreenCaptureConfig) -> Void) {
+        var next = state.config
+        mutate(&next)
+        next = next.sanitized()
+        state.config = next
+        runtime?.config.save(next)
+    }
+
+    private var activeRuntime: ModuleRuntime? {
+        guard let runtime, runtime.isOpen else { return nil }
+        return runtime
+    }
+
+    /// Whether `rt` is still this module's open runtime, checked after every await before
+    /// touching UI.
+    private func isCurrent(_ rt: ModuleRuntime) -> Bool {
+        runtime === rt && rt.isOpen
+    }
+
+    private func tearDownUI() {
         areaSelector.cancel()
         colorPicker.cancel()
         pixelRuler.dismiss()
         quickAccess.dismiss()
         cancelScrollingCapture()
-        if recordingEngine.state.isRecording {
-            await recordingEngine.stopRecording()
-        }
-        for win in annotationWindows {
-            win.close()
+        for window in annotationWindows {
+            window.close()
         }
         annotationWindows.removeAll()
         for pin in pinnedWindows {
             pin.close()
         }
         pinnedWindows.removeAll()
-        moduleContext = nil
+        cardPNG = nil
     }
 
-    public func configDidChange(_ rt: ModuleRuntime) async {
-        let context = rt.context
-        loadConfig(from: context.configStore)
-    }
-
-    private func loadConfig(from store: ConfigStore) {
-        state.config = store.decodeModuleConfig(ScreenCaptureConfig.self, moduleID: id, default: ScreenCaptureConfig())
-    }
-
-    public func updateConfig(_ mutate: (inout ScreenCaptureConfig) -> Void) {
-        var next = state.config
-        mutate(&next)
-        state.config = next
-        moduleContext?.configStore.encodeModuleConfig(next, moduleID: id)
-    }
+    // MARK: Captures
 
     public func triggerAreaCapture() {
+        guard let rt = activeRuntime else { return }
         cancelTransientOverlays()
         areaSelector.beginSelection(modeTitle: "Area Capture") { [weak self] selection in
             guard let self, let selection else { return }
-            Task { @MainActor [weak self] in
+            rt.task("capture.area") { [weak self] in
                 guard let self else { return }
                 try? await Task.sleep(for: .milliseconds(65))
+                guard self.isCurrent(rt) else { return }
                 do {
-                    let image = try await self.captureRegion(selection)
+                    let image = try await CaptureDeadline.run(CaptureDeadline.standard) {
+                        try await self.captureRegion(selection)
+                    }
+                    guard self.isCurrent(rt) else { return }
                     self.presentCapturedImage(image, label: "Screenshot")
                 } catch {
                     HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
@@ -214,16 +258,22 @@ public final class ScreenCaptureModule: UtilityModule {
     }
 
     public func triggerFullscreenCapture() {
+        guard let rt = activeRuntime else { return }
         cancelTransientOverlays()
         let screen = FloatingPanelController<AnyView>.screenUnderCursor() ?? NSScreen.main
         guard let screen else { return }
         let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+        let scale = screen.backingScaleFactor
 
-        Task { @MainActor [weak self] in
+        rt.task("capture.fullscreen") { [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: .milliseconds(50))
+            guard self.isCurrent(rt) else { return }
             do {
-                let image = try await self.captureDisplay(displayID: displayID, scale: screen.backingScaleFactor)
+                let image = try await CaptureDeadline.run(CaptureDeadline.standard) {
+                    try await self.captureDisplay(displayID: displayID, scale: scale)
+                }
+                guard self.isCurrent(rt) else { return }
                 self.presentCapturedImage(image, label: "Fullscreen Capture")
             } catch {
                 HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
@@ -231,10 +281,22 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
+    // MARK: Scrolling capture
+
     public func triggerScrollingCapture() {
-        if state.isScrollingCaptureActive {
-            scrollingStopRequested = true
+        guard activeRuntime != nil else { return }
+        switch scrolling.hotkeyAction {
+        case .requestStop:
+            scrolling.requestStop()
             return
+        case .forceCancel:
+            // A stop was already requested and the session still runs, so a capture call
+            // is stuck. End the session now instead of waiting for it (S9).
+            runtime?.log.info("scrolling capture did not stop after a stop request; cancelling it")
+            cancelScrollingCapture()
+            return
+        case .start:
+            break
         }
         cancelTransientOverlays()
         areaSelector.beginSelection(modeTitle: "Scrolling Capture") { [weak self] selection in
@@ -244,30 +306,31 @@ public final class ScreenCaptureModule: UtilityModule {
     }
 
     private func runScrollingCapture(selection: AreaSelectionResult) {
-        scrollingTask?.cancel()
-        scrollingStopRequested = false
+        guard let rt = activeRuntime else { return }
+        cancelScrollingCapture()
+        let token = scrolling.begin()
         state.isScrollingCaptureActive = true
         state.scrollingFramesCaptured = 0
 
         let pill = showScrollingPill(near: selection.appKitRect)
-        let pillWindowID = CGWindowID(pill.windowNumber)
+        let pillWindowID = CGWindowID(clamping: pill.windowNumber)
+        let excludedWindowIDs: Set<CGWindowID> = pillWindowID > 0 ? [pillWindowID] : []
 
         scrollingKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 Task { @MainActor [weak self] in
-                    self?.scrollingStopRequested = true
+                    self?.scrolling.requestStop()
                 }
             }
         }
 
-        let maxFrames = max(3, min(40, state.config.scrollingMaxFrames))
-        let stepPixels = Int32(max(80, min(1200, state.config.scrollingStepPixels)))
+        let maxFrames = state.config.scrollingMaxFrames.clamped(to: 3...40)
+        let stepPixels = Int32(state.config.scrollingStepPixels.clamped(to: 80...1200))
 
-        scrollingTask = Task { @MainActor [weak self] in
+        scrollingTask = rt.task("scrolling.capture") { [weak self] in
             guard let self else { return }
-            defer {
-                self.cleanupScrollingUI()
-            }
+            // Only ends the UI if this session is still the current one (S8).
+            defer { self.endScrollingSession(token) }
 
             try? await Task.sleep(for: .milliseconds(90))
             var frames: [CGImage] = []
@@ -278,28 +341,34 @@ public final class ScreenCaptureModule: UtilityModule {
             CGWarpMouseCursorPosition(scrollCenter)
 
             for index in 0..<maxFrames {
-                if Task.isCancelled || self.scrollingStopRequested { break }
+                if Task.isCancelled || !self.scrolling.shouldContinue(token) { break }
                 do {
-                    let frame = try await self.captureRegion(selection, excludingWindowIDs: pillWindowID > 0 ? [pillWindowID] : [])
+                    let frame = try await CaptureDeadline.run(CaptureDeadline.scrollingFrame) {
+                        try await self.captureRegion(selection, excludingWindowIDs: excludedWindowIDs)
+                    }
                     if let previous = frames.last {
-                        let same = await Task.detached(priority: .userInitiated) {
+                        let same = try await rt.blocking("scrolling.compare", timeout: .seconds(5)) {
                             ScrollingStitcher.areFramesNearlyIdentical(previous, frame)
-                        }.value
+                        }
                         if same {
                             break
                         }
                     }
                     frames.append(frame)
-                    self.state.scrollingFramesCaptured = frames.count
+                    if self.scrolling.owns(token) {
+                        self.state.scrollingFramesCaptured = frames.count
+                    }
                 } catch {
                     if frames.isEmpty {
-                        HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Scroll Capture Failed", subtitle: error.localizedDescription)
+                        if self.scrolling.owns(token) {
+                            HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Scroll Capture Failed", subtitle: error.localizedDescription)
+                        }
                         return
                     }
                     break
                 }
 
-                if index + 1 >= maxFrames || self.scrollingStopRequested || Task.isCancelled {
+                if index + 1 >= maxFrames || !self.scrolling.shouldContinue(token) || Task.isCancelled {
                     break
                 }
 
@@ -307,23 +376,34 @@ public final class ScreenCaptureModule: UtilityModule {
                 try? await Task.sleep(for: .milliseconds(340))
             }
 
-            guard !frames.isEmpty else { return }
+            // A stop keeps what was captured; a forced cancel or the module stopping does not.
+            guard !frames.isEmpty, !Task.isCancelled, self.scrolling.owns(token) else { return }
             let capturedFrames = frames
-            let stitched = await Task.detached(priority: .userInitiated) {
-                ScrollingStitcher.stitch(frames: capturedFrames)
-            }.value
-
-            if let stitched {
-                self.presentCapturedImage(stitched, label: "Scrolling Capture (\(capturedFrames.count) frames)")
+            let stitched: CGImage?
+            do {
+                stitched = try await rt.blocking("scrolling.stitch", timeout: .seconds(30)) {
+                    ScrollingStitcher.stitch(frames: capturedFrames)
+                }
+            } catch {
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Scroll Capture Failed", subtitle: error.localizedDescription)
+                return
             }
+            guard let stitched, self.scrolling.owns(token), self.isCurrent(rt) else { return }
+            self.endScrollingSession(token)
+            self.presentCapturedImage(stitched, label: "Scrolling Capture (\(capturedFrames.count) frames)")
         }
     }
 
+    /// Ends the session of `token` and its UI, unless a newer session replaced it (S8).
+    private func endScrollingSession(_ token: UInt64) {
+        guard scrolling.end(token) else { return }
+        cleanupScrollingUI()
+    }
+
     private func cancelScrollingCapture() {
-        scrollingStopRequested = true
         scrollingTask?.cancel()
         scrollingTask = nil
-        cleanupScrollingUI()
+        endScrollingSession(scrolling.generation)
     }
 
     private func cleanupScrollingUI() {
@@ -357,7 +437,7 @@ public final class ScreenCaptureModule: UtilityModule {
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.contentView = NSHostingView(rootView: ScrollingProgressPillView(state: state) { [weak self] in
-            self?.scrollingStopRequested = true
+            self?.scrolling.requestStop()
         })
         p.orderFrontRegardless()
         scrollingPillPanel = p
@@ -382,15 +462,21 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
+    // MARK: OCR
+
     public func triggerAreaOCR() {
+        guard let rt = activeRuntime else { return }
         cancelTransientOverlays()
         areaSelector.beginSelection(modeTitle: "Area OCR") { [weak self] selection in
             guard let self, let selection else { return }
-            Task { @MainActor [weak self] in
+            rt.task("capture.ocr") { [weak self] in
                 guard let self else { return }
                 try? await Task.sleep(for: .milliseconds(65))
+                guard self.isCurrent(rt) else { return }
                 do {
-                    let image = try await self.captureRegion(selection)
+                    let image = try await CaptureDeadline.run(CaptureDeadline.standard) {
+                        try await self.captureRegion(selection)
+                    }
                     await self.runOCROnImage(image)
                 } catch {
                     HUDController.shared.show(symbol: "exclamationmark.triangle", title: "OCR Capture Failed", subtitle: error.localizedDescription)
@@ -400,11 +486,15 @@ public final class ScreenCaptureModule: UtilityModule {
     }
 
     public func runOCROnImage(_ cgImage: CGImage) async {
+        guard let rt = activeRuntime else { return }
         state.isRunningOCR = true
         defer { state.isRunningOCR = false }
 
         do {
-            let text = try await Self.recognizeTextAndUnloadVision(in: cgImage)
+            let text = try await rt.blocking("ocr", timeout: .seconds(30)) {
+                try Self.recognizeText(in: cgImage)
+            }
+            guard isCurrent(rt) else { return }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 HUDController.shared.show(symbol: "text.viewfinder", title: "No Text Found")
@@ -427,26 +517,37 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
-    private nonisolated static func recognizeTextAndUnloadVision(in cgImage: CGImage) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.automaticallyDetectsLanguage = true
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([request])
-            let observations = request.results ?? []
-            let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-            return lines.joined(separator: "\n")
-        }.value
+    private func startOCR(_ image: CGImage) {
+        activeRuntime?.task("ocr.image") { [weak self] in
+            await self?.runOCROnImage(image)
+        }
     }
 
+    /// Runs on the work queue.
+    private nonisolated static func recognizeText(in cgImage: CGImage) throws -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try handler.perform([request])
+        let observations = request.results ?? []
+        let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Color picker and ruler
+
     public func triggerColorPicker() {
+        guard let rt = activeRuntime else { return }
         cancelTransientOverlays()
-        Task { @MainActor [weak self] in
+        rt.task("capture.colorPicker") { [weak self] in
             guard let self else { return }
             do {
-                let snapshots = try await self.captureAllDisplaySnapshots()
+                let snapshots = try await CaptureDeadline.run(CaptureDeadline.standard) {
+                    try await self.captureAllDisplaySnapshots()
+                }
+                guard self.isCurrent(rt) else { return }
                 self.colorPicker.beginPicking(
                     snapshots: snapshots,
                     initialFormat: self.state.config.colorFormat
@@ -474,6 +575,7 @@ public final class ScreenCaptureModule: UtilityModule {
     }
 
     public func triggerPixelRuler() {
+        guard activeRuntime != nil else { return }
         cancelTransientOverlays()
         pixelRuler.show { dimensions in
             let pb = NSPasteboard.general
@@ -483,69 +585,100 @@ public final class ScreenCaptureModule: UtilityModule {
         }
     }
 
+    // MARK: Recording
+
     public func triggerOrToggleRecording() {
-        if recordingEngine.state.isRecording {
-            Task { @MainActor [weak self] in
+        guard let rt = activeRuntime else { return }
+        let recording = recordingEngine.state
+        if recording.isActive {
+            // While the stream is still starting the stop is applied once it runs (S2).
+            rt.task("recording.stop") { [weak self] in
                 await self?.recordingEngine.stopRecording()
             }
             return
         }
+        guard !recording.isFinalizing else { return }
 
         cancelTransientOverlays()
         let formatLabel = state.config.recordingFormat.shortLabel
         areaSelector.beginSelection(modeTitle: "Record \(formatLabel)") { [weak self] selection in
             guard let self, let selection else { return }
             guard let screen = Self.screen(for: selection.displayID) ?? NSScreen.main else { return }
+            let config = self.state.config
             let options = RecordingOptions(
-                format: self.state.config.recordingFormat,
-                videoFPS: self.state.config.recordingFPS,
-                gifFPS: self.state.config.gifFPS,
-                recordSystemAudio: self.state.config.recordSystemAudio,
+                format: config.recordingFormat,
+                videoFPS: config.recordingFPS,
+                gifFPS: config.gifFPS,
+                recordSystemAudio: config.recordSystemAudio,
                 showCursor: true,
-                outputDirectory: self.state.config.resolvedSaveDirectoryURL
+                outputDirectory: config.resolvedSaveDirectoryURL
             )
-            Task { @MainActor [weak self] in
+            rt.task("recording.start") { [weak self] in
                 guard let self else { return }
-                try? await Task.sleep(for: .milliseconds(70))
                 await self.recordingEngine.startRecording(
                     appKitRect: selection.appKitRect,
                     screen: screen,
-                    options: options
+                    options: options,
+                    runtime: rt,
+                    settleDelay: .milliseconds(70)
                 ) { [weak self] result in
-                    guard let self else { return }
-                    switch result {
-                    case .success(let rec):
-                        self.state.lastSavedFileURL = rec.fileURL
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.writeObjects([rec.fileURL as NSURL])
-                        HUDController.shared.show(
-                            symbol: rec.format == .gif ? "photo.stack" : "video.fill",
-                            title: "Saved \(rec.format.shortLabel)",
-                            subtitle: rec.fileURL.lastPathComponent
-                        )
-                    case .failure(let error):
-                        HUDController.shared.show(
-                            symbol: "exclamationmark.triangle",
-                            title: "Recording Failed",
-                            subtitle: error.localizedDescription
-                        )
-                    }
+                    self?.recordingFinished(result)
                 }
             }
         }
     }
 
-    private func presentCapturedImage(_ image: CGImage, label: String) {
-        if state.config.copyScreenshotToClipboard {
-            copyImageToClipboard(image, showHUD: !state.config.showQuickAccessOverlay)
+    private func recordingFinished(_ result: Result<RecordingResult, Error>) {
+        switch result {
+        case .success(let rec):
+            state.lastSavedFileURL = rec.fileURL
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([rec.fileURL as NSURL])
+            if let limit = rec.stoppedAtLimit {
+                let reason = limit == .duration
+                    ? "GIF recordings stop after 60 seconds"
+                    : "Stopped early to limit memory use"
+                HUDController.shared.show(
+                    symbol: "photo.stack",
+                    title: "GIF Limit Reached",
+                    subtitle: "\(reason) · Saved \(rec.fileURL.lastPathComponent)",
+                    duration: 3
+                )
+            } else {
+                HUDController.shared.show(
+                    symbol: rec.format == .gif ? "photo.stack" : "video.fill",
+                    title: "Saved \(rec.format.shortLabel)",
+                    subtitle: rec.fileURL.lastPathComponent
+                )
+            }
+        case .failure(let error):
+            HUDController.shared.show(
+                symbol: "exclamationmark.triangle",
+                title: "Recording Failed",
+                subtitle: error.localizedDescription
+            )
         }
+    }
 
-        if state.config.showQuickAccessOverlay {
-            let dismissDelay = TimeInterval(max(0, state.config.quickAccessAutoDismissSeconds))
+    // MARK: Presenting, copying and saving
+
+    /// Shows the thumbnail at once; encoding, the clipboard and files follow off the main
+    /// thread with a single PNG encode (S4).
+    private func presentCapturedImage(_ image: CGImage, label: String) {
+        guard let rt = activeRuntime else { return }
+        let config = state.config
+        state.lastStatusMessage = "\(label): \(image.width) × \(image.height) px"
+
+        var dragFile: QuickAccessDragFile?
+        if config.showQuickAccessOverlay {
+            let file = QuickAccessDragFile()
+            dragFile = file
+            let dismissDelay = TimeInterval(config.quickAccessAutoDismissSeconds.clamped(to: 0...600))
             quickAccess.show(
                 image: image,
                 autoDismissSeconds: dismissDelay,
+                dragFile: file,
                 onCopy: { [weak self] in
                     self?.copyImageToClipboard(image, showHUD: true)
                 },
@@ -559,53 +692,123 @@ public final class ScreenCaptureModule: UtilityModule {
                     self?.pinImageOnTop(image)
                 },
                 onOCR: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        await self?.runOCROnImage(image)
-                    }
+                    self?.startOCR(image)
+                },
+                onDismissed: { [weak self] in
+                    self?.quickAccessDismissed(file, image: image)
                 }
             )
-        } else if !state.config.copyScreenshotToClipboard {
-            saveImageToDisk(image, showHUD: true)
         }
-        state.lastStatusMessage = "\(label): \(image.width) × \(image.height) px"
+
+        rt.task("capture.present") { [weak self] in
+            guard let self else { return }
+            do {
+                let png = try await self.pngData(for: image, rt)
+                if let dragFile, !dragFile.isDiscarded {
+                    self.cardPNG = (image, png)
+                }
+                guard self.isCurrent(rt) else { return }
+                if config.copyScreenshotToClipboard {
+                    await self.writeImageToPasteboard(image, png: png, rt, showHUD: !config.showQuickAccessOverlay)
+                }
+                if let dragFile {
+                    await self.writeQuickAccessFile(png, into: dragFile, rt)
+                } else if !config.copyScreenshotToClipboard {
+                    await self.savePNG(png, rt, showHUD: true)
+                }
+            } catch {
+                rt.log.error("could not encode a capture: \(error.localizedDescription, privacy: .public)")
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
+            }
+        }
     }
 
     public func copyImageToClipboard(_ image: CGImage, showHUD: Bool = true) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        if let pngData = Self.encodePNG(image) {
-            pb.setData(pngData, forType: .png)
-        }
-        if let tiffData = nsImage.tiffRepresentation {
-            pb.setData(tiffData, forType: .tiff)
-        }
-        if showHUD {
-            HUDController.shared.show(
-                symbol: "doc.on.clipboard",
-                title: "Copied"
-            )
+        guard let rt = activeRuntime else { return }
+        // Read now: the card that asked is dismissed before the task runs.
+        let cached = cachedPNG(for: image)
+        rt.task("clipboard.copy") { [weak self] in
+            guard let self else { return }
+            do {
+                let png: Data
+                if let cached {
+                    png = cached
+                } else {
+                    png = try await self.pngData(for: image, rt)
+                }
+                await self.writeImageToPasteboard(image, png: png, rt, showHUD: showHUD)
+            } catch {
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Copy Failed", subtitle: error.localizedDescription)
+            }
         }
     }
 
     public func saveImageToDisk(_ image: CGImage, showHUD: Bool = true) {
-        let dir = state.config.resolvedSaveDirectoryURL
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-            let filename = "Rig-Capture-\(formatter.string(from: Date())).png"
-            let url = dir.appendingPathComponent(filename)
-            guard let data = Self.encodePNG(image) else {
-                throw ScreenCaptureError.pngEncodingFailed
+        guard let rt = activeRuntime else { return }
+        let cached = cachedPNG(for: image)
+        rt.task("capture.save") { [weak self] in
+            guard let self else { return }
+            do {
+                let png: Data
+                if let cached {
+                    png = cached
+                } else {
+                    png = try await self.pngData(for: image, rt)
+                }
+                await self.savePNG(png, rt, showHUD: showHUD)
+            } catch {
+                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Save Failed", subtitle: error.localizedDescription)
             }
-            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func cachedPNG(for image: CGImage) -> Data? {
+        guard let cardPNG, cardPNG.image === image else { return nil }
+        return cardPNG.data
+    }
+
+    private func pngData(for image: CGImage, _ rt: ModuleRuntime) async throws -> Data {
+        if let cached = cachedPNG(for: image) {
+            return cached
+        }
+        return try await rt.blocking("capture.encode", timeout: .seconds(20)) {
+            try CaptureImageCodec.png(image)
+        }
+    }
+
+    /// PNG always; TIFF too unless the image is large (S4).
+    private func writeImageToPasteboard(_ image: CGImage, png: Data, _ rt: ModuleRuntime, showHUD: Bool) async {
+        var tiff: Data?
+        if CaptureClipboardPolicy.includesTIFF(width: image.width, height: image.height) {
+            tiff = try? await rt.blocking("capture.encodeTIFF", timeout: .seconds(20)) {
+                CaptureImageCodec.data(image, type: .tiff)
+            }
+        }
+        guard isCurrent(rt) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        if let tiff {
+            pb.setData(tiff, forType: .tiff)
+        }
+        if showHUD {
+            HUDController.shared.show(symbol: "doc.on.clipboard", title: "Copied")
+        }
+    }
+
+    private func savePNG(_ png: Data, _ rt: ModuleRuntime, showHUD: Bool) async {
+        let directory = state.config.resolvedSaveDirectoryURL
+        let stamp = Self.timestamp("yyyy-MM-dd-HHmmss")
+        do {
+            let url = try await rt.blocking("capture.write", timeout: .seconds(10)) {
+                try CaptureFiles.writeCapture(png, to: directory, stamp: stamp)
+            }
             state.lastSavedFileURL = url
             if showHUD {
                 HUDController.shared.show(
                     symbol: "square.and.arrow.down",
                     title: "Saved",
-                    subtitle: filename
+                    subtitle: url.lastPathComponent
                 )
             }
         } catch {
@@ -616,6 +819,46 @@ public final class ScreenCaptureModule: UtilityModule {
             )
         }
     }
+
+    // MARK: Quick Access files (S5)
+
+    private func writeQuickAccessFile(_ png: Data, into dragFile: QuickAccessDragFile, _ rt: ModuleRuntime) async {
+        guard !dragFile.isDiscarded else { return }
+        let stamp = Self.timestamp("yyyyMMdd-HHmmss")
+        let written = try? await rt.blocking("quickAccess.write", timeout: .seconds(10)) {
+            try QuickAccessTempStore.write(png, stamp: stamp)
+        }
+        guard let url = written else { return }
+        if dragFile.isDiscarded {
+            // The card went away while the file was written.
+            _ = try? await rt.blocking("quickAccess.delete", timeout: .seconds(5)) {
+                QuickAccessTempStore.remove(url)
+            }
+        } else {
+            dragFile.url = url
+        }
+    }
+
+    private func quickAccessDismissed(_ dragFile: QuickAccessDragFile, image: CGImage) {
+        if cardPNG?.image === image {
+            cardPNG = nil
+        }
+        guard let url = dragFile.discard(), let rt = activeRuntime else { return }
+        rt.task("quickAccess.delete") {
+            _ = try? await rt.blocking("quickAccess.delete", timeout: .seconds(5)) {
+                QuickAccessTempStore.remove(url)
+            }
+        }
+    }
+
+    private func sweepQuickAccessFiles() async {
+        guard let rt = activeRuntime else { return }
+        _ = try? await rt.blocking("quickAccess.sweep", timeout: .seconds(5)) {
+            QuickAccessTempStore.sweep()
+        }
+    }
+
+    // MARK: Windows
 
     public func openAnnotationEditor(for image: CGImage) {
         let controller = CaptureAnnotationWindowController(
@@ -630,9 +873,7 @@ public final class ScreenCaptureModule: UtilityModule {
                 self?.pinImageOnTop(rendered)
             },
             onOCR: { [weak self] rendered in
-                Task { @MainActor [weak self] in
-                    await self?.runOCROnImage(rendered)
-                }
+                self?.startOCR(rendered)
             },
             onClose: { [weak self] closing in
                 self?.annotationWindows.removeAll { $0 === closing }
@@ -662,6 +903,8 @@ public final class ScreenCaptureModule: UtilityModule {
         pin.show()
     }
 
+    // MARK: ScreenCaptureKit
+
     private func captureRegion(_ selection: AreaSelectionResult, excludingWindowIDs: Set<CGWindowID> = []) async throws -> CGImage {
         let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let scDisplay = shareable.displays.first(where: { $0.displayID == selection.displayID }) ?? shareable.displays.first else {
@@ -684,8 +927,8 @@ public final class ScreenCaptureModule: UtilityModule {
         let scale = Self.screen(for: selection.displayID)?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let config = SCStreamConfiguration()
         config.sourceRect = localRect
-        config.width = max(1, Int((localRect.width * scale).rounded()))
-        config.height = max(1, Int((localRect.height * scale).rounded()))
+        config.width = Self.pixels(localRect.width * scale)
+        config.height = Self.pixels(localRect.height * scale)
         config.scalesToFit = true
         config.showsCursor = state.config.showCursorInScreenshots
         config.capturesAudio = false
@@ -701,8 +944,8 @@ public final class ScreenCaptureModule: UtilityModule {
         let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(origin: .zero, size: scDisplay.frame.size)
-        config.width = max(1, Int((scDisplay.frame.width * scale).rounded()))
-        config.height = max(1, Int((scDisplay.frame.height * scale).rounded()))
+        config.width = Self.pixels(scDisplay.frame.width * scale)
+        config.height = Self.pixels(scDisplay.frame.height * scale)
         config.scalesToFit = true
         config.showsCursor = state.config.showCursorInScreenshots
         config.capturesAudio = false
@@ -718,8 +961,8 @@ public final class ScreenCaptureModule: UtilityModule {
             let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
             let config = SCStreamConfiguration()
             config.sourceRect = CGRect(origin: .zero, size: scDisplay.frame.size)
-            config.width = max(1, Int((scDisplay.frame.width * scale).rounded()))
-            config.height = max(1, Int((scDisplay.frame.height * scale).rounded()))
+            config.width = Self.pixels(scDisplay.frame.width * scale)
+            config.height = Self.pixels(scDisplay.frame.height * scale)
             config.scalesToFit = true
             config.showsCursor = false
             config.capturesAudio = false
@@ -756,18 +999,18 @@ public final class ScreenCaptureModule: UtilityModule {
         )
     }
 
-    private static func encodePNG(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return data as Data
+    private static func pixels(_ points: CGFloat) -> Int {
+        Int(clamping: points, in: 1...32_768, nanDefault: 1, rounding: .toNearestOrAwayFromZero)
+    }
+
+    private static func timestamp(_ format: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = format
+        return formatter.string(from: Date())
     }
 
     public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(ScreenCaptureSettingsView(module: self, context: context))
+        AnyView(ScreenCaptureSettingsView(context: context))
     }
 
     public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
@@ -802,12 +1045,17 @@ private struct ScrollingProgressPillView: View {
     }
 }
 
+/// Reads and writes settings through the config store, so it works whether or not the
+/// module runs; a running module picks changes up in `configDidChange`.
 private struct ScreenCaptureSettingsView: View {
-    let module: ScreenCaptureModule
-    let context: ModuleContext
+    let context: ModuleSettingsContext
+
+    private var currentConfig: ScreenCaptureConfig {
+        context.configStore.moduleConfig(ScreenCaptureConfig.self, moduleID: RigModuleID.screenCapture)
+    }
 
     var body: some View {
-        let config = module.state.config
+        let config = currentConfig
 
         Section("Screenshots") {
             LabeledContent("Save to") {
@@ -868,9 +1116,15 @@ private struct ScreenCaptureSettingsView: View {
 
     private func binding<Value>(_ keyPath: WritableKeyPath<ScreenCaptureConfig, Value>) -> Binding<Value> {
         Binding(
-            get: { module.state.config[keyPath: keyPath] },
-            set: { value in module.updateConfig { $0[keyPath: keyPath] = value } }
+            get: { currentConfig[keyPath: keyPath] },
+            set: { value in update { $0[keyPath: keyPath] = value } }
         )
+    }
+
+    private func update(_ mutate: (inout ScreenCaptureConfig) -> Void) {
+        var next = currentConfig
+        mutate(&next)
+        context.configStore.setModuleConfig(next, moduleID: RigModuleID.screenCapture)
     }
 
     private func chooseSaveFolder() {
@@ -878,10 +1132,10 @@ private struct ScreenCaptureSettingsView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = module.state.config.resolvedSaveDirectoryURL
+        panel.directoryURL = currentConfig.resolvedSaveDirectoryURL
         if panel.runModal() == .OK, let url = panel.url {
             let abbreviated = (url.path as NSString).abbreviatingWithTildeInPath
-            module.updateConfig { $0.saveDirectoryPath = abbreviated }
+            update { $0.saveDirectoryPath = abbreviated }
         }
     }
 }
@@ -890,7 +1144,7 @@ private struct ScreenCaptureControlCard: View {
     let module: ScreenCaptureModule
 
     var body: some View {
-        let isRecording = module.recordingEngine.state.isRecording
+        let isRecording = module.recordingEngine.state.isActive
 
         ControlCard("Screen Capture") {
             HStack {
