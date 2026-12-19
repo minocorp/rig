@@ -779,18 +779,6 @@ public final class ScreenCaptureModule: UtilityModule {
     }
 }
 
-private enum ScreenCaptureError: LocalizedError {
-    case displayNotFound
-    case pngEncodingFailed
-
-    var errorDescription: String? {
-        switch self {
-        case .displayNotFound: return "No matching display found."
-        case .pngEncodingFailed: return "Could not encode screenshot as PNG."
-        }
-    }
-}
-
 private struct ScrollingProgressPillView: View {
     let state: ScreenCaptureState
     let onStop: () -> Void
