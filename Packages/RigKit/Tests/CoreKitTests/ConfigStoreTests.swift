@@ -148,7 +148,8 @@ struct ConfigStoreTests {
         store.setModuleEnabled("a", enabled: true)
         store.setModuleEnabled("b", enabled: true)
         #expect(contents(url) == nil)
-        try await Task.sleep(for: .milliseconds(300))
+        // Poll rather than sleep a fixed time: under load the write can land later.
+        #expect(await eventually { contents(url) != nil })
         let written = try #require(contents(url))
         #expect(written.contains("\"a\"") && written.contains("\"b\""))
     }

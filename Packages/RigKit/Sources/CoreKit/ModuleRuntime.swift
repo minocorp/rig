@@ -470,6 +470,13 @@ public final class ModuleRuntime {
         return settingsContext
     }
 
+    /// Reports what the module observed about a permission the system cannot be asked about
+    /// (System Audio Recording), so the Permissions page and other modules see it too.
+    public func observedPermission(_ permission: SystemPermission, granted: Bool) {
+        guard isOpen, permission == .audioCapture else { return }
+        settingsContext?.permissionCenter.markAudioCaptureGranted(granted)
+    }
+
     // MARK: Health
 
     /// Marks part of the module as not working. `key` lets a later `recover(key:)` clear it.

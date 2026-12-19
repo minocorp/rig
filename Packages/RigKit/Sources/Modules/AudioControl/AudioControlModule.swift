@@ -770,6 +770,7 @@ public final class AudioControlModule: UtilityModule {
         switch kind {
         case .permissionDenied, .silent:
             state.audioCaptureBlocked = true
+            session.rt.observedPermission(.audioCapture, granted: false)
         case .processGone, .deviceUnavailable, .notRunning, .other:
             break
         }
@@ -802,6 +803,7 @@ public final class AudioControlModule: UtilityModule {
             state.tapIssues[key] = nil
             state.audioCaptureBlocked = false
             state.audioCaptureConfirmed = true
+            session.rt.observedPermission(.audioCapture, granted: true)
             updatePerAppHealth(session)
         case .idle:
             session.backoff.recordHealthy(key)
