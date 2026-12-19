@@ -138,10 +138,6 @@ void RigMenuBarVisibilityActivate(
 
 void RigMenuBarVisibilityInvalidate(id _Nullable assertion);
 
-// MARK: - XPC Audit Token Code Signing Verification
-
-bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID);
-
 NS_ASSUME_NONNULL_END
 
 #endif

@@ -19,17 +19,38 @@ public enum HelperInstallStatus: String, Sendable, Equatable {
     }
 }
 
+/// The app's side of RigSystemHelper. Calls go through `XPCClient` (§6.2): 3 s timeouts,
+/// one retry on interruption, identity-checked invalidation, no double resume (D9).
+///
+/// The helper scopes the sleep hold to this connection (§5.3). If the connection is reset
+/// while Rig wants sleep disabled (the helper restarted, for example), the hold is sent again.
 @MainActor
 @Observable
 public final class PrivilegedHelperManager {
     public private(set) var status: HelperInstallStatus = .notRegistered
     public private(set) var lastError: String?
+    public private(set) var health: XPCHealth = .ok
 
-    private let service = SMAppService.daemon(plistName: RigXPCServiceName.systemHelperPlist)
-    private var connection: NSXPCConnection?
+    @ObservationIgnored private let service = SMAppService.daemon(plistName: RigXPCServiceName.systemHelperPlist)
+    @ObservationIgnored private var wantsSleepDisabled = false
+    @ObservationIgnored private lazy var client: XPCClient<any RigSystemHelperProtocol> = makeClient()
 
     public init() {
         refreshStatus()
+    }
+
+    private func makeClient() -> XPCClient<any RigSystemHelperProtocol> {
+        XPCClient<any RigSystemHelperProtocol>(
+            machServiceName: RigXPCServiceName.systemHelper,
+            options: .privileged,
+            onHealthChange: { [weak self] health in
+                Task { @MainActor [weak self] in self?.health = health }
+            },
+            onConnectionReset: { [weak self] in
+                Task { @MainActor [weak self] in await self?.reassertHold() }
+            },
+            interface: { NSXPCInterface(with: RigSystemHelperProtocol.self) }
+        )
     }
 
     public func refreshStatus() {
@@ -73,77 +94,54 @@ public final class PrivilegedHelperManager {
 
     public func ping() async -> Bool {
         guard status == .enabled else { return false }
-        return await withCheckedContinuation { continuation in
-            guard let proxy = remoteProxy(onError: {
-                continuation.resume(returning: false)
-            }) else {
-                continuation.resume(returning: false)
-                return
-            }
-            proxy.ping { ok, _ in
-                continuation.resume(returning: ok)
-            }
+        let ok: Bool? = try? await client.call("ping") { proxy, reply in
+            proxy.ping { ok, _ in reply(ok) }
         }
+        return ok ?? false
     }
 
     public func setClamshellSleepDisabled(_ disabled: Bool) async -> (Bool, String?) {
         refreshStatus()
+        wantsSleepDisabled = disabled
         guard status == .enabled else {
             return (false, "System Helper is not enabled.")
         }
-        return await withCheckedContinuation { continuation in
-            guard let proxy = remoteProxy(onError: {
-                continuation.resume(returning: (false, "Could not connect to System Helper."))
-            }) else {
-                continuation.resume(returning: (false, "Could not connect to System Helper."))
-                return
+        do {
+            let reply: HelperReply = try await client.call("setClamshellSleepDisabled", policy: .latestWins) { proxy, reply in
+                proxy.setClamshellSleepDisabled(disabled) { ok, message in reply(HelperReply(ok: ok, message: message)) }
             }
-            proxy.setClamshellSleepDisabled(disabled) { ok, message in
-                continuation.resume(returning: (ok, message))
-            }
+            lastError = reply.ok ? nil : reply.message
+            return (reply.ok, reply.message)
+        } catch {
+            let message = "Could not reach System Helper (\(error))."
+            lastError = message
+            return (false, message)
         }
     }
 
     public func getClamshellSleepDisabled() async -> Bool {
         refreshStatus()
         guard status == .enabled else { return false }
-        return await withCheckedContinuation { continuation in
-            guard let proxy = remoteProxy(onError: {
-                continuation.resume(returning: false)
-            }) else {
-                continuation.resume(returning: false)
-                return
-            }
-            proxy.getClamshellSleepDisabled { disabled in
-                continuation.resume(returning: disabled)
-            }
+        let disabled: Bool? = try? await client.call("getClamshellSleepDisabled") { proxy, reply in
+            proxy.getClamshellSleepDisabled { reply($0) }
         }
+        return disabled ?? false
     }
 
+    /// Drops the connection. The helper releases this connection's hold right away.
     public func invalidateConnection() {
-        connection?.invalidate()
-        connection = nil
+        wantsSleepDisabled = false
+        client.invalidate()
     }
 
-    private func remoteProxy(onError: @escaping @Sendable () -> Void) -> RigSystemHelperProtocol? {
-        if connection == nil {
-            let conn = NSXPCConnection(machServiceName: RigXPCServiceName.systemHelper, options: .privileged)
-            conn.remoteObjectInterface = NSXPCInterface(with: RigSystemHelperProtocol.self)
-            conn.invalidationHandler = { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.connection = nil
-                }
-            }
-            conn.interruptionHandler = { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.connection = nil
-                }
-            }
-            conn.resume()
-            connection = conn
-        }
-        return connection?.remoteObjectProxyWithErrorHandler { _ in
-            onError()
-        } as? RigSystemHelperProtocol
+    private func reassertHold() async {
+        guard wantsSleepDisabled, status == .enabled else { return }
+        RigLog.xpc.info("helper connection reset while holding disablesleep; holding again")
+        _ = await setClamshellSleepDisabled(true)
     }
+}
+
+private struct HelperReply: Sendable {
+    let ok: Bool
+    let message: String?
 }

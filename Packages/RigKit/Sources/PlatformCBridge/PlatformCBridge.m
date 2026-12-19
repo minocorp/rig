@@ -1103,33 +1103,3 @@ id RigCreateVirtualDisplay(
     return display;
 }
 
-// MARK: - XPC Code Signing Audit Token Verification
-
-bool RigVerifyXPCConnection(NSXPCConnection *connection, const char *expectedTeamID, const char *expectedBundleID) {
-    if (!connection || !expectedTeamID || !expectedBundleID) return false;
-
-    pid_t pid = connection.processIdentifier;
-    if (pid <= 0) return false;
-
-    NSDictionary *attrs = @{ (__bridge NSString *)kSecGuestAttributePid : @(pid) };
-    SecCodeRef guest = NULL;
-    OSStatus status = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attrs, kSecCSDefaultFlags, &guest);
-    if (status != errSecSuccess || !guest) {
-        return false;
-    }
-
-    NSString *reqString = [NSString stringWithFormat:
-        @"identifier \"%s\" and anchor apple generic and certificate leaf[subject.OU] = \"%s\"",
-        expectedBundleID, expectedTeamID];
-    SecRequirementRef requirement = NULL;
-    status = SecRequirementCreateWithString((__bridge CFStringRef)reqString, kSecCSDefaultFlags, &requirement);
-    if (status != errSecSuccess || !requirement) {
-        CFRelease(guest);
-        return false;
-    }
-
-    OSStatus valid = SecCodeCheckValidity(guest, kSecCSDefaultFlags, requirement);
-    CFRelease(requirement);
-    CFRelease(guest);
-    return valid == errSecSuccess;
-}

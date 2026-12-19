@@ -96,8 +96,12 @@ final class FakeRemote: Sendable {
         self.behavior = behavior
     }
 
-    func makeClient(timeout: Duration = .milliseconds(200), backoff: XPCBackoff = .standard) -> XPCClient<any EchoService> {
-        XPCClient<any EchoService>(name: "test", defaultTimeout: timeout, backoff: backoff) { [self] in
+    func makeClient(
+        timeout: Duration = .milliseconds(200),
+        backoff: XPCBackoff = .standard,
+        onConnectionReset: (@Sendable () -> Void)? = nil
+    ) -> XPCClient<any EchoService> {
+        XPCClient<any EchoService>(name: "test", defaultTimeout: timeout, backoff: backoff, onConnectionReset: onConnectionReset) { [self] in
             let id = self.connections.withLock { $0.count }
             let connection = FakeConnection(id: id) { value in
                 let attempt = self.calls.withLock { calls -> Int in
@@ -168,6 +172,23 @@ struct XPCClientTests {
         remote.connection(1).fireInvalidation()
         #expect(try await echo(client, 4) == 4)
         #expect(remote.connectionCount == 3)
+    }
+
+    @Test func onlyARemoteResetOfTheLiveConnectionIsReported() async throws {
+        let remote = FakeRemote { _, _ in .reply }
+        let resets = Counter()
+        let client = remote.makeClient(onConnectionReset: { resets.bump() })
+        _ = try await echo(client, 1)
+        remote.connection(0).fireInvalidation()
+        #expect(resets.count == 1)
+        // A late second invalidation of the same, already dropped connection is not.
+        remote.connection(0).fireInvalidation()
+        #expect(resets.count == 1)
+        // Neither is our own invalidate().
+        _ = try await echo(client, 2)
+        client.invalidate()
+        #expect(resets.count == 1)
+        #expect(remote.connection(1).invalidated)
     }
 
     @Test func callsWithTheSameKeyShareTheCallInFlight() async throws {

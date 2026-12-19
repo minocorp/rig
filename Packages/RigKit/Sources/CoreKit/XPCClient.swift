@@ -151,6 +151,7 @@ public final class XPCClient<Proxy>: Sendable {
     private let backoff: XPCBackoff
     private let factory: Factory
     private let onHealthChange: (@Sendable (XPCHealth) -> Void)?
+    private let onConnectionReset: (@Sendable () -> Void)?
     private let state = Mutex(State())
     private let timerQueue: DispatchQueue
 
@@ -159,6 +160,7 @@ public final class XPCClient<Proxy>: Sendable {
         defaultTimeout: Duration = .seconds(3),
         backoff: XPCBackoff = .standard,
         onHealthChange: (@Sendable (XPCHealth) -> Void)? = nil,
+        onConnectionReset: (@Sendable () -> Void)? = nil,
         factory: @escaping Factory
     ) {
         self.name = name
@@ -166,18 +168,22 @@ public final class XPCClient<Proxy>: Sendable {
         self.backoff = backoff
         self.factory = factory
         self.onHealthChange = onHealthChange
+        self.onConnectionReset = onConnectionReset
         self.timerQueue = DispatchQueue(label: RigQueueLabel.core("xpc.\(name)"), qos: .utility)
     }
 
-    /// A client for a Mach service (the helper, the supervisor).
+    /// A client for a Mach service (the helper, the supervisor). `onConnectionReset` runs
+    /// when the live connection is interrupted or invalidated by the other side, so state
+    /// the remote keeps per connection (a sleep hold, for example) can be re-asserted.
     public convenience init(
         machServiceName: String,
         options: NSXPCConnection.Options = [],
         defaultTimeout: Duration = .seconds(3),
         onHealthChange: (@Sendable (XPCHealth) -> Void)? = nil,
+        onConnectionReset: (@Sendable () -> Void)? = nil,
         interface: @escaping @Sendable () -> NSXPCInterface
     ) {
-        self.init(name: machServiceName, defaultTimeout: defaultTimeout, onHealthChange: onHealthChange) {
+        self.init(name: machServiceName, defaultTimeout: defaultTimeout, onHealthChange: onHealthChange, onConnectionReset: onConnectionReset) {
             let connection = NSXPCConnection(machServiceName: machServiceName, options: options)
             connection.remoteObjectInterface = interface()
             return NSXPCConnectionHandle(connection)
@@ -384,6 +390,10 @@ public final class XPCClient<Proxy>: Sendable {
             interruption: { [weak self] in
                 guard let self else { return }
                 RigLog.xpc.info("\(self.name, privacy: .public): connection interrupted")
+                let isCurrent = self.state.withLock { $0.handleID == id && $0.handle != nil }
+                if isCurrent {
+                    self.onConnectionReset?()
+                }
             }
         )
         let winner = state.withLock { s -> (any XPCConnectionHandle, UInt64, Bool) in
@@ -401,9 +411,17 @@ public final class XPCClient<Proxy>: Sendable {
         return (winner.0, winner.1)
     }
 
-    /// Clears the cached connection only if it is the one with `id`.
+    /// Clears the cached connection only if it is the one with `id`. An explicit
+    /// `invalidate()` clears the cache first, so it does not count as a reset.
     private func handleInvalidated(id: UInt64) {
-        dropHandle(id: id, invalidate: false)
+        let wasCurrent = state.withLock { s -> Bool in
+            guard s.handleID == id, s.handle != nil else { return false }
+            s.handle = nil
+            return true
+        }
+        if wasCurrent {
+            onConnectionReset?()
+        }
     }
 
     private func dropHandle(id: UInt64, invalidate: Bool) {
