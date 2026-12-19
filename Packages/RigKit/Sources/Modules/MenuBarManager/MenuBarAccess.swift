@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreKit
 import PlatformCBridge
 
 /// One status item, read from the app that owns it.
@@ -108,12 +109,108 @@ public enum MenuBarVisibilityPlan {
     }
 }
 
+/// Finds the status item to press again after a scan (M12). The path from the scan is
+/// tried first; when the element there has another title, the app rebuilt its items, so
+/// the same title is looked for instead. When the item has a title and nothing carries
+/// it any more, there is no match: pressing whatever sits at the old index would press
+/// another item. Only an item without any title falls back to its index.
+enum MenuBarItemMatch {
+    static func resolve<Node>(
+        path: [Int],
+        title: String,
+        top: [Node],
+        children: (Node) -> [Node],
+        titleOf: (Node) -> String
+    ) -> Node? {
+        var found: Node?
+        var level = top
+        for (depth, index) in path.enumerated() {
+            guard index >= 0, index < level.count else { found = nil; break }
+            found = level[index]
+            if depth < path.count - 1 {
+                level = children(level[index])
+            }
+        }
+        if let found, titleOf(found) == title {
+            return found
+        }
+        guard !title.isEmpty else { return found }
+        for element in top {
+            if titleOf(element) == title { return element }
+            if let match = children(element).first(where: { titleOf($0) == title }) {
+                return match
+            }
+        }
+        return nil
+    }
+}
+
+/// What one app answered during a scan.
+enum MenuBarAppScan: Sendable, Equatable {
+    case items([MenuBarExtraItem])
+    /// The app answered and has no status items.
+    case noItems
+    /// The app did not answer in time.
+    case unresponsive
+    /// Not asked: the scan ran out of time, or the app is backing off.
+    case skipped
+}
+
+/// Keeps scans short (M11). An app that did not answer is skipped for a while with
+/// back-off (5 s, 15 s, 1 min, 5 min), and its last known items stand in for it; so does
+/// every app the scan's deadline cut off. A collapse or a search then never waits on
+/// the same hung app twice in a row.
+struct MenuBarScanCache {
+    struct Entry: Equatable {
+        var items: [MenuBarExtraItem] = []
+        var failures = 0
+        var retryAt: Double = 0
+    }
+
+    static let backoff: [Double] = [5, 15, 60, 300]
+
+    private(set) var entries: [pid_t: Entry] = [:]
+
+    /// Apps still backing off at `now`.
+    func pidsToSkip(now: Double) -> Set<pid_t> {
+        Set(entries.compactMap { pid, entry in entry.failures > 0 && entry.retryAt > now ? pid : nil })
+    }
+
+    /// Records a scan and returns every item to use: fresh ones, and cached ones for apps
+    /// that were skipped or did not answer. Apps no longer running are forgotten.
+    mutating func merge(_ outcomes: [pid_t: MenuBarAppScan], alive: Set<pid_t>, now: Double) -> [MenuBarExtraItem] {
+        entries = entries.filter { alive.contains($0.key) }
+        var result: [MenuBarExtraItem] = []
+        for pid in alive.sorted() {
+            var entry = entries[pid] ?? Entry()
+            switch outcomes[pid] ?? .skipped {
+            case .items(let items):
+                entry = Entry(items: items)
+            case .noItems:
+                entry = Entry()
+            case .unresponsive:
+                let step = Self.backoff[min(entry.failures, Self.backoff.count - 1)]
+                entry.failures += 1
+                entry.retryAt = now + step
+            case .skipped:
+                break
+            }
+            entries[pid] = entry
+            result.append(contentsOf: entry.items)
+        }
+        return result
+    }
+}
+
 /// Reads and presses status items through the apps that own them.
 ///
 /// CGWindowList can no longer say which app owns an item: on macOS 26 every status-item
 /// window belongs to Control Center, and on macOS 27 there are no status-item windows,
 /// because MenuBarAgent draws the whole bar. Each app's `AXExtrasMenuBar` still lists its
 /// own items with their frames on both.
+///
+/// Everything here runs inside `rt.ax.perform`, on the module's AX queue, where every
+/// element carries a short messaging timeout (§6.1).
 enum MenuBarAccessibility {
     static let menuBarAgentBundleIdentifier = "com.apple.MenuBarAgent"
 
@@ -135,45 +232,80 @@ enum MenuBarAccessibility {
         RigAXIsTrustedForAllApplications()
     }
 
+    /// Asks for Accessibility the way the settings do: the system prompt, then the pane.
     @MainActor
-    static func runningApps(excluding ownPID: pid_t) -> [RunningApp] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
-            let pid = app.processIdentifier
-            guard pid > 0, pid != ownPID, !app.isTerminated else { return nil }
-            return RunningApp(
-                pid: pid,
-                name: app.localizedName ?? app.bundleIdentifier ?? "Unknown",
-                bundleIdentifier: app.bundleIdentifier
-            )
+    static func requestAccess() {
+        RigAXPromptForAllApplications()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
         }
     }
 
-    /// Every app's status items. Each request times out quickly so one hung app can't
-    /// stall the scan. Call it off the main thread.
-    static func scan(_ apps: [RunningApp]) -> [MenuBarExtraItem] {
-        var items: [MenuBarExtraItem] = []
+    @MainActor
+    static func runningApps(excluding ownPID: pid_t) -> [RunningApp] {
+        RunningApps.byPID()
+            .sorted { $0.key < $1.key }
+            .compactMap { pid, app in
+                guard pid != ownPID, !app.isTerminated else { return nil }
+                return RunningApp(
+                    pid: pid,
+                    name: app.localizedName ?? app.bundleIdentifier ?? "Unknown",
+                    bundleIdentifier: app.bundleIdentifier
+                )
+            }
+    }
+
+    /// MenuBarAgent's pid, to notice when it restarts and drops Rig's assertion.
+    @MainActor
+    static func menuBarAgentPID() -> pid_t? {
+        RunningApps.byPID()
+            .filter { $0.value.bundleIdentifier == menuBarAgentBundleIdentifier && !$0.value.isTerminated }
+            .keys.min()
+    }
+
+    /// Every app's status items. Apps in `skipping` are not asked; once the session's
+    /// deadline passes, the remaining apps are not asked either.
+    static func scan(_ apps: [RunningApp], skipping: Set<pid_t>, session: AXSession) -> [pid_t: MenuBarAppScan] {
+        var outcomes: [pid_t: MenuBarAppScan] = [:]
         for app in apps {
-            for (index, element) in extrasChildren(pid: app.pid, timeout: 0.25).enumerated() {
-                if let item = makeItem(element, app: app, path: [index]) {
-                    items.append(item)
-                } else if string(element, kAXRoleAttribute) == kAXGroupRole {
-                    // On macOS 27 MenuBarAgent wraps each of its own items in a group.
-                    for (childIndex, child) in children(of: element, timeout: 0.25).enumerated() {
-                        if let item = makeItem(child, app: app, path: [index, childIndex]) {
-                            items.append(item)
-                        }
+            guard !skipping.contains(app.pid), !session.isPastDeadline else {
+                outcomes[app.pid] = .skipped
+                continue
+            }
+            outcomes[app.pid] = scanApp(app, session: session)
+        }
+        return outcomes
+    }
+
+    private static func scanApp(_ app: RunningApp, session: AXSession) -> MenuBarAppScan {
+        let top: [AXRef]
+        switch extrasChildren(pid: app.pid, session: session) {
+        case .failed(let error):
+            return error == .cannotComplete ? .unresponsive : .noItems
+        case .value(let children):
+            top = children
+        }
+        var items: [MenuBarExtraItem] = []
+        for (index, element) in top.enumerated() {
+            if let item = makeItem(element, app: app, path: [index], session: session) {
+                items.append(item)
+            } else if session.string(element, kAXRoleAttribute).value == kAXGroupRole {
+                // On macOS 27 MenuBarAgent wraps each of its own items in a group.
+                for (childIndex, child) in children(of: element, session: session).enumerated() {
+                    if let item = makeItem(child, app: app, path: [index, childIndex], session: session) {
+                        items.append(item)
                     }
                 }
             }
         }
-        return items
+        return items.isEmpty ? .noItems : .items(items)
     }
 
-    private static func makeItem(_ element: AXUIElement, app: RunningApp, path: [Int]) -> MenuBarExtraItem? {
-        guard string(element, kAXRoleAttribute) == kAXMenuBarItemRole,
-              let frame = frame(of: element),
+    private static func makeItem(_ element: AXRef, app: RunningApp, path: [Int], session: AXSession) -> MenuBarExtraItem? {
+        guard session.string(element, kAXRoleAttribute).value == kAXMenuBarItemRole,
+              let frame = session.frame(element).value,
               frame.width > 0, frame.height > 0 else { return nil }
-        let title = title(of: element)
+        let title = title(of: element, session: session)
         let isAgent = app.bundleIdentifier == menuBarAgentBundleIdentifier
         return MenuBarExtraItem(
             ownerPID: app.pid,
@@ -181,7 +313,7 @@ enum MenuBarAccessibility {
             ownerName: isAgent && !title.isEmpty ? title : app.name,
             bundleIdentifier: app.bundleIdentifier,
             title: title,
-            identifier: string(element, kAXIdentifierAttribute),
+            identifier: session.string(element, kAXIdentifierAttribute).value,
             path: path,
             frame: frame
         )
@@ -190,9 +322,9 @@ enum MenuBarAccessibility {
     /// Presses one item. Opening a menu keeps the owning app busy until the menu closes,
     /// so the request reports `kAXErrorCannotComplete` although the menu opened (seen on
     /// macOS 26.6 and 27.2); that counts as pressed.
-    static func press(_ item: MenuBarExtraItem) -> PressOutcome {
-        guard let element = resolve(item) else { return .notFound }
-        let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+    static func press(_ item: MenuBarExtraItem, session: AXSession) -> PressOutcome {
+        guard let element = resolve(item, session: session) else { return .notFound }
+        let result = session.perform(element, kAXPressAction)
         switch result {
         case .success, .cannotComplete:
             return .pressed
@@ -201,100 +333,49 @@ enum MenuBarAccessibility {
         }
     }
 
-    static func currentFrame(of item: MenuBarExtraItem) -> CGRect? {
-        resolve(item).flatMap(frame(of:))
+    static func currentFrame(of item: MenuBarExtraItem, session: AXSession) -> CGRect? {
+        resolve(item, session: session).flatMap { session.frame($0).value }
     }
 
-    private static func resolve(_ item: MenuBarExtraItem) -> AXUIElement? {
-        let top = extrasChildren(pid: item.ownerPID, timeout: 1.0)
-        var found: AXUIElement?
-        var level = top
-        for (depth, index) in item.path.enumerated() {
-            guard index < level.count else { found = nil; break }
-            found = level[index]
-            if depth < item.path.count - 1 {
-                level = children(of: level[index], timeout: 1.0)
-            }
-        }
-        if let found, title(of: found) == item.title {
-            return found
-        }
-        // The app rebuilt its items since the scan; find the same title instead.
-        if !item.title.isEmpty {
-            for element in top {
-                if title(of: element) == item.title { return element }
-                if let match = children(of: element, timeout: 1.0).first(where: { title(of: $0) == item.title }) {
-                    return match
-                }
-            }
-        }
-        return found
+    private static func resolve(_ item: MenuBarExtraItem, session: AXSession) -> AXRef? {
+        MenuBarItemMatch.resolve(
+            path: item.path,
+            title: item.title,
+            top: extrasChildren(pid: item.ownerPID, session: session).value ?? [],
+            children: { children(of: $0, session: session) },
+            titleOf: { title(of: $0, session: session) }
+        )
     }
 
-    private static func children(of element: AXUIElement, timeout: Float) -> [AXUIElement] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
-              let children = value as? [AXUIElement] else {
-            return []
-        }
-        for child in children {
-            AXUIElementSetMessagingTimeout(child, timeout)
-        }
-        return children
+    private static func children(of element: AXRef, session: AXSession) -> [AXRef] {
+        session.elements(element, kAXChildrenAttribute).value ?? []
     }
 
-    private static func extrasChildren(pid: pid_t, timeout: Float) -> [AXUIElement] {
-        let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, timeout)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXExtrasMenuBarAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            return []
+    private static func extrasChildren(pid: pid_t, session: AXSession) -> AXRead<[AXRef]> {
+        session.element(session.application(pid), kAXExtrasMenuBarAttribute).flatMap { bar in
+            session.elements(bar, kAXChildrenAttribute)
         }
-        let bar = value as! AXUIElement
-        AXUIElementSetMessagingTimeout(bar, timeout)
-        var childrenValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &childrenValue) == .success,
-              let children = childrenValue as? [AXUIElement] else {
-            return []
-        }
-        for child in children {
-            AXUIElementSetMessagingTimeout(child, timeout)
-        }
-        return children
     }
 
-    private static func title(of element: AXUIElement) -> String {
+    private static func title(of element: AXRef, session: AXSession) -> String {
         for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
-            if let value = string(element, attribute)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            if let value = session.string(element, attribute).value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
                 return value
             }
         }
         return ""
     }
+}
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
-    }
-
-    private static func frame(of element: AXUIElement) -> CGRect? {
-        var positionValue: CFTypeRef?
-        var sizeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
-              let positionValue, let sizeValue,
-              CFGetTypeID(positionValue) == AXValueGetTypeID(),
-              CFGetTypeID(sizeValue) == AXValueGetTypeID() else {
-            return nil
-        }
-        var origin = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else {
-            return nil
-        }
-        return CGRect(origin: origin, size: size)
+/// Whether the menu bar visibility assertion must be made again (M13, D11). It lives in
+/// MenuBarAgent and has no invalidation callback (checked on 27.3: the class has only
+/// `activate…` and `invalidate`), so a MenuBarAgent restart is noticed by its pid: when
+/// the agent that took the assertion is gone and another one runs, ask again. While no
+/// agent runs, wait for the new one; with no pid known from activation, there is nothing
+/// to compare, and the caller records the current pid instead.
+enum MenuBarAssertionCheck {
+    static func needsRearm(armedAgentPID: pid_t?, currentAgentPID: pid_t?) -> Bool {
+        guard let armedAgentPID, let currentAgentPID else { return false }
+        return armedAgentPID != currentAgentPID
     }
 }
