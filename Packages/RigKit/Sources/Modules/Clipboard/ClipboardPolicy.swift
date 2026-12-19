@@ -127,6 +127,38 @@ public struct PasteboardReadHealth: Equatable, Sendable {
     }
 }
 
+/// When to send ⌘V after choosing an item: only once the app that should receive it is
+/// frontmost (§8, C10).
+public enum AutoPastePolicy {
+    public enum Step: Equatable, Sendable {
+        case wait
+        case paste
+        case giveUp
+    }
+
+    /// Before posting ⌘V, wait at least this long after activating the target app.
+    public static let minimumDelayAfterActivation: Duration = .milliseconds(95)
+    /// For the plain-text hotkey, where the target is already frontmost.
+    public static let minimumDelayInPlace: Duration = .milliseconds(60)
+    /// Give up if the target is not frontmost by then.
+    public static let timeout: Duration = .milliseconds(800)
+    public static let pollInterval: Duration = .milliseconds(15)
+
+    public static func step(
+        targetPID: pid_t,
+        frontmostPID: pid_t?,
+        targetTerminated: Bool,
+        elapsed: Duration,
+        minimumDelay: Duration,
+        timeout: Duration = AutoPastePolicy.timeout
+    ) -> Step {
+        if targetTerminated || targetPID <= 0 { return .giveUp }
+        if frontmostPID == targetPID, elapsed >= minimumDelay { return .paste }
+        if elapsed >= timeout { return .giveUp }
+        return .wait
+    }
+}
+
 /// FNV-1a, the content hash history entries have always used, so dedupe keeps matching
 /// items written by earlier versions.
 public enum ClipboardHash {

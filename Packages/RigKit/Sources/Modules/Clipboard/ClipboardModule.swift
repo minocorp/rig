@@ -782,8 +782,10 @@ public final class ClipboardModule: UtilityModule {
             let canPaste = Self.canAutoPaste(into: target)
             if self.uiState.config.autoPasteEnabled && canPaste, let target, !target.isTerminated {
                 target.activate()
-                try? await Task.sleep(for: .milliseconds(95))
-                Self.synthesizeCommandV()
+                let pasted = await self.pasteWhenFrontmost(target, minimumDelay: AutoPastePolicy.minimumDelayAfterActivation)
+                if !pasted {
+                    self.showNotPastedHUD(target, plainTextOnly: plainTextOnly)
+                }
             } else {
                 HUDController.shared.show(
                     symbol: "doc.on.clipboard",
@@ -808,19 +810,57 @@ public final class ClipboardModule: UtilityModule {
             text = cleaned
         }
 
+        let target = NSWorkspace.shared.frontmostApplication
         pb.clearContents()
         pb.setString(text, forType: .string)
         lastChangeCount = pb.changeCount
         uiState.totalStrippedCount += 1
 
-        if uiState.config.autoPasteEnabled, Self.canAutoPaste(into: NSWorkspace.shared.frontmostApplication), let rt = runtime {
-            rt.task("paste.plain") {
-                try? await Task.sleep(for: .milliseconds(60))
-                Self.synthesizeCommandV()
+        if uiState.config.autoPasteEnabled, Self.canAutoPaste(into: target), let target, let rt = runtime {
+            rt.task("paste.plain") { [weak self] in
+                guard let self else { return }
+                if !(await self.pasteWhenFrontmost(target, minimumDelay: AutoPastePolicy.minimumDelayInPlace)) {
+                    self.showNotPastedHUD(target, plainTextOnly: true)
+                }
             }
         } else {
             HUDController.shared.show(symbol: "text.alignleft", title: "Copied Plain Text")
         }
+    }
+
+    /// Sends ⌘V only once `target` is the frontmost app, so the paste cannot land in
+    /// another app (§8, C10).
+    private func pasteWhenFrontmost(_ target: NSRunningApplication, minimumDelay: Duration) async -> Bool {
+        let clock = ContinuousClock()
+        let start = clock.now
+        while !Task.isCancelled {
+            let step = AutoPastePolicy.step(
+                targetPID: target.processIdentifier,
+                frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                targetTerminated: target.isTerminated,
+                elapsed: clock.now - start,
+                minimumDelay: minimumDelay
+            )
+            switch step {
+            case .paste:
+                Self.synthesizeCommandV()
+                return true
+            case .giveUp:
+                runtime?.log.info("not pasting: \(target.bundleIdentifier ?? "the target app", privacy: .public) is not frontmost")
+                return false
+            case .wait:
+                try? await Task.sleep(for: AutoPastePolicy.pollInterval)
+            }
+        }
+        return false
+    }
+
+    private func showNotPastedHUD(_ target: NSRunningApplication, plainTextOnly: Bool) {
+        HUDController.shared.show(
+            symbol: "doc.on.clipboard",
+            title: plainTextOnly ? "Copied Plain Text" : "Copied",
+            subtitle: "Not pasted: \(target.localizedName ?? "the app") is not in front"
+        )
     }
 
     /// Puts an item on the pasteboard. Images are read and converted off the main actor.
