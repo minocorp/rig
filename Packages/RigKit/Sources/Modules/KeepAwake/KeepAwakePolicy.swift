@@ -156,6 +156,31 @@ enum SmartTriggers {
     }
 }
 
+// MARK: - Stale disablesleep (§13)
+
+/// Rig 2.2 and earlier could leave `pmset disablesleep 1` behind after a crash. Rig cannot
+/// tell whether it set it, so it only offers, once, to undo it; it never reverts it alone.
+enum StaleSleepOffer {
+    /// Written by RigSystemHelper while it holds disablesleep (see Workers/RigSystemHelper).
+    static let helperMarkerPath = "/Library/Application Support/Rig/helper-state.json"
+
+    static func shouldOffer(
+        alreadyAnswered: Bool,
+        helperEnabled: Bool,
+        sleepDisabled: Bool,
+        helperMarkerExists: Bool,
+        clamshellEnabled: Bool,
+        clamshellApplied: Bool
+    ) -> Bool {
+        !alreadyAnswered
+            && helperEnabled
+            && sleepDisabled
+            && !helperMarkerExists
+            && !clamshellEnabled
+            && !clamshellApplied
+    }
+}
+
 // MARK: - Serial lane
 
 /// Runs async operations one at a time, in the order they were asked for, so power

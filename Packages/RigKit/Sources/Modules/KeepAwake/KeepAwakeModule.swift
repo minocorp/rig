@@ -35,6 +35,8 @@ struct KeepAwakeConfig: ModuleConfig {
     var autoActivateOnAC: Bool = false
     var clamshellEnabled: Bool = false
     var showMenuBarIcon: Bool = false
+    /// The one-time offer to undo a `disablesleep` left by an earlier version was answered (§13).
+    var sleepRestoreOfferAnswered: Bool = false
 
     /// 0 means indefinitely; a day is far more than the longest preset.
     static let durationRange = 0...(24 * 60)
@@ -103,6 +105,11 @@ public final class KeepAwakeState {
     public var clamshellEnabled: Bool = false
     public var clamshellApplied: Bool = false
     public var showMenuBarIcon: Bool = false
+
+    /// Sleep is disabled system-wide and Rig's helper did not do it (§13).
+    public var staleSleepOffer: Bool = false
+    public var isRestoringSleep: Bool = false
+    public var restoreSleepError: String?
 
     public var tileStatus: String {
         guard isActive else { return "Off" }
@@ -302,6 +309,7 @@ public final class KeepAwakeModule: UtilityModule {
         // The triggers need the real power state first; reading it is IPC.
         rt.task("power.initial") { [weak self] in
             await self?.refreshPower()
+            await self?.checkStaleSleepDisabled()
         }
     }
 
@@ -350,6 +358,9 @@ public final class KeepAwakeModule: UtilityModule {
         state.autoActivateOnAC = loaded.autoActivateOnAC
         state.clamshellEnabled = loaded.clamshellEnabled
         state.showMenuBarIcon = loaded.showMenuBarIcon
+        if loaded.sleepRestoreOfferAnswered {
+            state.staleSleepOffer = false
+        }
     }
 
     private func persistConfig() {
@@ -449,6 +460,9 @@ public final class KeepAwakeModule: UtilityModule {
 
     public func setClamshellEnabled(_ enabled: Bool) {
         state.clamshellEnabled = enabled
+        if enabled {
+            state.staleSleepOffer = false
+        }
         persistConfig()
         schedulePowerSync()
     }
@@ -688,6 +702,78 @@ public final class KeepAwakeModule: UtilityModule {
         }
     }
 
+    // MARK: Stale disablesleep (§13)
+
+    /// Offers once, in Settings, to undo a system-wide `disablesleep` that Rig's helper did
+    /// not set (an earlier Rig may have left it after a crash). Never reverts it alone.
+    private func checkStaleSleepDisabled() async {
+        guard let rt = runtime, let helper = rt.services.helper, !config.sleepRestoreOfferAnswered else { return }
+        await lane.run { [weak self] in
+            guard let self, rt.isOpen else { return }
+            helper.refreshStatus()
+            guard helper.status == .enabled else { return }
+            let sleepDisabled = await helper.getClamshellSleepDisabled()
+            guard sleepDisabled else {
+                self.state.staleSleepOffer = false
+                return
+            }
+            let path = StaleSleepOffer.helperMarkerPath
+            let markerExists = (try? await rt.blocking("helper.marker") { FileManager.default.fileExists(atPath: path) }) ?? true
+            self.state.staleSleepOffer = StaleSleepOffer.shouldOffer(
+                alreadyAnswered: self.config.sleepRestoreOfferAnswered,
+                helperEnabled: true,
+                sleepDisabled: sleepDisabled,
+                helperMarkerExists: markerExists,
+                clamshellEnabled: self.state.clamshellEnabled,
+                clamshellApplied: self.state.clamshellApplied
+            )
+            if self.state.staleSleepOffer {
+                rt.log.info("sleep is disabled system-wide without a helper hold; offering to restore it")
+            }
+        }
+    }
+
+    /// The user chose to restore sleep. The helper only reverts a hold it made, so it takes
+    /// the hold and drops it, which runs `pmset disablesleep 0` as root.
+    public func restoreSystemSleep() {
+        guard let rt = runtime, let helper = rt.services.helper, !state.isRestoringSleep else { return }
+        state.isRestoringSleep = true
+        state.restoreSleepError = nil
+        rt.task("sleep.restore") { [weak self] in
+            await self?.lane.run { [weak self] in
+                guard let self, rt.isOpen else { return }
+                guard !self.state.clamshellEnabled, !self.state.clamshellApplied else {
+                    self.state.staleSleepOffer = false
+                    return
+                }
+                let (held, holdMessage) = await helper.setClamshellSleepDisabled(true)
+                let (released, releaseMessage) = await helper.setClamshellSleepDisabled(false)
+                let stillDisabled = await helper.getClamshellSleepDisabled()
+                if held, released, !stillDisabled {
+                    rt.log.info("restored system sleep at the user's request")
+                    self.answerStaleSleepOffer()
+                    HUDController.shared.show(symbol: "moon.zzz", title: "Sleep Restored")
+                } else {
+                    let detail = holdMessage ?? releaseMessage ?? "sleep is still disabled"
+                    rt.log.error("could not restore system sleep: \(detail, privacy: .public)")
+                    self.state.restoreSleepError = "Could not restore sleep (\(detail))."
+                }
+            }
+            self?.state.isRestoringSleep = false
+        }
+    }
+
+    public func dismissStaleSleepOffer() {
+        answerStaleSleepOffer()
+    }
+
+    private func answerStaleSleepOffer() {
+        state.staleSleepOffer = false
+        state.restoreSleepError = nil
+        config.sleepRestoreOfferAnswered = true
+        persistConfig()
+    }
+
     // MARK: Menu bar
 
     private func syncMenuBarItem() {
@@ -793,6 +879,24 @@ private struct KeepAwakeSettingsView: View {
     }
 
     var body: some View {
+        if state.staleSleepOffer {
+            Section {
+                SettingsNotice(
+                    "Sleep is turned off for this whole Mac, and Rig's helper did not do it. An earlier version of Rig may have left it after quitting unexpectedly. Restore normal sleep?",
+                    actionTitle: state.isRestoringSleep ? nil : "Restore Sleep"
+                ) {
+                    module.restoreSystemSleep()
+                }
+                if let error = state.restoreSleepError {
+                    SettingsNotice(error, severity: .error)
+                }
+                Button("Keep Sleep Off") {
+                    module.dismissStaleSleepOffer()
+                }
+                .disabled(state.isRestoringSleep)
+            }
+        }
+
         Section {
             Picker("Default duration", selection: Binding(
                 get: { state.selectedMinutes },
