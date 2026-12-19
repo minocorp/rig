@@ -282,21 +282,21 @@ private final class MonitorMenuBarView: NSView {
 
         if widgets.showCPU {
             advanceSpacing()
-            let pct = min(100, max(0, Int(metrics.cpuUsagePercent.rounded())))
+            let pct = Int(clamping: metrics.cpuUsagePercent, in: 0...100, nanDefault: 0, rounding: .toNearestOrAwayFromZero)
             drawStacked(top: "CPU", bottom: "\(pct)%", x: x, width: 30, topAttrs: labelAttrs, bottomAttrs: valueAttrs)
             x += 30
         }
 
         if widgets.showGPU {
             advanceSpacing()
-            let pct = min(100, max(0, Int(metrics.gpuUsagePercent.rounded())))
+            let pct = Int(clamping: metrics.gpuUsagePercent, in: 0...100, nanDefault: 0, rounding: .toNearestOrAwayFromZero)
             drawStacked(top: "GPU", bottom: "\(pct)%", x: x, width: 30, topAttrs: labelAttrs, bottomAttrs: valueAttrs)
             x += 30
         }
 
         if widgets.showRAM {
             advanceSpacing()
-            let pct = min(100, max(0, Int(metrics.memoryUsagePercent.rounded())))
+            let pct = Int(clamping: metrics.memoryUsagePercent, in: 0...100, nanDefault: 0, rounding: .toNearestOrAwayFromZero)
             drawStacked(top: "MEM", bottom: "\(pct)%", x: x, width: 30, topAttrs: labelAttrs, bottomAttrs: valueAttrs)
             x += 30
         }
@@ -333,7 +333,7 @@ private final class MonitorMenuBarView: NSView {
         }
 
         if !drawnAny {
-            let pct = min(100, max(0, Int(metrics.cpuUsagePercent.rounded())))
+            let pct = Int(clamping: metrics.cpuUsagePercent, in: 0...100, nanDefault: 0, rounding: .toNearestOrAwayFromZero)
             drawStacked(top: "CPU", bottom: "\(pct)%", x: 3, width: 30, topAttrs: labelAttrs, bottomAttrs: valueAttrs)
         }
     }
@@ -378,173 +378,6 @@ private final class MonitorMenuBarView: NSView {
     }
 }
 
-private final class MonitorXPCClient: @unchecked Sendable {
-    private let lock = NSLock()
-    private var connection: NSXPCConnection?
-
-    func sample(completion: @escaping @Sendable (SystemMetricsPayload?) -> Void) {
-        let conn = getOrCreateConnection()
-        guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
-            completion(nil)
-        }) as? RigMonitorWorkerProtocol else {
-            completion(nil)
-            return
-        }
-        proxy.sampleMetrics { data in
-            let payload = data.flatMap { try? JSONDecoder().decode(SystemMetricsPayload.self, from: $0) }
-            completion(payload)
-        }
-    }
-
-    func invalidate() {
-        lock.lock()
-        let conn = connection
-        connection = nil
-        lock.unlock()
-        conn?.invalidate()
-    }
-
-    private func getOrCreateConnection() -> NSXPCConnection {
-        lock.lock()
-        defer { lock.unlock() }
-        if let connection {
-            return connection
-        }
-        let conn = NSXPCConnection(serviceName: RigXPCServiceName.monitorWorker)
-        conn.remoteObjectInterface = NSXPCInterface(with: RigMonitorWorkerProtocol.self)
-        conn.invalidationHandler = { [weak self] in
-            self?.clearConnection()
-        }
-        conn.resume()
-        connection = conn
-        return conn
-    }
-
-    private func clearConnection() {
-        lock.lock()
-        connection = nil
-        lock.unlock()
-    }
-}
-
-private final class LocalMetricsFallbackSampler: @unchecked Sendable {
-    private let queue = DispatchQueue(label: RigQueueLabel.module(RigModuleID.systemMonitor, "local-fallback"), qos: .utility)
-    private var previousRaw: RigRawMetrics?
-    private var previousTime: TimeInterval = 0
-    private var previousProcessCPUTimes: [Int32: UInt64] = [:]
-
-    func sample(completion: @escaping @Sendable (SystemMetricsPayload?) -> Void) {
-        queue.async {
-            var current = RigRawMetrics()
-            guard RigReadSystemMetrics(&current) else {
-                completion(nil)
-                return
-            }
-
-            let now = Date.timeIntervalSinceReferenceDate
-            let dt = self.previousTime > 0 ? max(0.25, now - self.previousTime) : 2.0
-            var cpuPercent: Double = 0
-            var rxPerSec: UInt64 = 0
-            var txPerSec: UInt64 = 0
-            var diskReadPerSec: UInt64 = 0
-            var diskWritePerSec: UInt64 = 0
-
-            if let prev = self.previousRaw {
-                let u = current.cpuUserTicks >= prev.cpuUserTicks ? current.cpuUserTicks - prev.cpuUserTicks : 0
-                let s = current.cpuSystemTicks >= prev.cpuSystemTicks ? current.cpuSystemTicks - prev.cpuSystemTicks : 0
-                let i = current.cpuIdleTicks >= prev.cpuIdleTicks ? current.cpuIdleTicks - prev.cpuIdleTicks : 0
-                let n = current.cpuNiceTicks >= prev.cpuNiceTicks ? current.cpuNiceTicks - prev.cpuNiceTicks : 0
-                let total = u + s + i + n
-                if total > 0 {
-                    cpuPercent = (Double(u + s + n) / Double(total)) * 100.0
-                }
-                if current.netRxBytes >= prev.netRxBytes {
-                    rxPerSec = UInt64(Double(current.netRxBytes - prev.netRxBytes) / dt)
-                }
-                if current.netTxBytes >= prev.netTxBytes {
-                    txPerSec = UInt64(Double(current.netTxBytes - prev.netTxBytes) / dt)
-                }
-                if current.diskReadBytes >= prev.diskReadBytes {
-                    diskReadPerSec = UInt64(Double(current.diskReadBytes - prev.diskReadBytes) / dt)
-                }
-                if current.diskWriteBytes >= prev.diskWriteBytes {
-                    diskWritePerSec = UInt64(Double(current.diskWriteBytes - prev.diskWriteBytes) / dt)
-                }
-            }
-
-            self.previousRaw = current
-            self.previousTime = now
-
-            let (topCPU, topMem) = self.sampleTopProcesses(dt: dt)
-
-            let payload = SystemMetricsPayload(
-                cpuUsagePercent: cpuPercent,
-                gpuUsagePercent: current.gpuUsagePercent,
-                memoryUsedBytes: current.memoryUsedBytes,
-                memoryTotalBytes: current.memoryTotalBytes,
-                swapUsedBytes: current.swapUsedBytes,
-                diskFreeBytes: current.diskFreeBytes,
-                diskTotalBytes: current.diskTotalBytes,
-                diskReadBytesPerSec: diskReadPerSec,
-                diskWriteBytesPerSec: diskWritePerSec,
-                netRxBytesPerSec: rxPerSec,
-                netTxBytesPerSec: txPerSec,
-                batteryPercent: Int(current.batteryPercent),
-                hasBattery: current.hasBattery,
-                isCharging: current.isCharging,
-                isPluggedIn: current.isPluggedIn,
-                batteryCycleCount: Int(current.batteryCycleCount),
-                batteryHealthPercent: current.batteryHealthPercent,
-                batteryWatts: current.batteryWatts,
-                batteryTemperatureC: current.batteryTemperatureC,
-                batteryTimeRemainingMinutes: Int(current.batteryTimeRemainingMinutes),
-                cpuTemperatureC: current.cpuTemperatureC,
-                gpuTemperatureC: current.gpuTemperatureC,
-                systemPowerWatts: current.systemPowerWatts,
-                fanRPM: Int(current.fanRPM),
-                topCPUProcesses: topCPU,
-                topMemoryProcesses: topMem
-            )
-            completion(payload)
-        }
-    }
-
-    private func sampleTopProcesses(dt: TimeInterval) -> ([TopProcessInfo], [TopProcessInfo]) {
-        var buffer = Array(repeating: RigProcessSample(), count: 1024)
-        let count = Int(RigReadProcesses(&buffer, Int32(buffer.count)))
-        guard count > 0 else { return ([], []) }
-
-        var nextMap: [Int32: UInt64] = [:]
-        nextMap.reserveCapacity(count)
-        var infos: [TopProcessInfo] = []
-        infos.reserveCapacity(count)
-
-        let dtNs = dt * 1_000_000_000.0
-        for idx in 0..<count {
-            let s = buffer[idx]
-            nextMap[s.pid] = s.cpuTimeNs
-            let procName = withUnsafeBytes(of: s.name) { raw -> String in
-                let bytes = raw.prefix { $0 != 0 }
-                return String(decoding: bytes, as: UTF8.self)
-            }
-            var cpuPct = 0.0
-            if let prev = previousProcessCPUTimes[s.pid], s.cpuTimeNs >= prev, dtNs > 0 {
-                cpuPct = (Double(s.cpuTimeNs - prev) / dtNs) * 100.0
-            }
-            infos.append(TopProcessInfo(
-                pid: s.pid,
-                name: procName,
-                cpuPercent: cpuPct,
-                memoryBytes: s.residentBytes
-            ))
-        }
-        previousProcessCPUTimes = nextMap
-
-        let topCPU = Array(infos.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(5))
-        let topMem = Array(infos.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(5))
-        return (topCPU, topMem)
-    }
-}
 
 @MainActor
 public final class SystemMonitorModule: UtilityModule {
@@ -557,146 +390,187 @@ public final class SystemMonitorModule: UtilityModule {
 
     public let state = SystemMonitorState()
 
-    private let xpcClient = MonitorXPCClient()
-    private let localSampler = LocalMetricsFallbackSampler()
     private let telemetryPopover = FloatingPanelController<SystemTelemetryPopoverView>()
 
-    private var pollTimer: Timer?
-    private var runnerTimer: Timer?
+    private var rt: ModuleRuntime?
+    private var worker: XPCClient<any RigMonitorWorkerProtocol>?
+    private var localSampler: LocalMetricsSampler?
+    private var config = SystemMonitorConfig()
+
+    private var pollTimer: RuntimeHandle?
+    private var runnerTimer: RuntimeHandle?
+    private var runnerInterval: TimeInterval?
+    private var customMetricsWatches: [RuntimeHandle] = []
+    private var customMetricsURL: URL?
+    private var screensAsleep = false
+    private var sampleInFlight = false
+
     private var statusItem: NSStatusItem?
     private var barView: MonitorMenuBarView?
-
-    private var sleepObservers: [NSObjectProtocol] = []
-    private var isAsleep = false
-
-    private var customDirSource: DispatchSourceFileSystemObject?
-    private var customDirFD: Int32 = -1
-    private var customReloadWorkItem: DispatchWorkItem?
-    private var watchedParentPath: String = ""
-
-    private var showInMenuBar: Bool = true
-    private var widgets = MonitorWidgetSelection()
-    private var pollIntervalSeconds: Double = 2.0
-    private var customMetricsPath: String = "~/.config/rig/metrics.json"
 
     public init() {}
 
     public func start(_ rt: ModuleRuntime) async throws {
-        let context = rt.context
-        loadSettings(from: context.configStore)
-        installSleepObservers()
+        self.rt = rt
+        sampleInFlight = false
+        screensAsleep = false
+        runnerTimer = nil
+        runnerInterval = nil
+        config = rt.config.load(SystemMonitorConfig.self)
+        // Timeout, one sample in flight, backoff and the connection's identity checks are
+        // XPCClient's (A4, A5); the runtime invalidates it when it closes.
+        let worker: XPCClient<any RigMonitorWorkerProtocol> = rt.services.xpcService(RigXPCServiceName.monitorWorker) {
+            NSXPCInterface(with: RigMonitorWorkerProtocol.self)
+        }
+        self.worker = worker
+        localSampler = LocalMetricsSampler()
+        rt.onClose { [weak self, weak rt] in
+            // The status item and the popover have no runtime API.
+            guard let self, let rt else { return }
+            self.close(rt)
+        }
+
+        // The runtime pauses timers while the Mac sleeps; the display sleeping on its own
+        // pauses sampling too, as before.
+        rt.observe(.workspace, NSWorkspace.screensDidSleepNotification, "screensDidSleep") { [weak self] _ in
+            self?.setScreensAsleep(true)
+        }
+        rt.observe(.workspace, NSWorkspace.screensDidWakeNotification, "screensDidWake") { [weak self] _ in
+            self?.setScreensAsleep(false)
+        }
+        rt.observe(.workspace, NSWorkspace.didWakeNotification, "didWake") { [weak self] _ in
+            self?.setScreensAsleep(false)
+        }
+
         updateStatusItemVisibility()
-        watchCustomMetricsDirectory()
+        watchCustomMetrics()
         startPollTimer()
         rescheduleRunnerTimer()
         sampleOnce()
     }
 
-    public func willStop(_ rt: ModuleRuntime) async {
-        stopTimers()
-        removeSleepObservers()
-        stopWatchingCustomMetrics()
-        telemetryPopover.hide()
-        removeStatusItem()
-        xpcClient.invalidate()
-    }
-
     public func configDidChange(_ rt: ModuleRuntime) async {
-        let context = rt.context
-        let prevInterval = pollIntervalSeconds
-        let prevCustomPath = customMetricsPath
-
-        loadSettings(from: context.configStore)
+        guard self.rt === rt else { return }
+        let next = rt.config.load(SystemMonitorConfig.self)
+        guard next != config else { return }
+        let previous = config
+        config = next
         updateStatusItemVisibility()
         updateMenuBarView()
-
-        if abs(prevInterval - pollIntervalSeconds) > 0.01 {
+        if previous.pollIntervalSeconds != next.pollIntervalSeconds {
             startPollTimer()
         }
         rescheduleRunnerTimer()
-
-        if prevCustomPath != customMetricsPath {
-            watchCustomMetricsDirectory()
+        if previous.customMetricsPath != next.customMetricsPath {
+            watchCustomMetrics()
         }
     }
 
-    private func loadSettings(from store: ConfigStore) {
-        showInMenuBar = store.moduleValue(moduleID: id, key: "showInMenuBar")?.boolValue ?? true
-        widgets = MonitorWidgetSelection(
-            showCPU: store.moduleValue(moduleID: id, key: "widgetCPU")?.boolValue ?? true,
-            showGPU: store.moduleValue(moduleID: id, key: "widgetGPU")?.boolValue ?? false,
-            showRAM: store.moduleValue(moduleID: id, key: "widgetRAM")?.boolValue ?? true,
-            showNetwork: store.moduleValue(moduleID: id, key: "widgetNetwork")?.boolValue ?? false,
-            showTemp: store.moduleValue(moduleID: id, key: "widgetTemp")?.boolValue ?? false,
-            showBattery: store.moduleValue(moduleID: id, key: "widgetBattery")?.boolValue ?? false,
-            showRunner: store.moduleValue(moduleID: id, key: "showRunner")?.boolValue ?? true
-        )
-        let rawInterval = store.moduleValue(moduleID: id, key: "pollIntervalSeconds")?.doubleValue ?? 2.0
-        pollIntervalSeconds = [1.0, 2.0, 3.0, 5.0].contains(rawInterval) ? rawInterval : 2.0
-        customMetricsPath = store.moduleValue(moduleID: id, key: "customMetricsPath")?.stringValue ?? "~/.config/rig/metrics.json"
+    private func close(_ rt: ModuleRuntime) {
+        guard self.rt === rt else { return }
+        telemetryPopover.hide()
+        removeStatusItem()
+        self.rt = nil
+        worker = nil
+        localSampler = nil
+        pollTimer = nil
+        runnerTimer = nil
+        runnerInterval = nil
+        customMetricsWatches = []
+        customMetricsURL = nil
     }
+
+    private func setScreensAsleep(_ asleep: Bool) {
+        guard screensAsleep != asleep else {
+            if !asleep { sampleOnce() }
+            return
+        }
+        screensAsleep = asleep
+        rescheduleRunnerTimer()
+        if !asleep {
+            sampleOnce()
+        }
+    }
+
+    // MARK: Sampling
 
     private func startPollTimer() {
-        pollTimer?.invalidate()
-        pollTimer = nil
-        guard !isAsleep else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: pollIntervalSeconds, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.sampleOnce()
-            }
+        guard let rt else { return }
+        pollTimer?.cancel()
+        pollTimer = rt.every(.seconds(config.pollIntervalSeconds), "sample") { [weak self] in
+            self?.sampleOnce()
         }
     }
 
-    private func stopTimers() {
-        pollTimer?.invalidate()
-        pollTimer = nil
-        runnerTimer?.invalidate()
-        runnerTimer = nil
-    }
-
-    private func rescheduleRunnerTimer() {
-        runnerTimer?.invalidate()
-        runnerTimer = nil
-        guard showInMenuBar && widgets.showRunner && !isAsleep else { return }
-        let cpu = max(5, min(100, state.metrics.cpuUsagePercent))
-        let interval = max(0.08, 0.52 - (cpu / 100.0) * 0.42)
-        runnerTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.barView?.tickRunner()
-            }
-        }
-    }
-
+    /// One sample at a time: a tick while a sample is still running is skipped, so a worker
+    /// that stopped answering cannot pile up requests (A4).
     private func sampleOnce() {
-        guard !isAsleep else { return }
-        let fallback = self.localSampler
-        xpcClient.sample { [weak self] payload in
+        guard let rt, rt.isOpen, let worker, let localSampler, !screensAsleep, !sampleInFlight else { return }
+        sampleInFlight = true
+        rt.task("sample") { [weak self] in
+            let payload = await Self.fetchSample(rt: rt, worker: worker, localSampler: localSampler)
+            guard let self, self.rt === rt else { return }
+            self.sampleInFlight = false
             if let payload {
-                Task { @MainActor [weak self] in
-                    self?.applyMetrics(payload)
-                }
-            } else {
-                fallback.sample { [weak self] localPayload in
-                    guard let localPayload else { return }
-                    Task { @MainActor [weak self] in
-                        self?.applyMetrics(localPayload)
-                    }
+                self.applyMetrics(payload)
+            }
+        }
+    }
+
+    /// The worker first. If it times out, fails, is backing off after failures, or has no
+    /// data, the in-process sampler answers instead (A4).
+    private static func fetchSample(
+        rt: ModuleRuntime,
+        worker: XPCClient<any RigMonitorWorkerProtocol>,
+        localSampler: LocalMetricsSampler
+    ) async -> SystemMetricsPayload? {
+        do {
+            let payload: SystemMetricsPayload? = try await worker.call("sampleMetrics") { proxy, reply in
+                proxy.sampleMetrics { data in
+                    reply(SystemMetricsPayload.decodeWorkerReply(data))
                 }
             }
+            if let payload {
+                return payload
+            }
+            rt.log.debug("monitor worker had no sample; sampling in process")
+        } catch {
+            rt.log.debug("monitor worker: \(String(describing: error), privacy: .public); sampling in process")
+        }
+        return try? await rt.blocking("localSample", timeout: .seconds(3), coalesce: true) {
+            localSampler.sample()
         }
     }
 
     private func applyMetrics(_ payload: SystemMetricsPayload) {
-        state.recordSample(payload)
+        state.recordSample(payload.sanitized())
         updateMenuBarView()
         rescheduleRunnerTimer()
     }
 
+    private func rescheduleRunnerTimer() {
+        guard let rt, config.showInMenuBar, config.showRunner, !screensAsleep else {
+            runnerTimer?.cancel()
+            runnerTimer = nil
+            runnerInterval = nil
+            return
+        }
+        let next = RunnerCadence.interval(cpuPercent: state.metrics.cpuUsagePercent)
+        guard runnerTimer == nil || RunnerCadence.needsReschedule(current: runnerInterval, next: next) else { return }
+        runnerTimer?.cancel()
+        runnerInterval = next
+        runnerTimer = rt.every(.seconds(next), "runner") { [weak self] in
+            self?.barView?.tickRunner()
+        }
+    }
+
+    // MARK: Menu bar
+
     private func updateStatusItemVisibility() {
-        if showInMenuBar {
+        if config.showInMenuBar {
             if statusItem == nil {
                 let view = MonitorMenuBarView(frame: NSRect(x: 0, y: 0, width: 72, height: 22))
-                let width = view.update(metrics: state.metrics, widgets: widgets)
+                let width = view.update(metrics: state.metrics, widgets: config.widgets)
                 let item = NSStatusBar.system.statusItem(withLength: width)
                 item.autosaveName = "ai.minocorp.rig.monitor.item"
                 if let button = item.button {
@@ -718,7 +592,7 @@ public final class SystemMonitorModule: UtilityModule {
 
     private func updateMenuBarView() {
         guard let barView, let statusItem else { return }
-        let requiredWidth = barView.update(metrics: state.metrics, widgets: widgets)
+        let requiredWidth = barView.update(metrics: state.metrics, widgets: config.widgets)
         if abs(statusItem.length - requiredWidth) > 0.5 {
             statusItem.length = requiredWidth
         }
@@ -757,116 +631,60 @@ public final class SystemMonitorModule: UtilityModule {
         )
     }
 
-    private func installSleepObservers() {
-        removeSleepObservers()
-        let nc = NSWorkspace.shared.notificationCenter
+    // MARK: Custom metrics
 
-        let onSleep: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isAsleep = true
-                self.stopTimers()
-            }
+    /// Watches the metrics file and its folder. The runtime re-arms both watches when they
+    /// are deleted, renamed or created later, and the file is read on the work queue (A7).
+    private func watchCustomMetrics() {
+        guard let rt else { return }
+        for watch in customMetricsWatches {
+            watch.cancel()
         }
-        let onWake: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isAsleep = false
-                self.startPollTimer()
-                self.sampleOnce()
-                self.rescheduleRunnerTimer()
-            }
-        }
-
-        sleepObservers = [
-            nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: onSleep),
-            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: onSleep),
-            nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: onWake),
-            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: onWake)
-        ]
-    }
-
-    private func removeSleepObservers() {
-        let nc = NSWorkspace.shared.notificationCenter
-        for obs in sleepObservers {
-            nc.removeObserver(obs)
-        }
-        sleepObservers.removeAll()
-    }
-
-    private func watchCustomMetricsDirectory() {
-        stopWatchingCustomMetrics()
-        let expandedFile = (customMetricsPath as NSString).expandingTildeInPath
-        let fileURL = URL(fileURLWithPath: expandedFile)
-        let parentURL = fileURL.deletingLastPathComponent()
-
-        if customMetricsPath == "~/.config/rig/metrics.json" && !FileManager.default.fileExists(atPath: parentURL.path) {
-            try? FileManager.default.createDirectory(at: parentURL, withIntermediateDirectories: true)
-        }
-
-        loadCustomMetrics(from: expandedFile)
-
-        guard FileManager.default.fileExists(atPath: parentURL.path) else { return }
-        let fd = open(parentURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-
-        customDirFD = fd
-        watchedParentPath = parentURL.path
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .extend, .attrib],
-            queue: .main
-        )
-        source.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.scheduleCustomMetricsReload(path: expandedFile)
-            }
-        }
-        source.setCancelHandler { [fd] in
-            close(fd)
-        }
-        customDirSource = source
-        source.resume()
-    }
-
-    private func scheduleCustomMetricsReload(path: String) {
-        customReloadWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.loadCustomMetrics(from: path)
-            }
-        }
-        customReloadWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
-    }
-
-    private func stopWatchingCustomMetrics() {
-        customReloadWorkItem?.cancel()
-        customReloadWorkItem = nil
-        customDirSource?.cancel()
-        customDirSource = nil
-        customDirFD = -1
-        watchedParentPath = ""
-    }
-
-    private func loadCustomMetrics(from path: String) {
-        guard FileManager.default.fileExists(atPath: path),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        customMetricsWatches = []
+        guard let fileURL = CustomMetricsSource.fileURL(forPath: config.customMetricsPath) else {
+            customMetricsURL = nil
             state.customCards = []
             return
         }
-        if let cards = try? JSONDecoder().decode([CustomMetricCard].self, from: data) {
-            state.customCards = cards
-        } else if let dict = try? JSONDecoder().decode([String: String].self, from: data) {
-            state.customCards = dict.keys.sorted().map { CustomMetricCard(label: $0, value: dict[$0] ?? "") }
-        } else {
-            state.customCards = []
+        customMetricsURL = fileURL
+        let folder = fileURL.deletingLastPathComponent()
+        let createFolder = config.customMetricsPath == SystemMonitorConfig.defaultMetricsPath
+
+        rt.task("customMetrics.prepare") { [weak self] in
+            if createFolder {
+                _ = try? await rt.blocking("customMetrics.folder") {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+            }
+            self?.reloadCustomMetrics(fileURL)
+        }
+        customMetricsWatches = [
+            rt.watch(fileURL, "customMetrics.file") { [weak self] in
+                self?.reloadCustomMetrics(fileURL)
+            },
+            rt.watch(folder, "customMetrics.folder") { [weak self] in
+                self?.reloadCustomMetrics(fileURL)
+            }
+        ]
+    }
+
+    private func reloadCustomMetrics(_ url: URL) {
+        guard let rt, rt.isOpen, customMetricsURL == url else { return }
+        rt.task("customMetrics.read") { [weak self] in
+            guard let cards = try? await rt.blocking("customMetrics.read", coalesce: true, {
+                CustomMetricsSource.read(url)
+            }) else { return }
+            guard let self, self.rt === rt, self.customMetricsURL == url else { return }
+            if self.state.customCards != cards {
+                self.state.customCards = cards
+            }
         }
     }
 
+    // MARK: Views
+
     public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(SystemMonitorSettingsView(configStore: context.configStore))
+        AnyView(SystemMonitorSettingsView(store: ModuleConfigStore(moduleID: id, store: context.configStore)))
     }
 
     public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
@@ -1166,7 +984,8 @@ private struct SystemTelemetryPopoverView: View {
                                 Text("Custom metrics")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                ForEach(state.customCards) { custom in
+                                // Labels come from the user's file and may repeat (A8).
+                                ForEach(Array(state.customCards.enumerated()), id: \.offset) { _, custom in
                                     HStack {
                                         Text(custom.label)
                                         Spacer()
@@ -1270,55 +1089,61 @@ private struct SystemMonitorCard: View {
 }
 
 private struct SystemMonitorSettingsView: View {
-    let configStore: ConfigStore
+    let store: ModuleConfigStore
 
-    private func binding(_ key: String, default def: Bool) -> Binding<Bool> {
-        Binding(
-            get: { configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: key)?.boolValue ?? def },
-            set: { configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: key, value: .bool($0)) }
-        )
+    private var config: SystemMonitorConfig {
+        store.load(SystemMonitorConfig.self)
     }
 
-    private var showsInMenuBar: Bool {
-        configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "showInMenuBar")?.boolValue ?? true
+    private func update(_ change: (inout SystemMonitorConfig) -> Void) {
+        var next = config
+        change(&next)
+        store.save(next)
+    }
+
+    private func binding(_ keyPath: WritableKeyPath<SystemMonitorConfig, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { config[keyPath: keyPath] },
+            set: { value in update { $0[keyPath: keyPath] = value } }
+        )
     }
 
     var body: some View {
         Group {
             Section {
-                SettingsToggle("Show in menu bar", isOn: binding("showInMenuBar", default: true))
+                SettingsToggle("Show in menu bar", isOn: binding(\.showInMenuBar))
             }
 
             Section("Menu bar shows") {
-                SettingsToggle("CPU", isOn: binding("widgetCPU", default: true))
-                SettingsToggle("GPU", isOn: binding("widgetGPU", default: false))
-                SettingsToggle("Memory", isOn: binding("widgetRAM", default: true))
-                SettingsToggle("Network", isOn: binding("widgetNetwork", default: false))
-                SettingsToggle("Temperature", isOn: binding("widgetTemp", default: false))
-                SettingsToggle("Battery", isOn: binding("widgetBattery", default: false))
+                SettingsToggle("CPU", isOn: binding(\.widgetCPU))
+                SettingsToggle("GPU", isOn: binding(\.widgetGPU))
+                SettingsToggle("Memory", isOn: binding(\.widgetRAM))
+                SettingsToggle("Network", isOn: binding(\.widgetNetwork))
+                SettingsToggle("Temperature", isOn: binding(\.widgetTemp))
+                SettingsToggle("Battery", isOn: binding(\.widgetBattery))
             }
-            .disabled(!showsInMenuBar)
+            .disabled(!config.showInMenuBar)
 
             Section {
                 DisclosureGroup("Advanced") {
                     Picker("Update interval", selection: Binding(
-                        get: { Int(clamping: configStore.moduleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds")?.doubleValue ?? 2.0, in: 1...3600, nanDefault: 2) },
-                        set: { configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "pollIntervalSeconds", value: .number(Double($0))) }
+                        get: { config.pollIntervalChoice },
+                        set: { value in update { $0.pollIntervalSeconds = Double(value) } }
                     )) {
                         Text("1 second").tag(1)
                         Text("2 seconds").tag(2)
                         Text("3 seconds").tag(3)
                         Text("5 seconds").tag(5)
                     }
-                    SettingsToggle("CPU runner animation", isOn: binding("showRunner", default: true))
-                        .disabled(!showsInMenuBar)
+                    SettingsToggle("CPU runner animation", isOn: binding(\.showRunner))
+                        .disabled(!config.showInMenuBar)
                     LabeledContent("Metrics file") {
                         Button("Choose…") {
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.json]
                             panel.canChooseDirectories = false
                             if panel.runModal() == .OK, let url = panel.url {
-                                configStore.setModuleValue(moduleID: RigModuleID.systemMonitor, key: "customMetricsPath", value: .string(url.path))
+                                update { $0.customMetricsPath = url.path }
                             }
                         }
                     }

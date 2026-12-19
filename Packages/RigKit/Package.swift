@@ -122,6 +122,15 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
+        ),
+        // Pure logic of AudioControl and SystemMonitor (A1–A8).
+        .testTarget(
+            name: "AudioMonitorTests",
+            dependencies: ["AudioControl", "SystemMonitor", "CoreKit", "PlatformCBridge"],
+            path: "Tests/AudioMonitorTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ] + moduleTargets
 )

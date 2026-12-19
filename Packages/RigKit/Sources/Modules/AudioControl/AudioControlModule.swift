@@ -7,7 +7,6 @@ import CoreUI
 import Foundation
 import Observation
 import SwiftUI
-import Synchronization
 
 public struct AudioDeviceInfo: Identifiable, Hashable, Sendable {
     public let id: AudioDeviceID
@@ -20,40 +19,6 @@ public struct AudioDeviceInfo: Identifiable, Hashable, Sendable {
     public var isBluetooth: Bool {
         transportType == kAudioDeviceTransportTypeBluetooth
             || transportType == kAudioDeviceTransportTypeBluetoothLE
-    }
-}
-
-public struct AudioAppProfile: Codable, Equatable, Sendable {
-    public var volume: Double
-    public var isMuted: Bool
-    public var bassDB: Double
-    public var midDB: Double
-    public var trebleDB: Double
-    public var outputDeviceUID: String?
-
-    public init(
-        volume: Double = 1.0,
-        isMuted: Bool = false,
-        bassDB: Double = 0.0,
-        midDB: Double = 0.0,
-        trebleDB: Double = 0.0,
-        outputDeviceUID: String? = nil
-    ) {
-        self.volume = volume
-        self.isMuted = isMuted
-        self.bassDB = bassDB
-        self.midDB = midDB
-        self.trebleDB = trebleDB
-        self.outputDeviceUID = outputDeviceUID
-    }
-
-    public var isDefault: Bool {
-        abs(volume - 1.0) < 0.005
-            && !isMuted
-            && abs(bassDB) < 0.05
-            && abs(midDB) < 0.05
-            && abs(trebleDB) < 0.05
-            && (outputDeviceUID == nil || outputDeviceUID?.isEmpty == true)
     }
 }
 
@@ -77,14 +42,6 @@ public struct ActiveAudioApp: Identifiable, Equatable, Sendable {
     }
 }
 
-private struct AudioControlConfig: Codable, Equatable, Sendable {
-    var bluetoothMicLockEnabled: Bool = false
-    var preferredInputDeviceUID: String = ""
-    var showMicMenuBarIcon: Bool = false
-    var perAppMixerEnabled: Bool = false
-    var appProfiles: [String: AudioAppProfile] = [:]
-}
-
 @MainActor
 @Observable
 public final class AudioControlState {
@@ -96,7 +53,13 @@ public final class AudioControlState {
     public var masterMuted: Bool = false
     public var isMicMuted: Bool = false
     public var activeApps: [ActiveAudioApp] = []
+    /// Per-app audio cannot hear apps: a tap failed with the permission status, or taps
+    /// stayed silent while their apps played and no tap has ever heard anything (A3).
     public var audioCaptureBlocked = false
+    /// A tap has heard sound since the module started, so capture is allowed.
+    public var audioCaptureConfirmed = false
+    /// Why an app's per-app settings are not applied right now, by app key.
+    public var tapIssues: [String: String] = [:]
     public var bluetoothMicLockEnabled: Bool = false
     public var preferredInputDeviceUID: String = ""
     public var showMicMenuBarIcon: Bool = false
@@ -111,787 +74,6 @@ public final class AudioControlState {
     }
 }
 
-private enum CoreAudioHAL {
-    static let rigAggregatePrefix = "ai.minocorp.rig.tap."
-
-    static func listDevices() -> [AudioDeviceInfo] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size
-        ) == noErr, size > 0 else {
-            return []
-        }
-
-        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
-        var ids = Array(repeating: AudioDeviceID(0), count: count)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &ids
-        ) == noErr else {
-            return []
-        }
-
-        var devices: [AudioDeviceInfo] = []
-        devices.reserveCapacity(ids.count)
-        for deviceID in ids {
-            guard let uid = deviceUID(deviceID), !uid.hasPrefix(rigAggregatePrefix) else { continue }
-            let name = deviceName(deviceID) ?? "Audio Device"
-            let hasInput = channelCount(deviceID: deviceID, scope: kAudioDevicePropertyScopeInput) > 0
-            let hasOutput = channelCount(deviceID: deviceID, scope: kAudioDevicePropertyScopeOutput) > 0
-            guard hasInput || hasOutput else { continue }
-            let transport = transportType(deviceID)
-            devices.append(AudioDeviceInfo(
-                id: deviceID,
-                uid: uid,
-                name: name,
-                hasInput: hasInput,
-                hasOutput: hasOutput,
-                transportType: transport
-            ))
-        }
-        return devices.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    static func defaultDevice(isInput: Bool) -> AudioDeviceID {
-        var address = AudioObjectPropertyAddress(
-            mSelector: isInput ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var deviceID = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &deviceID
-        ) == noErr else {
-            return 0
-        }
-        return deviceID
-    }
-
-    @discardableResult
-    static func setDefaultDevice(_ deviceID: AudioDeviceID, isInput: Bool) -> Bool {
-        var mutableID = deviceID
-        var address = AudioObjectPropertyAddress(
-            mSelector: isInput ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let status = AudioObjectSetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            UInt32(MemoryLayout<AudioDeviceID>.size),
-            &mutableID
-        )
-        return status == noErr
-    }
-
-    static func deviceUID(_ deviceID: AudioDeviceID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        return copyCFStringProperty(objectID: deviceID, address: &address)
-    }
-
-    static func deviceName(_ deviceID: AudioDeviceID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        return copyCFStringProperty(objectID: deviceID, address: &address)
-    }
-
-    static func transportType(_ deviceID: AudioDeviceID) -> UInt32 {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyTransportType,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr else {
-            return 0
-        }
-        return value
-    }
-
-    static func nominalSampleRate(_ deviceID: AudioDeviceID) -> Double {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyNominalSampleRate,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var rate: Float64 = 48_000
-        var size = UInt32(MemoryLayout<Float64>.size)
-        if AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate) == noErr, rate > 8_000 {
-            return rate
-        }
-        return 48_000
-    }
-
-    static func channelCount(deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> Int {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &size) == noErr, size > 0 else {
-            return 0
-        }
-        let rawBuffer = UnsafeMutableRawPointer.allocate(
-            byteCount: Int(size),
-            alignment: MemoryLayout<AudioBufferList>.alignment
-        )
-        defer { rawBuffer.deallocate() }
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, rawBuffer) == noErr else {
-            return 0
-        }
-        let listPtr = rawBuffer.assumingMemoryBound(to: AudioBufferList.self)
-        let buffers = UnsafeMutableAudioBufferListPointer(listPtr)
-        return buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
-    }
-
-    static func getVolume(deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> Float? {
-        var virtualAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        if AudioObjectHasProperty(deviceID, &virtualAddr) {
-            var vol: Float32 = 0
-            var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioObjectGetPropertyData(deviceID, &virtualAddr, 0, nil, &size, &vol) == noErr {
-                return vol
-            }
-        }
-        for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
-            var addr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyVolumeScalar,
-                mScope: scope,
-                mElement: element
-            )
-            guard AudioObjectHasProperty(deviceID, &addr) else { continue }
-            var vol: Float32 = 0
-            var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &vol) == noErr {
-                return vol
-            }
-        }
-        return nil
-    }
-
-    @discardableResult
-    static func setVolume(deviceID: AudioDeviceID, scope: AudioObjectPropertyScope, value: Float) -> Bool {
-        let clamped = max(0.0, min(1.0, value))
-        var virtualAddr = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var settable: DarwinBoolean = false
-        if AudioObjectHasProperty(deviceID, &virtualAddr),
-           AudioObjectIsPropertySettable(deviceID, &virtualAddr, &settable) == noErr,
-           settable.boolValue {
-            var vol = Float32(clamped)
-            if AudioObjectSetPropertyData(deviceID, &virtualAddr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol) == noErr {
-                return true
-            }
-        }
-
-        var wroteAny = false
-        for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
-            var addr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyVolumeScalar,
-                mScope: scope,
-                mElement: element
-            )
-            var elemSettable: DarwinBoolean = false
-            guard AudioObjectHasProperty(deviceID, &addr),
-                  AudioObjectIsPropertySettable(deviceID, &addr, &elemSettable) == noErr,
-                  elemSettable.boolValue else { continue }
-            var vol = Float32(clamped)
-            if AudioObjectSetPropertyData(deviceID, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &vol) == noErr {
-                wroteAny = true
-            }
-        }
-        return wroteAny
-    }
-
-    static func getMute(deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> Bool? {
-        for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
-            var addr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyMute,
-                mScope: scope,
-                mElement: element
-            )
-            guard AudioObjectHasProperty(deviceID, &addr) else { continue }
-            var muted: UInt32 = 0
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            if AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &muted) == noErr {
-                return muted != 0
-            }
-        }
-        return nil
-    }
-
-    @discardableResult
-    static func setMute(deviceID: AudioDeviceID, scope: AudioObjectPropertyScope, muted: Bool) -> Bool {
-        var wroteAny = false
-        for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
-            var addr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyMute,
-                mScope: scope,
-                mElement: element
-            )
-            var settable: DarwinBoolean = false
-            guard AudioObjectHasProperty(deviceID, &addr),
-                  AudioObjectIsPropertySettable(deviceID, &addr, &settable) == noErr,
-                  settable.boolValue else { continue }
-            var value: UInt32 = muted ? 1 : 0
-            if AudioObjectSetPropertyData(deviceID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr {
-                wroteAny = true
-            }
-        }
-        return wroteAny
-    }
-
-    struct RawAudioProcess: Sendable {
-        let objectID: AudioObjectID
-        let pid: pid_t
-        let bundleID: String?
-        let isRunningOutput: Bool
-    }
-
-    static func listAudioProcesses() -> [RawAudioProcess] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyProcessObjectList,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size
-        ) == noErr, size > 0 else {
-            return []
-        }
-
-        let count = Int(size) / MemoryLayout<AudioObjectID>.size
-        var objectIDs = Array(repeating: AudioObjectID(0), count: count)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &objectIDs
-        ) == noErr else {
-            return []
-        }
-
-        let selfPID = ProcessInfo.processInfo.processIdentifier
-        var result: [RawAudioProcess] = []
-        result.reserveCapacity(objectIDs.count)
-
-        for objID in objectIDs {
-            var pidAddr = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyPID,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            var pid: pid_t = 0
-            var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            guard AudioObjectGetPropertyData(objID, &pidAddr, 0, nil, &pidSize, &pid) == noErr,
-                  pid > 0, pid != selfPID else {
-                continue
-            }
-
-            var outAddr = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyIsRunningOutput,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            var runningOut: UInt32 = 0
-            var outSize = UInt32(MemoryLayout<UInt32>.size)
-            _ = AudioObjectGetPropertyData(objID, &outAddr, 0, nil, &outSize, &runningOut)
-
-            var bidAddr = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyBundleID,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            let bundleID = copyCFStringProperty(objectID: objID, address: &bidAddr)
-
-            result.append(RawAudioProcess(
-                objectID: objID,
-                pid: pid,
-                bundleID: bundleID,
-                isRunningOutput: runningOut != 0
-            ))
-        }
-        return result
-    }
-
-    static func tapUID(_ tapID: AudioObjectID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        return copyCFStringProperty(objectID: tapID, address: &address)
-    }
-
-    static func tapFormat(_ tapID: AudioObjectID) -> AudioStreamBasicDescription? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyFormat,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var asbd = AudioStreamBasicDescription()
-        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        guard AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &asbd) == noErr else {
-            return nil
-        }
-        return asbd
-    }
-
-    private static func copyCFStringProperty(objectID: AudioObjectID, address: inout AudioObjectPropertyAddress) -> String? {
-        var cfStr: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        let status = withUnsafeMutablePointer(to: &cfStr) { ptr in
-            AudioObjectGetPropertyData(objectID, &address, 0, nil, &size, ptr)
-        }
-        guard status == noErr, let unwrapped = cfStr?.takeRetainedValue() else {
-            return nil
-        }
-        let s = unwrapped as String
-        return s.isEmpty ? nil : s
-    }
-}
-
-private struct BiquadCoefficients {
-    var b0: Float = 1
-    var b1: Float = 0
-    var b2: Float = 0
-    var a1: Float = 0
-    var a2: Float = 0
-    var isBypass: Bool = true
-
-    static let identity = BiquadCoefficients()
-
-    static func lowShelf(sampleRate: Double, freq: Double, gainDB: Double, q: Double = 0.7071) -> BiquadCoefficients {
-        guard abs(gainDB) >= 0.05, sampleRate > 1000 else { return .identity }
-        let a = pow(10.0, gainDB / 40.0)
-        let w0 = 2.0 * Double.pi * freq / sampleRate
-        let cosW = cos(w0)
-        let sinW = sin(w0)
-        let alpha = sinW / (2.0 * q)
-        let twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
-
-        let b0 = a * ((a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha)
-        let b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW)
-        let b2 = a * ((a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha)
-        let a0 = (a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha
-        let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW)
-        let a2 = (a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha
-
-        return BiquadCoefficients(
-            b0: Float(b0 / a0),
-            b1: Float(b1 / a0),
-            b2: Float(b2 / a0),
-            a1: Float(a1 / a0),
-            a2: Float(a2 / a0),
-            isBypass: false
-        )
-    }
-
-    static func peaking(sampleRate: Double, freq: Double, gainDB: Double, q: Double = 1.0) -> BiquadCoefficients {
-        guard abs(gainDB) >= 0.05, sampleRate > 1000 else { return .identity }
-        let a = pow(10.0, gainDB / 40.0)
-        let w0 = 2.0 * Double.pi * freq / sampleRate
-        let cosW = cos(w0)
-        let sinW = sin(w0)
-        let alpha = sinW / (2.0 * q)
-
-        let b0 = 1.0 + alpha * a
-        let b1 = -2.0 * cosW
-        let b2 = 1.0 - alpha * a
-        let a0 = 1.0 + alpha / a
-        let a1 = -2.0 * cosW
-        let a2 = 1.0 - alpha / a
-
-        return BiquadCoefficients(
-            b0: Float(b0 / a0),
-            b1: Float(b1 / a0),
-            b2: Float(b2 / a0),
-            a1: Float(a1 / a0),
-            a2: Float(a2 / a0),
-            isBypass: false
-        )
-    }
-
-    static func highShelf(sampleRate: Double, freq: Double, gainDB: Double, q: Double = 0.7071) -> BiquadCoefficients {
-        guard abs(gainDB) >= 0.05, sampleRate > 1000 else { return .identity }
-        let a = pow(10.0, gainDB / 40.0)
-        let w0 = 2.0 * Double.pi * freq / sampleRate
-        let cosW = cos(w0)
-        let sinW = sin(w0)
-        let alpha = sinW / (2.0 * q)
-        let twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
-
-        let b0 = a * ((a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha)
-        let b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW)
-        let b2 = a * ((a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha)
-        let a0 = (a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha
-        let a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW)
-        let a2 = (a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha
-
-        return BiquadCoefficients(
-            b0: Float(b0 / a0),
-            b1: Float(b1 / a0),
-            b2: Float(b2 / a0),
-            a1: Float(a1 / a0),
-            a2: Float(a2 / a0),
-            isBypass: false
-        )
-    }
-}
-
-private struct BiquadChannelState {
-    var z1: Float = 0
-    var z2: Float = 0
-
-    @inline(__always)
-    mutating func process(_ x: Float, coeff: BiquadCoefficients) -> Float {
-        if coeff.isBypass { return x }
-        let y = coeff.b0 * x + z1
-        z1 = coeff.b1 * x - coeff.a1 * y + z2
-        z2 = coeff.b2 * x - coeff.a2 * y
-        return y
-    }
-}
-
-private final class LockFreeAppDSP: @unchecked Sendable {
-    private static let maxChannels = 8
-
-    private let gainBits = Atomic<UInt32>(Float(1.0).bitPattern)
-    private let bassDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
-    private let midDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
-    private let trebleDBBits = Atomic<UInt32>(Float(0.0).bitPattern)
-    private let eqEpoch = Atomic<UInt64>(1)
-
-    private let renderCallbacks = Atomic<UInt64>(0)
-    private let nonSilentCallbacks = Atomic<UInt64>(0)
-
-    private let sampleRate: Double
-    private var appliedEpoch: UInt64 = 0
-    private var lowCoeff = BiquadCoefficients.identity
-    private var midCoeff = BiquadCoefficients.identity
-    private var highCoeff = BiquadCoefficients.identity
-    private let lowStates: UnsafeMutablePointer<BiquadChannelState>
-    private let midStates: UnsafeMutablePointer<BiquadChannelState>
-    private let highStates: UnsafeMutablePointer<BiquadChannelState>
-
-    init(sampleRate: Double, profile: AudioAppProfile) {
-        self.sampleRate = sampleRate > 8_000 ? sampleRate : 48_000
-        self.lowStates = .allocate(capacity: Self.maxChannels)
-        self.midStates = .allocate(capacity: Self.maxChannels)
-        self.highStates = .allocate(capacity: Self.maxChannels)
-        self.lowStates.initialize(repeating: BiquadChannelState(), count: Self.maxChannels)
-        self.midStates.initialize(repeating: BiquadChannelState(), count: Self.maxChannels)
-        self.highStates.initialize(repeating: BiquadChannelState(), count: Self.maxChannels)
-        update(profile: profile)
-    }
-
-    deinit {
-        lowStates.deinitialize(count: Self.maxChannels)
-        lowStates.deallocate()
-        midStates.deinitialize(count: Self.maxChannels)
-        midStates.deallocate()
-        highStates.deinitialize(count: Self.maxChannels)
-        highStates.deallocate()
-    }
-
-    func update(profile: AudioAppProfile) {
-        let effectiveGain: Float = profile.isMuted ? 0.0 : Float(max(0.0, min(2.0, profile.volume)))
-        gainBits.store(effectiveGain.bitPattern, ordering: .relaxed)
-        bassDBBits.store(Float(max(-12.0, min(12.0, profile.bassDB))).bitPattern, ordering: .relaxed)
-        midDBBits.store(Float(max(-12.0, min(12.0, profile.midDB))).bitPattern, ordering: .relaxed)
-        trebleDBBits.store(Float(max(-12.0, min(12.0, profile.trebleDB))).bitPattern, ordering: .relaxed)
-        eqEpoch.wrappingAdd(1, ordering: .releasing)
-    }
-
-    func telemetry() -> (callbacks: UInt64, nonSilent: UInt64) {
-        (
-            renderCallbacks.load(ordering: .relaxed),
-            nonSilentCallbacks.load(ordering: .relaxed)
-        )
-    }
-
-    @inline(__always)
-    func render(
-        inInputData: UnsafePointer<AudioBufferList>,
-        outOutputData: UnsafeMutablePointer<AudioBufferList>
-    ) {
-        let epoch = eqEpoch.load(ordering: .acquiring)
-        if epoch != appliedEpoch {
-            appliedEpoch = epoch
-            let bass = Double(Float(bitPattern: bassDBBits.load(ordering: .relaxed)))
-            let mid = Double(Float(bitPattern: midDBBits.load(ordering: .relaxed)))
-            let treble = Double(Float(bitPattern: trebleDBBits.load(ordering: .relaxed)))
-            lowCoeff = BiquadCoefficients.lowShelf(sampleRate: sampleRate, freq: 120.0, gainDB: bass)
-            midCoeff = BiquadCoefficients.peaking(sampleRate: sampleRate, freq: 1000.0, gainDB: mid)
-            highCoeff = BiquadCoefficients.highShelf(sampleRate: sampleRate, freq: 8000.0, gainDB: treble)
-        }
-
-        let gain = Float(bitPattern: gainBits.load(ordering: .relaxed))
-        let eqActive = !lowCoeff.isBypass || !midCoeff.isBypass || !highCoeff.isBypass
-        let inputBuffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
-        let outputBuffers = UnsafeMutableAudioBufferListPointer(outOutputData)
-
-        let bufCount = min(inputBuffers.count, outputBuffers.count)
-        var sawNonZeroInput = false
-
-        for bIdx in 0..<bufCount {
-            let inBuf = inputBuffers[bIdx]
-            let outBuf = outputBuffers[bIdx]
-            guard let inPtr = inBuf.mData?.assumingMemoryBound(to: Float.self),
-                  let outPtr = outBuf.mData?.assumingMemoryBound(to: Float.self) else {
-                continue
-            }
-
-            let inSamples = Int(inBuf.mDataByteSize) / MemoryLayout<Float>.size
-            let outSamples = Int(outBuf.mDataByteSize) / MemoryLayout<Float>.size
-            let sampleCount = min(inSamples, outSamples)
-            let channels = max(1, Int(inBuf.mNumberChannels))
-
-            if channels == 1 {
-                let ch = min(bIdx, Self.maxChannels - 1)
-                for i in 0..<sampleCount {
-                    let raw = inPtr[i]
-                    if abs(raw) > 1e-6 { sawNonZeroInput = true }
-                    var s = raw
-                    if eqActive {
-                        s = lowStates[ch].process(s, coeff: lowCoeff)
-                        s = midStates[ch].process(s, coeff: midCoeff)
-                        s = highStates[ch].process(s, coeff: highCoeff)
-                    }
-                    s *= gain
-                    if s > 0.98 || s < -0.98 {
-                        s = tanhf(s)
-                    }
-                    outPtr[i] = s
-                }
-            } else {
-                let frames = sampleCount / channels
-                for f in 0..<frames {
-                    let base = f * channels
-                    for c in 0..<channels {
-                        let idx = base + c
-                        let raw = inPtr[idx]
-                        if abs(raw) > 1e-6 { sawNonZeroInput = true }
-                        var s = raw
-                        if eqActive {
-                            let ch = min(c, Self.maxChannels - 1)
-                            s = lowStates[ch].process(s, coeff: lowCoeff)
-                            s = midStates[ch].process(s, coeff: midCoeff)
-                            s = highStates[ch].process(s, coeff: highCoeff)
-                        }
-                        s *= gain
-                        if s > 0.98 || s < -0.98 {
-                            s = tanhf(s)
-                        }
-                        outPtr[idx] = s
-                    }
-                }
-            }
-        }
-
-        renderCallbacks.wrappingAdd(1, ordering: .relaxed)
-        if sawNonZeroInput {
-            nonSilentCallbacks.wrappingAdd(1, ordering: .relaxed)
-        }
-    }
-}
-
-private enum ProcessTapError: LocalizedError {
-    case tapCreationFailed(OSStatus)
-    case tapUIDUnavailable
-    case aggregateCreationFailed(OSStatus)
-    case ioProcCreationFailed(OSStatus)
-    case deviceStartFailed(OSStatus)
-
-    var errorDescription: String? {
-        switch self {
-        case .tapCreationFailed(let s):
-            return "Could not create process audio tap (OSStatus \(s)). Grant System Audio Recording permission."
-        case .tapUIDUnavailable:
-            return "Audio tap UID could not be queried."
-        case .aggregateCreationFailed(let s):
-            return "Could not create private aggregate device (OSStatus \(s))."
-        case .ioProcCreationFailed(let s):
-            return "Could not attach CoreAudio IOProc (OSStatus \(s))."
-        case .deviceStartFailed(let s):
-            return "Could not start aggregate audio device (OSStatus \(s))."
-        }
-    }
-}
-
-private final class ProcessAudioTapSession {
-    let appKey: String
-    let pid: pid_t
-    let processObjectID: AudioObjectID
-    let targetOutputUID: String
-    let dsp: LockFreeAppDSP
-
-    private var tapID: AudioObjectID = kAudioObjectUnknown
-    private var aggregateDeviceID: AudioDeviceID = kAudioObjectUnknown
-    private var ioProcID: AudioDeviceIOProcID?
-    private var isStarted = false
-
-    init(
-        appKey: String,
-        pid: pid_t,
-        processObjectID: AudioObjectID,
-        targetOutputUID: String,
-        profile: AudioAppProfile
-    ) throws {
-        self.appKey = appKey
-        self.pid = pid
-        self.processObjectID = processObjectID
-        self.targetOutputUID = targetOutputUID
-
-        let tapDescription = CATapDescription(stereoMixdownOfProcesses: [processObjectID])
-        tapDescription.name = "Rig Tap (\(pid))"
-        tapDescription.isPrivate = true
-        tapDescription.muteBehavior = .mutedWhenTapped
-
-        var createdTapID = AudioObjectID(kAudioObjectUnknown)
-        let tapStatus = AudioHardwareCreateProcessTap(tapDescription, &createdTapID)
-        guard tapStatus == noErr, createdTapID != kAudioObjectUnknown else {
-            throw ProcessTapError.tapCreationFailed(tapStatus)
-        }
-        self.tapID = createdTapID
-
-        guard let tapUID = CoreAudioHAL.tapUID(createdTapID) else {
-            AudioHardwareDestroyProcessTap(createdTapID)
-            self.tapID = kAudioObjectUnknown
-            throw ProcessTapError.tapUIDUnavailable
-        }
-
-        let aggregateUID = "\(CoreAudioHAL.rigAggregatePrefix)\(UUID().uuidString)"
-        let description: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Rig Per-App Audio (\(pid))",
-            kAudioAggregateDeviceUIDKey: aggregateUID,
-            kAudioAggregateDeviceMainSubDeviceKey: targetOutputUID,
-            kAudioAggregateDeviceClockDeviceKey: targetOutputUID,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [
-                [kAudioSubDeviceUIDKey: targetOutputUID]
-            ],
-            kAudioAggregateDeviceTapListKey: [
-                [
-                    kAudioSubTapUIDKey: tapUID,
-                    kAudioSubTapDriftCompensationKey: true
-                ]
-            ]
-        ]
-
-        var createdAggID = AudioDeviceID(kAudioObjectUnknown)
-        let aggStatus = AudioHardwareCreateAggregateDevice(description as CFDictionary, &createdAggID)
-        guard aggStatus == noErr, createdAggID != kAudioObjectUnknown else {
-            AudioHardwareDestroyProcessTap(createdTapID)
-            self.tapID = kAudioObjectUnknown
-            throw ProcessTapError.aggregateCreationFailed(aggStatus)
-        }
-        self.aggregateDeviceID = createdAggID
-
-        let rate = CoreAudioHAL.tapFormat(createdTapID)?.mSampleRate ?? CoreAudioHAL.nominalSampleRate(createdAggID)
-        let dspEngine = LockFreeAppDSP(sampleRate: rate, profile: profile)
-        self.dsp = dspEngine
-
-        var createdIOProc: AudioDeviceIOProcID?
-        let ioStatus = AudioDeviceCreateIOProcIDWithBlock(&createdIOProc, createdAggID, nil) { _, inInputData, _, outOutputData, _ in
-            dspEngine.render(inInputData: inInputData, outOutputData: outOutputData)
-        }
-        guard ioStatus == noErr, let createdIOProc else {
-            AudioHardwareDestroyAggregateDevice(createdAggID)
-            AudioHardwareDestroyProcessTap(createdTapID)
-            self.aggregateDeviceID = kAudioObjectUnknown
-            self.tapID = kAudioObjectUnknown
-            throw ProcessTapError.ioProcCreationFailed(ioStatus)
-        }
-        self.ioProcID = createdIOProc
-
-        let startStatus = AudioDeviceStart(createdAggID, createdIOProc)
-        guard startStatus == noErr else {
-            AudioDeviceDestroyIOProcID(createdAggID, createdIOProc)
-            AudioHardwareDestroyAggregateDevice(createdAggID)
-            AudioHardwareDestroyProcessTap(createdTapID)
-            self.ioProcID = nil
-            self.aggregateDeviceID = kAudioObjectUnknown
-            self.tapID = kAudioObjectUnknown
-            throw ProcessTapError.deviceStartFailed(startStatus)
-        }
-        self.isStarted = true
-    }
-
-    func update(profile: AudioAppProfile) {
-        dsp.update(profile: profile)
-    }
-
-    func stop() {
-        if isStarted, aggregateDeviceID != kAudioObjectUnknown, let ioProcID {
-            _ = AudioDeviceStop(aggregateDeviceID, ioProcID)
-            isStarted = false
-        }
-        if aggregateDeviceID != kAudioObjectUnknown, let ioProcID {
-            _ = AudioDeviceDestroyIOProcID(aggregateDeviceID, ioProcID)
-            self.ioProcID = nil
-        }
-        if aggregateDeviceID != kAudioObjectUnknown {
-            _ = AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
-            aggregateDeviceID = kAudioObjectUnknown
-        }
-        if tapID != kAudioObjectUnknown {
-            _ = AudioHardwareDestroyProcessTap(tapID)
-            tapID = kAudioObjectUnknown
-        }
-    }
-
-    deinit {
-        stop()
-    }
-}
-
 @MainActor
 private final class AudioStatusBarTarget: NSObject {
     let onClick: @MainActor () -> Void
@@ -901,6 +83,48 @@ private final class AudioStatusBarTarget: NSObject {
     @objc func handleClick(_ sender: Any?) {
         onClick()
     }
+}
+
+/// Everything that belongs to one start of the module. A new start gets a new session, so
+/// a late callback of an old generation finds `module.session !== session` and does
+/// nothing, and the old generation's taps are torn down on its own work queue.
+@MainActor
+private final class AudioSession {
+    struct VolumeRequest: Sendable {
+        let device: AudioDeviceID
+        let volume: Float
+    }
+
+    struct MuteRequest: Sendable {
+        let device: AudioDeviceID
+        let muted: Bool
+    }
+
+    let rt: ModuleRuntime
+    let engine = AudioTapEngine()
+    let listeners: AudioHardwareListeners
+    let mic = MicMuteController()
+    let outputVolume = LatestValue<VolumeRequest>()
+    let outputMute = LatestValue<MuteRequest>()
+
+    var tapHandles: [String: TapHandle] = [:]
+    /// The profile each running tap's DSP was last given.
+    var appliedProfiles: [String: AudioAppProfile] = [:]
+    var backoff = TapBackoff()
+    var captureHasWorked = false
+    var reconcileRunning = false
+    var reconcileAgain = false
+    var hardwareRefreshScheduled = false
+    var lockHUDPending = false
+    var saveHandle: RuntimeHandle?
+    var lastBluetoothToast: Date = .distantPast
+
+    init(rt: ModuleRuntime) {
+        self.rt = rt
+        self.listeners = AudioHardwareListeners(moduleID: rt.id)
+    }
+
+    var isOpen: Bool { rt.isOpen }
 }
 
 @MainActor
@@ -932,138 +156,190 @@ public final class AudioControlModule: UtilityModule {
 
     public let state = AudioControlState()
 
-    private weak var moduleContext: ModuleContext?
+    private var session: AudioSession?
     private var config = AudioControlConfig()
-
-    private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
-
-    private var savedInputVolumeByDevice: [AudioDeviceID: Float] = [:]
-
-    private var lastBluetoothToastDate: Date = .distantPast
-
+    /// The config as last loaded or saved, to tell our own saves coming back through
+    /// `configDidChange` from changes made elsewhere (an import, a hand edit).
+    private var storedConfig: AudioControlConfig?
+    /// Settings changed while the module is not running are applied to the stored config.
+    private var settingsStore: ModuleConfigStore?
     private var micStatusItem: NSStatusItem?
     private var micStatusTarget: AudioStatusBarTarget?
-
-    private var tapSessions: [String: ProcessAudioTapSession] = [:]
-    private var silenceCheckTasks: [String: Task<Void, Never>] = [:]
-    private var processRefreshTimer: Timer?
     private var appIconCache: [String: NSImage] = [:]
 
     public init() {}
 
-    public func start(_ rt: ModuleRuntime) async throws {
-        let context = rt.context
-        moduleContext = context
-        loadConfig(from: context.configStore)
+    // MARK: Lifecycle
 
-        context.hotkeyRegistry.bindCarbonAction(id: "audioControl.toggleMicMute") { [weak self] in
-            self?.toggleGlobalMicMute()
+    public func start(_ rt: ModuleRuntime) async throws {
+        let session = AudioSession(rt: rt)
+        self.session = session
+        // Capture evidence belongs to one run; it is gathered again.
+        state.audioCaptureBlocked = false
+        state.audioCaptureConfirmed = false
+        state.tapIssues.removeAll()
+        rt.onClose { [weak self, weak session] in
+            // Process taps, HAL listeners and the status item have no runtime API.
+            guard let self, let session else { return }
+            self.close(session)
         }
 
-        installHardwareListeners()
-        refreshDevicesAndLevels()
-        enforceBluetoothMicLockIfNeeded(showHUD: false)
+        adopt(rt.config.load(AudioControlConfig.self))
+        rt.hotkeys.bind("audioControl.toggleMicMute") { [weak self] in
+            self?.toggleGlobalMicMute()
+        }
         syncMicMenuBarItem()
+        installHardwareListeners(session)
+        requestHardwareRefresh(after: .zero)
         refreshActiveAudioApps()
-
-        processRefreshTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshActiveAudioApps()
-            }
+        rt.every(.seconds(3), "refreshAudioApps") { [weak self] in
+            self?.refreshActiveAudioApps()
         }
     }
 
     public func willStop(_ rt: ModuleRuntime) async {
-        processRefreshTimer?.invalidate()
-        processRefreshTimer = nil
-
-        for task in silenceCheckTasks.values {
-            task.cancel()
+        guard let session, session.rt === rt else { return }
+        flushPendingSave(session)
+        let engine = session.engine
+        let listeners = session.listeners
+        // Remove the taps (and so unmute their apps) before reporting stopped. If this
+        // times out, close() queues the same teardown behind it.
+        _ = try? await rt.blocking("stopTaps", timeout: .seconds(4)) {
+            listeners.removeAll()
+            engine.stopAll()
         }
-        silenceCheckTasks.removeAll()
-
-        for session in tapSessions.values {
-            session.stop()
-        }
-        tapSessions.removeAll()
-
-        removeHardwareListeners()
-        removeMicMenuBarItem()
-        moduleContext?.hotkeyRegistry.unbindCarbonAction(id: "audioControl.toggleMicMute")
+        session.tapHandles.removeAll()
     }
 
     public func configDidChange(_ rt: ModuleRuntime) async {
-        let context = rt.context
-        loadConfig(from: context.configStore)
+        guard let session, session.rt === rt else { return }
+        let stored = rt.config.load(AudioControlConfig.self)
+        // Our own save coming back: nothing changed.
+        guard stored != storedConfig else { return }
+        session.saveHandle?.cancel()
+        session.saveHandle = nil
+        adopt(stored)
         syncMicMenuBarItem()
-        enforceBluetoothMicLockIfNeeded(showHUD: false)
-        reconcilePerAppTaps()
+        enforceMicLock(showHUD: false)
+        reconcileTaps()
     }
 
-    private func loadConfig(from store: ConfigStore) {
-        config = store.decodeModuleConfig(AudioControlConfig.self, moduleID: id, default: AudioControlConfig())
-        state.bluetoothMicLockEnabled = config.bluetoothMicLockEnabled
-        state.preferredInputDeviceUID = config.preferredInputDeviceUID
-        state.showMicMenuBarIcon = config.showMicMenuBarIcon
-        state.perAppMixerEnabled = config.perAppMixerEnabled
+    private func close(_ session: AudioSession) {
+        let engine = session.engine
+        let listeners = session.listeners
+        // The work queue is serial, so this runs after any tap pass still in flight.
+        session.rt.workQueue.async {
+            listeners.removeAll()
+            engine.stopAll()
+        }
+        session.tapHandles.removeAll()
+        session.appliedProfiles.removeAll()
+        guard self.session === session else { return }
+        self.session = nil
+        removeMicMenuBarItem()
+        state.tapIssues.removeAll()
     }
 
-    private func persistConfig() {
-        config.bluetoothMicLockEnabled = state.bluetoothMicLockEnabled
-        config.preferredInputDeviceUID = state.preferredInputDeviceUID
-        config.showMicMenuBarIcon = state.showMicMenuBarIcon
-        config.perAppMixerEnabled = state.perAppMixerEnabled
-        moduleContext?.configStore.encodeModuleConfig(config, moduleID: id)
+    // MARK: Config
+
+    private func adopt(_ loaded: AudioControlConfig) {
+        config = loaded
+        storedConfig = loaded
+        syncStateFromConfig()
     }
 
-    private func installHardwareListeners() {
-        removeHardwareListeners()
-        let systemObj = AudioObjectID(kAudioObjectSystemObject)
-        let selectors: [AudioObjectPropertySelector] = [
-            kAudioHardwarePropertyDevices,
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioHardwarePropertyDefaultInputDevice,
-            kAudioHardwarePropertyProcessObjectList
-        ]
+    private func syncStateFromConfig() {
+        if state.bluetoothMicLockEnabled != config.bluetoothMicLockEnabled {
+            state.bluetoothMicLockEnabled = config.bluetoothMicLockEnabled
+        }
+        if state.preferredInputDeviceUID != config.preferredInputDeviceUID {
+            state.preferredInputDeviceUID = config.preferredInputDeviceUID
+        }
+        if state.showMicMenuBarIcon != config.showMicMenuBarIcon {
+            state.showMicMenuBarIcon = config.showMicMenuBarIcon
+        }
+        if state.perAppMixerEnabled != config.perAppMixerEnabled {
+            state.perAppMixerEnabled = config.perAppMixerEnabled
+        }
+        for index in state.activeApps.indices {
+            let profile = config.profile(for: state.activeApps[index].id)
+            if state.activeApps[index].profile != profile {
+                state.activeApps[index].profile = profile
+            }
+        }
+    }
 
-        for selector in selectors {
-            var address = AudioObjectPropertyAddress(
-                mSelector: selector,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor [weak self] in
-                    self?.handleHardwarePropertyChanged(selector: selector)
+    /// Applies a settings change. While running it is saved through the runtime, debounced
+    /// for sliders so a drag does not write the config on every tick (A8). While stopped it
+    /// is applied on top of what is stored, so stale in-memory values are never written.
+    private func updateConfig(debounced: Bool = false, _ change: (inout AudioControlConfig) -> Void) {
+        guard let session, session.isOpen else {
+            guard let settingsStore else { return }
+            var stored = settingsStore.load(AudioControlConfig.self)
+            change(&stored)
+            let clean = stored.sanitized()
+            settingsStore.save(clean)
+            adopt(clean)
+            return
+        }
+        change(&config)
+        syncStateFromConfig()
+        session.saveHandle?.cancel()
+        session.saveHandle = nil
+        guard debounced else {
+            saveConfig(session)
+            return
+        }
+        session.saveHandle = session.rt.after(.milliseconds(400), "saveConfig") { [weak self, weak session] in
+            guard let self, let session, self.session === session else { return }
+            session.saveHandle = nil
+            self.saveConfig(session)
+        }
+    }
+
+    private func saveConfig(_ session: AudioSession) {
+        let clean = config.sanitized()
+        config = clean
+        storedConfig = clean
+        session.rt.config.save(clean)
+    }
+
+    private func flushPendingSave(_ session: AudioSession) {
+        guard let handle = session.saveHandle else { return }
+        handle.cancel()
+        session.saveHandle = nil
+        saveConfig(session)
+    }
+
+    // MARK: Devices and levels
+
+    private func installHardwareListeners(_ session: AudioSession) {
+        let listeners = session.listeners
+        let moduleID = session.rt.id
+        let onChange: @Sendable (AudioObjectPropertySelector) -> Void = { [weak self, weak session] selector in
+            Task { @MainActor in
+                guard let self, let session, self.session === session, session.isOpen else { return }
+                ActivityTracker.main.run(moduleID: moduleID, label: "halEvent") {
+                    self.hardwarePropertyChanged(selector)
                 }
             }
-            if AudioObjectAddPropertyListenerBlock(systemObj, &address, DispatchQueue.main, block) == noErr {
-                listeners.append((systemObj, address, block))
+        }
+        session.rt.task("installListeners") {
+            let count = try? await session.rt.blocking("installListeners", timeout: .seconds(3)) {
+                listeners.install(onChange)
+            }
+            if let count, count < AudioHardwareListeners.selectors.count {
+                session.rt.log.error("installed \(count) of \(AudioHardwareListeners.selectors.count) audio hardware listeners")
             }
         }
     }
 
-    private func removeHardwareListeners() {
-        for (objID, addr, block) in listeners {
-            var mutableAddr = addr
-            _ = AudioObjectRemovePropertyListenerBlock(objID, &mutableAddr, DispatchQueue.main, block)
-        }
-        listeners.removeAll()
-    }
-
-    private func handleHardwarePropertyChanged(selector: AudioObjectPropertySelector) {
+    private func hardwarePropertyChanged(_ selector: AudioObjectPropertySelector) {
         switch selector {
         case kAudioHardwarePropertyDefaultInputDevice:
-            refreshDevicesAndLevels()
-            enforceBluetoothMicLockIfNeeded(showHUD: true)
-            updateMicMenuBarIcon()
-        case kAudioHardwarePropertyDefaultOutputDevice:
-            refreshDevicesAndLevels()
-            reconcilePerAppTaps()
-        case kAudioHardwarePropertyDevices:
-            refreshDevicesAndLevels()
-            enforceBluetoothMicLockIfNeeded(showHUD: false)
-            reconcilePerAppTaps()
+            requestHardwareRefresh(lockHUD: true)
+        case kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices:
+            requestHardwareRefresh()
         case kAudioHardwarePropertyProcessObjectList:
             refreshActiveAudioApps()
         default:
@@ -1071,41 +347,82 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    public func refreshDevicesAndLevels() {
-        let all = CoreAudioHAL.listDevices()
-        state.outputDevices = all.filter(\.hasOutput)
-        state.inputDevices = all.filter(\.hasInput)
-        state.defaultOutputDeviceID = CoreAudioHAL.defaultDevice(isInput: false)
-        state.defaultInputDeviceID = CoreAudioHAL.defaultDevice(isInput: true)
-
-        if state.defaultOutputDeviceID != 0 {
-            if let vol = CoreAudioHAL.getVolume(deviceID: state.defaultOutputDeviceID, scope: kAudioDevicePropertyScopeOutput) {
-                state.masterVolume = Double(vol)
-            }
-            if let muted = CoreAudioHAL.getMute(deviceID: state.defaultOutputDeviceID, scope: kAudioDevicePropertyScopeOutput) {
-                state.masterMuted = muted
-            }
+    /// Device notifications come in bursts (connecting a headset sends several), so one
+    /// read follows each burst instead of one per notification (A1).
+    private func requestHardwareRefresh(lockHUD: Bool = false, after delay: Duration = .milliseconds(150)) {
+        guard let session, session.isOpen else { return }
+        session.lockHUDPending = session.lockHUDPending || lockHUD
+        guard !session.hardwareRefreshScheduled else { return }
+        session.hardwareRefreshScheduled = true
+        session.rt.after(delay, "hardwareRefresh") { [weak self, weak session] in
+            guard let self, let session, self.session === session else { return }
+            session.hardwareRefreshScheduled = false
+            let showHUD = session.lockHUDPending
+            session.lockHUDPending = false
+            self.readHardware(session, lockHUD: showHUD)
         }
+    }
 
-        if state.defaultInputDeviceID != 0 {
-            if let muted = CoreAudioHAL.getMute(deviceID: state.defaultInputDeviceID, scope: kAudioDevicePropertyScopeInput) {
-                state.isMicMuted = muted
-            } else if let vol = CoreAudioHAL.getVolume(deviceID: state.defaultInputDeviceID, scope: kAudioDevicePropertyScopeInput) {
-                state.isMicMuted = vol <= 0.001
-            }
+    private func readHardware(_ session: AudioSession, lockHUD: Bool) {
+        session.rt.task("readHardware") { [weak self] in
+            guard let snapshot = try? await session.rt.blocking("readHardware", timeout: .seconds(3), coalesce: true, {
+                CoreAudioHAL.readSnapshot()
+            }) else { return }
+            guard let self, self.session === session, session.isOpen else { return }
+            self.apply(snapshot)
+            self.enforceMicLock(showHUD: lockHUD)
+            self.reconcileTaps()
+        }
+    }
+
+    private func apply(_ snapshot: AudioHardwareSnapshot) {
+        let outputs = snapshot.devices.filter(\.hasOutput)
+        let inputs = snapshot.devices.filter(\.hasInput)
+        if state.outputDevices != outputs { state.outputDevices = outputs }
+        if state.inputDevices != inputs { state.inputDevices = inputs }
+        if state.defaultOutputDeviceID != snapshot.defaultOutputID { state.defaultOutputDeviceID = snapshot.defaultOutputID }
+        if state.defaultInputDeviceID != snapshot.defaultInputID { state.defaultInputDeviceID = snapshot.defaultInputID }
+        if let volume = snapshot.outputVolume {
+            state.masterVolume = Double(volume).clamped(to: 0...1, nanDefault: state.masterVolume)
+        }
+        if let muted = snapshot.outputMuted {
+            state.masterMuted = muted
+        }
+        if let micMuted = snapshot.isMicMuted {
+            state.isMicMuted = micMuted
         }
         updateMicMenuBarIcon()
     }
 
+    /// For the settings view: reads devices, levels and apps again.
+    public func refreshDevicesAndLevels() {
+        requestHardwareRefresh(after: .zero)
+    }
+
+    /// While stopped, shows what is stored; while running, refreshes from the hardware.
+    func settingsDidAppear() {
+        guard session != nil else {
+            if let settingsStore {
+                let stored = settingsStore.load(AudioControlConfig.self)
+                if stored != storedConfig { adopt(stored) }
+            }
+            return
+        }
+        refreshDevicesAndLevels()
+        refreshActiveAudioApps()
+    }
+
     public func setMasterVolume(_ value: Double) {
-        let clamped = max(0.0, min(1.0, value))
+        let clamped = value.clamped(to: 0...1, nanDefault: state.masterVolume)
         state.masterVolume = clamped
-        guard state.defaultOutputDeviceID != 0 else { return }
-        _ = CoreAudioHAL.setVolume(
-            deviceID: state.defaultOutputDeviceID,
-            scope: kAudioDevicePropertyScopeOutput,
-            value: Float(clamped)
-        )
+        if let session, session.isOpen, state.defaultOutputDeviceID != 0 {
+            let box = session.outputVolume
+            box.set(.init(device: state.defaultOutputDeviceID, volume: Float(clamped)))
+            runHALWrite(session, "setOutputVolume") {
+                guard let request = box.take() else { return }
+                _ = CoreAudioHAL.setVolume(deviceID: request.device, scope: kAudioDevicePropertyScopeOutput, value: request.volume)
+            }
+        }
         if clamped > 0.01 && state.masterMuted {
             setMasterMuted(false)
         }
@@ -1113,97 +430,104 @@ public final class AudioControlModule: UtilityModule {
 
     public func setMasterMuted(_ muted: Bool) {
         state.masterMuted = muted
-        guard state.defaultOutputDeviceID != 0 else { return }
-        _ = CoreAudioHAL.setMute(
-            deviceID: state.defaultOutputDeviceID,
-            scope: kAudioDevicePropertyScopeOutput,
-            muted: muted
-        )
+        guard let session, session.isOpen, state.defaultOutputDeviceID != 0 else { return }
+        let box = session.outputMute
+        box.set(.init(device: state.defaultOutputDeviceID, muted: muted))
+        runHALWrite(session, "setOutputMute") {
+            guard let request = box.take() else { return }
+            _ = CoreAudioHAL.setMute(deviceID: request.device, scope: kAudioDevicePropertyScopeOutput, muted: request.muted)
+        }
     }
+
+    /// A HAL write on the work queue. While one write per label waits, later ones join it,
+    /// and it applies the newest value from its `LatestValue` box, so a volume drag never
+    /// queues one round trip per tick.
+    private func runHALWrite(_ session: AudioSession, _ label: StaticString, _ body: @escaping @Sendable () -> Void) {
+        session.rt.task(label) {
+            _ = try? await session.rt.blocking(label, coalesce: true, body)
+        }
+    }
+
+    // MARK: Microphone
 
     public func toggleGlobalMicMute() {
         setGlobalMicMuted(!state.isMicMuted, showHUD: true)
     }
 
     public func setGlobalMicMuted(_ muted: Bool, showHUD: Bool) {
-        let inputID = CoreAudioHAL.defaultDevice(isInput: true)
-        guard inputID != 0 else {
-            if showHUD {
-                HUDController.shared.show(symbol: "mic.slash", title: "No Microphone", subtitle: "No active input device")
-            }
-            return
-        }
-
-        let muteSupported = CoreAudioHAL.setMute(deviceID: inputID, scope: kAudioDevicePropertyScopeInput, muted: muted)
-        if !muteSupported {
-            if muted {
-                if let currentVol = CoreAudioHAL.getVolume(deviceID: inputID, scope: kAudioDevicePropertyScopeInput), currentVol > 0.01 {
-                    savedInputVolumeByDevice[inputID] = currentVol
-                }
-                _ = CoreAudioHAL.setVolume(deviceID: inputID, scope: kAudioDevicePropertyScopeInput, value: 0.0)
-            } else {
-                let restore = savedInputVolumeByDevice[inputID] ?? 0.8
-                _ = CoreAudioHAL.setVolume(deviceID: inputID, scope: kAudioDevicePropertyScopeInput, value: restore)
-            }
-        }
-
+        guard let session, session.isOpen else { return }
+        let previous = state.isMicMuted
         state.isMicMuted = muted
         updateMicMenuBarIcon()
-
-        if showHUD {
-            let inputName = CoreAudioHAL.deviceName(inputID) ?? "Microphone"
-            HUDController.shared.show(
-                symbol: muted ? "mic.slash.fill" : "mic.fill",
-                title: muted ? "Microphone Muted" : "Microphone Live",
-                subtitle: inputName
-            )
+        let mic = session.mic
+        session.rt.task("micMute") { [weak self] in
+            let outcome: MicMuteController.Outcome?
+            do {
+                outcome = try await session.rt.blocking("micMute") { mic.setMuted(muted) }
+            } catch {
+                // Timed out or closed; the next device read shows the real state.
+                return
+            }
+            guard let self, self.session === session, session.isOpen else { return }
+            switch outcome {
+            case .some(let result):
+                if showHUD {
+                    HUDController.shared.show(
+                        symbol: muted ? "mic.slash.fill" : "mic.fill",
+                        title: muted ? "Microphone Muted" : "Microphone Live",
+                        subtitle: result.inputName
+                    )
+                }
+            case .none:
+                self.state.isMicMuted = previous
+                self.updateMicMenuBarIcon()
+                if showHUD {
+                    HUDController.shared.show(symbol: "mic.slash", title: "No Microphone", subtitle: "No active input device")
+                }
+            }
         }
     }
 
     public func setBluetoothMicLockEnabled(_ enabled: Bool) {
-        state.bluetoothMicLockEnabled = enabled
-        if enabled && state.preferredInputDeviceUID.isEmpty {
-            if let fallback = state.nonBluetoothInputDevices.first {
-                state.preferredInputDeviceUID = fallback.uid
+        let fallback = state.nonBluetoothInputDevices.first?.uid
+        updateConfig { config in
+            config.bluetoothMicLockEnabled = enabled
+            if enabled, config.preferredInputDeviceUID.isEmpty, let fallback {
+                config.preferredInputDeviceUID = fallback
             }
         }
-        persistConfig()
-        enforceBluetoothMicLockIfNeeded(showHUD: false)
+        enforceMicLock(showHUD: false)
     }
 
     public func setPreferredInputDeviceUID(_ uid: String) {
-        state.preferredInputDeviceUID = uid
-        persistConfig()
-        enforceBluetoothMicLockIfNeeded(showHUD: false)
+        updateConfig { $0.preferredInputDeviceUID = uid }
+        enforceMicLock(showHUD: false)
     }
 
-    private func enforceBluetoothMicLockIfNeeded(showHUD: Bool) {
-        guard state.bluetoothMicLockEnabled, !state.preferredInputDeviceUID.isEmpty else { return }
-        let currentID = CoreAudioHAL.defaultDevice(isInput: true)
-        guard currentID != 0 else { return }
-
-        let transport = CoreAudioHAL.transportType(currentID)
-        let isBT = transport == kAudioDeviceTransportTypeBluetooth
-            || transport == kAudioDeviceTransportTypeBluetoothLE
-        guard isBT else { return }
-
-        let btName = CoreAudioHAL.deviceName(currentID) ?? "Bluetooth Mic"
-        guard let preferred = state.inputDevices.first(where: { $0.uid == state.preferredInputDeviceUID }),
-              preferred.id != currentID else {
+    private func enforceMicLock(showHUD: Bool) {
+        guard let session, session.isOpen,
+              config.bluetoothMicLockEnabled,
+              !config.preferredInputDeviceUID.isEmpty,
+              let preferred = state.inputDevices.first(where: { $0.uid == config.preferredInputDeviceUID }) else {
             return
         }
-
-        if CoreAudioHAL.setDefaultDevice(preferred.id, isInput: true) {
-            state.defaultInputDeviceID = preferred.id
-            if state.isMicMuted {
-                setGlobalMicMuted(true, showHUD: false)
+        let preferredID = preferred.id
+        let preferredName = preferred.name
+        session.rt.task("micLock") { [weak self] in
+            let switched = try? await session.rt.blocking("micLock") {
+                CoreAudioHAL.enforceMicLock(preferredID: preferredID)
             }
-            if showHUD && Date().timeIntervalSince(lastBluetoothToastDate) > 1.5 {
-                lastBluetoothToastDate = Date()
+            guard let self, self.session === session, session.isOpen, let blockedName = switched else { return }
+            self.state.defaultInputDeviceID = preferredID
+            if self.state.isMicMuted {
+                self.setGlobalMicMuted(true, showHUD: false)
+            }
+            if showHUD && Date().timeIntervalSince(session.lastBluetoothToast) > 1.5 {
+                session.lastBluetoothToast = Date()
                 HUDController.shared.show(
                     symbol: "mic.badge.plus",
                     title: "Bluetooth Mic Locked",
-                    subtitle: "Kept \(preferred.name) (blocked \(btName))",
+                    subtitle: "Kept \(preferredName) (blocked \(blockedName))",
                     duration: 1.6
                 )
             }
@@ -1211,13 +535,12 @@ public final class AudioControlModule: UtilityModule {
     }
 
     public func setShowMicMenuBarIcon(_ show: Bool) {
-        state.showMicMenuBarIcon = show
-        persistConfig()
+        updateConfig { $0.showMicMenuBarIcon = show }
         syncMicMenuBarItem()
     }
 
     private func syncMicMenuBarItem() {
-        if state.showMicMenuBarIcon {
+        if state.showMicMenuBarIcon, session != nil {
             if micStatusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
                 let target = AudioStatusBarTarget { [weak self] in
@@ -1251,54 +574,75 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
+    // MARK: Per-app audio
+
     public func setPerAppMixerEnabled(_ enabled: Bool) {
-        state.perAppMixerEnabled = enabled
+        updateConfig { $0.perAppMixerEnabled = enabled }
         if !enabled {
             state.audioCaptureBlocked = false
         }
-        persistConfig()
-        reconcilePerAppTaps()
+        state.tapIssues.removeAll()
+        if let session {
+            session.backoff.reset()
+            updatePerAppHealth(session)
+        }
+        reconcileTaps()
     }
 
     public func refreshActiveAudioApps() {
-        let rawProcesses = CoreAudioHAL.listAudioProcesses()
-        // pid -1 can appear more than once; uniqueKeysWithValues trapped here (A0).
-        let runningAppsByPID = RunningApps.byPID()
+        guard let session, session.isOpen else { return }
+        session.rt.task("listAudioProcesses") { [weak self] in
+            guard let processes = try? await session.rt.blocking("listAudioProcesses", timeout: .seconds(3), coalesce: true, {
+                CoreAudioHAL.listAudioProcesses()
+            }) else { return }
+            guard let self, self.session === session, session.isOpen else { return }
+            self.applyProcesses(processes, session: session)
+        }
+    }
 
-        var seenKeys = Set<String>()
+    private func applyProcesses(_ processes: [AudioProcessSnapshot], session: AudioSession) {
+        // pid -1 can appear more than once; RunningApps skips it (A0).
+        let runningApps = RunningApps.byPID()
+        let candidates = AudioAppResolver.resolve(
+            processes,
+            bundleIDForPID: { runningApps[$0]?.bundleIdentifier },
+            tappedProcessIDs: Set(session.tapHandles.values.map(\.identity.processObjectID))
+        )
+
         var list: [ActiveAudioApp] = []
-
-        for proc in rawProcesses {
-            let runningApp = runningAppsByPID[proc.pid]
-            let resolvedBundleID = proc.bundleID ?? runningApp?.bundleIdentifier
-            let key = resolvedBundleID ?? "pid:\(proc.pid)"
-            let isAlreadyTapped = tapSessions[key] != nil
-            guard proc.isRunningOutput || isAlreadyTapped else { continue }
-            guard seenKeys.insert(key).inserted else { continue }
-
+        var icons: [String: NSImage] = [:]
+        for candidate in candidates {
+            let process = candidate.process
+            let runningApp = runningApps[process.pid]
             let displayName = runningApp?.localizedName
-                ?? resolvedBundleID?.split(separator: ".").last.map(String.init)
-                ?? "Process \(proc.pid)"
-
-            if let icon = runningApp?.icon {
-                appIconCache[key] = icon
+                ?? candidate.bundleID?.split(separator: ".").last.map(String.init)
+                ?? "Process \(process.pid)"
+            if let icon = runningApp?.icon ?? appIconCache[candidate.key] {
+                icons[candidate.key] = icon
             }
-
-            let profile = config.appProfiles[key] ?? AudioAppProfile()
             list.append(ActiveAudioApp(
-                id: key,
-                pid: proc.pid,
-                processObjectID: proc.objectID,
+                id: candidate.key,
+                pid: process.pid,
+                processObjectID: process.objectID,
                 name: displayName,
-                bundleID: resolvedBundleID,
-                isRunningOutput: proc.isRunningOutput,
-                profile: profile
+                bundleID: candidate.bundleID,
+                isRunningOutput: process.isRunningOutput,
+                profile: config.profile(for: candidate.key)
             ))
         }
-
         list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        state.activeApps = list
-        reconcilePerAppTaps()
+        appIconCache = icons
+        if state.activeApps != list {
+            state.activeApps = list
+        }
+
+        let keys = Set(list.map(\.id))
+        session.backoff.prune(keeping: keys)
+        let issues = state.tapIssues.filter { keys.contains($0.key) }
+        if issues != state.tapIssues {
+            state.tapIssues = issues
+        }
+        reconcileTaps()
     }
 
     public func icon(for appKey: String) -> NSImage? {
@@ -1306,28 +650,33 @@ public final class AudioControlModule: UtilityModule {
     }
 
     public func updateAppProfile(appID: String, mutate: (inout AudioAppProfile) -> Void) {
-        var profile = config.appProfiles[appID] ?? AudioAppProfile()
-        mutate(&profile)
-        config.appProfiles[appID] = profile
-
-        if !profile.isDefault && !state.perAppMixerEnabled {
-            state.perAppMixerEnabled = true
-        }
-
-        if let idx = state.activeApps.firstIndex(where: { $0.id == appID }) {
-            state.activeApps[idx].profile = profile
-        }
-        persistConfig()
-
-        if let session = tapSessions[appID] {
-            let desiredOutput = resolvedOutputUID(for: profile)
-            if desiredOutput != session.targetOutputUID || profile.isDefault {
-                reconcilePerAppTaps()
-            } else {
-                session.update(profile: profile)
+        let mixerWasEnabled = state.perAppMixerEnabled
+        updateConfig(debounced: true) { config in
+            var profile = config.profile(for: appID)
+            mutate(&profile)
+            config.setProfile(profile, for: appID)
+            if !profile.sanitized().isDefault && !config.perAppMixerEnabled {
+                config.perAppMixerEnabled = true
             }
+        }
+        let profile = config.profile(for: appID)
+        if let index = state.activeApps.firstIndex(where: { $0.id == appID }), state.activeApps[index].profile != profile {
+            state.activeApps[index].profile = profile
+        }
+
+        guard let session, session.isOpen else { return }
+        if !mixerWasEnabled && state.perAppMixerEnabled {
+            session.backoff.reset()
+        }
+        if let handle = session.tapHandles[appID],
+           !profile.isDefault,
+           let app = state.activeApps.first(where: { $0.id == appID }),
+           handle.identity == TapIdentity(processObjectID: app.processObjectID, outputUID: outputUID(for: profile) ?? "") {
+            // Lock-free: the IO thread picks it up on its next cycle.
+            handle.dsp.update(profile: profile)
+            session.appliedProfiles[appID] = profile
         } else {
-            reconcilePerAppTaps()
+            reconcileTaps()
         }
     }
 
@@ -1339,95 +688,156 @@ public final class AudioControlModule: UtilityModule {
         }
     }
 
-    private func resolvedOutputUID(for profile: AudioAppProfile) -> String? {
-        if let customUID = profile.outputDeviceUID,
-           !customUID.isEmpty,
-           state.outputDevices.contains(where: { $0.uid == customUID }) {
-            return customUID
-        }
-        return state.defaultOutputDevice?.uid
+    private func outputUID(for profile: AudioAppProfile) -> String? {
+        TapPlanner.outputUID(
+            for: profile,
+            outputUIDs: Set(state.outputDevices.map(\.uid)),
+            defaultOutputUID: state.defaultOutputDevice?.uid
+        )
     }
 
-    private func reconcilePerAppTaps() {
-        guard state.perAppMixerEnabled else {
-            for task in silenceCheckTasks.values { task.cancel() }
-            silenceCheckTasks.removeAll()
-            for session in tapSessions.values { session.stop() }
-            tapSessions.removeAll()
+    /// Brings the taps in line with the listed apps and their profiles. Creating and
+    /// tearing down taps runs on the work queue (A1); one pass runs at a time and a request
+    /// made during a pass runs one more pass after it.
+    private func reconcileTaps() {
+        guard let session, session.isOpen else { return }
+        if session.reconcileRunning {
+            session.reconcileAgain = true
             return
         }
-
-        let activeByKey = Dictionary(firstWins: state.activeApps.map { ($0.id, $0) })
-
-        for (key, session) in Array(tapSessions) {
-            guard let app = activeByKey[key], !app.profile.isDefault else {
-                silenceCheckTasks.removeValue(forKey: key)?.cancel()
-                session.stop()
-                tapSessions.removeValue(forKey: key)
-                continue
-            }
-            if session.processObjectID != app.processObjectID
-                || session.targetOutputUID != (resolvedOutputUID(for: app.profile) ?? "") {
-                silenceCheckTasks.removeValue(forKey: key)?.cancel()
-                session.stop()
-                tapSessions.removeValue(forKey: key)
-            }
-        }
-
-        for idx in state.activeApps.indices {
-            let app = state.activeApps[idx]
-            guard !app.profile.isDefault else { continue }
-
-            if let existing = tapSessions[app.id] {
-                existing.update(profile: app.profile)
-                continue
-            }
-
-            guard let targetUID = resolvedOutputUID(for: app.profile) else { continue }
-
-            do {
-                let session = try ProcessAudioTapSession(
-                    appKey: app.id,
-                    pid: app.pid,
-                    processObjectID: app.processObjectID,
-                    targetOutputUID: targetUID,
-                    profile: app.profile
+        session.reconcileRunning = true
+        session.rt.task("reconcileTaps") { [weak self] in
+            defer { session.reconcileRunning = false }
+            while let self, self.session === session, session.isOpen {
+                session.reconcileAgain = false
+                let desired = TapPlanner.desired(
+                    enabled: self.state.perAppMixerEnabled,
+                    apps: self.state.activeApps,
+                    outputUIDs: Set(self.state.outputDevices.map(\.uid)),
+                    defaultOutputUID: self.state.defaultOutputDevice?.uid,
+                    backoff: session.backoff,
+                    now: ProcessInfo.processInfo.systemUptime
                 )
-                tapSessions[app.id] = session
-                scheduleSilencePermissionCheck(appKey: app.id, session: session)
-            } catch {
-                state.audioCaptureBlocked = true
-                moduleContext?.permissionCenter.markAudioCaptureGranted(false)
+                let engine = session.engine
+                let result = try? await session.rt.blocking("taps", timeout: .seconds(6)) {
+                    engine.reconcile(desired)
+                }
+                guard self.session === session, session.isOpen else { return }
+                if let result {
+                    self.apply(result, desired: desired, session: session)
+                }
+                guard session.reconcileAgain else { return }
             }
         }
     }
 
-    private func scheduleSilencePermissionCheck(appKey: String, session: ProcessAudioTapSession) {
-        silenceCheckTasks[appKey]?.cancel()
-        silenceCheckTasks[appKey] = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(1600))
-            guard !Task.isCancelled, let self else { return }
-            guard self.tapSessions[appKey] === session else { return }
-            let telemetry = session.dsp.telemetry()
-            if telemetry.nonSilent > 0 {
-                self.state.audioCaptureBlocked = false
-                self.moduleContext?.permissionCenter.markAudioCaptureGranted(true)
-            } else if telemetry.callbacks > 15,
-                      let app = self.state.activeApps.first(where: { $0.id == appKey }),
-                      app.isRunningOutput,
-                      !app.profile.isMuted {
-                self.state.audioCaptureBlocked = true
-                self.moduleContext?.permissionCenter.markAudioCaptureGranted(false)
-            }
+    private func apply(_ result: TapReconcileResult, desired: [String: TapRequest], session: AudioSession) {
+        session.tapHandles = result.active
+        pushProfiles(result, desired: desired, session: session)
+        let now = ProcessInfo.processInfo.systemUptime
+        for key in result.failures.keys.sorted() {
+            guard let kind = result.failures[key], let request = desired[key] else { continue }
+            let delay = session.backoff.recordFailure(key, identity: request.identity, now: now)
+            recordTapFailure(kind, key: key, retryIn: delay, session: session)
+        }
+        for key in result.started {
+            guard let handle = result.active[key] else { continue }
+            state.tapIssues[key] = nil
+            scheduleTapCheck(key, sessionID: handle.sessionID, attempt: 1, session: session)
+        }
+        updatePerAppHealth(session)
+    }
+
+    /// New taps start with the profile of the plan, which a slider may have moved past
+    /// while the pass ran; give every running tap the newest profile it does not have yet.
+    private func pushProfiles(_ result: TapReconcileResult, desired: [String: TapRequest], session: AudioSession) {
+        for key in result.started {
+            session.appliedProfiles[key] = desired[key]?.profile
+        }
+        session.appliedProfiles = session.appliedProfiles.filter { result.active[$0.key] != nil }
+        let profiles = Dictionary(firstWins: state.activeApps.map { ($0.id, $0.profile) })
+        for (key, handle) in result.active {
+            guard let profile = profiles[key], session.appliedProfiles[key] != profile else { continue }
+            handle.dsp.update(profile: profile)
+            session.appliedProfiles[key] = profile
         }
     }
+
+    private func recordTapFailure(_ kind: TapFailureKind, key: String, retryIn delay: TimeInterval, session: AudioSession) {
+        state.tapIssues[key] = kind.message
+        let seconds = Int(clamping: delay, in: 0...3600, nanDefault: 0)
+        session.rt.log.error("per-app audio for \(key, privacy: .private): \(kind.message, privacy: .public) Next try in \(seconds) s.")
+        switch kind {
+        case .permissionDenied, .silent:
+            state.audioCaptureBlocked = true
+        case .processGone, .deviceUnavailable, .notRunning, .other:
+            break
+        }
+    }
+
+    private func scheduleTapCheck(_ key: String, sessionID: UInt64, attempt: Int, session: AudioSession) {
+        let delay = attempt <= 1 ? TapCheck.firstDelay : TapCheck.secondDelay
+        session.rt.after(delay, "tapCheck") { [weak self, weak session] in
+            guard let self, let session, self.session === session else { return }
+            self.checkTap(key, sessionID: sessionID, attempt: attempt, session: session)
+        }
+    }
+
+    private func checkTap(_ key: String, sessionID: UInt64, attempt: Int, session: AudioSession) {
+        guard let handle = session.tapHandles[key], handle.sessionID == sessionID else { return }
+        let telemetry = handle.dsp.telemetry()
+        let app = state.activeApps.first { $0.id == key }
+        let verdict = TapCheck.evaluate(
+            callbacks: telemetry.callbacks,
+            nonSilentCallbacks: telemetry.nonSilent,
+            appIsPlaying: app?.isRunningOutput ?? false,
+            appIsMuted: app?.profile.isMuted ?? true,
+            captureHasWorked: session.captureHasWorked,
+            isLastCheck: attempt >= 2
+        )
+        switch verdict {
+        case .working:
+            session.captureHasWorked = true
+            session.backoff.recordHealthy(key)
+            state.tapIssues[key] = nil
+            state.audioCaptureBlocked = false
+            state.audioCaptureConfirmed = true
+            updatePerAppHealth(session)
+        case .idle:
+            session.backoff.recordHealthy(key)
+            updatePerAppHealth(session)
+        case .checkAgain:
+            scheduleTapCheck(key, sessionID: sessionID, attempt: attempt + 1, session: session)
+        case .failed(let kind):
+            let delay = session.backoff.recordFailure(key, identity: handle.identity, now: ProcessInfo.processInfo.systemUptime)
+            recordTapFailure(kind, key: key, retryIn: delay, session: session)
+            updatePerAppHealth(session)
+            // The backoff now leaves this app out, so the next pass removes the tap and the
+            // app is no longer muted by it.
+            reconcileTaps()
+        }
+    }
+
+    private func updatePerAppHealth(_ session: AudioSession) {
+        if state.perAppMixerEnabled && state.audioCaptureBlocked {
+            session.rt.degrade("Per-app audio can't hear apps", key: "perAppAudio")
+        } else if state.perAppMixerEnabled && session.backoff.maxFailures >= 3 {
+            session.rt.degrade("Per-app audio keeps failing for an app", key: "perAppAudio")
+        } else {
+            session.rt.recover(key: "perAppAudio")
+        }
+    }
+
+    // MARK: Views
 
     public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(AudioControlSettingsView(module: self, state: state, context: context))
+        rememberSettingsStore(context)
+        return AnyView(AudioControlSettingsView(module: self, state: state, context: context))
     }
 
     public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
-        [
+        rememberSettingsStore(context)
+        return [
             ControlCenterItem(id: "audio.microphone") {
                 AudioMicrophoneTile(module: self, state: state)
             },
@@ -1435,6 +845,12 @@ public final class AudioControlModule: UtilityModule {
                 AudioSoundCard(module: self, state: state)
             }
         ]
+    }
+
+    private func rememberSettingsStore(_ context: ModuleSettingsContext) {
+        if settingsStore == nil {
+            settingsStore = ModuleConfigStore(moduleID: id, store: context.configStore)
+        }
     }
 }
 
@@ -1509,7 +925,7 @@ private struct AudioSoundCard: View {
 private struct AudioControlSettingsView: View {
     let module: AudioControlModule
     let state: AudioControlState
-    let context: ModuleContext
+    let context: ModuleSettingsContext
 
     var body: some View {
         Section {
@@ -1552,18 +968,22 @@ private struct AudioControlSettingsView: View {
                     SettingsNotice("Per-app audio can't hear your apps", actionTitle: "Open System Settings…") {
                         context.permissionCenter.request(.audioCapture)
                     }
-                } else if !context.permissionCenter.audioCaptureGranted {
+                } else if !state.audioCaptureConfirmed && !context.permissionCenter.audioCaptureGranted {
                     PermissionNotice(.audioCapture, center: context.permissionCenter)
                 }
 
                 ForEach(state.activeApps) { app in
-                    AudioAppOptionsRow(module: module, app: app, outputDevices: state.outputDevices)
+                    AudioAppOptionsRow(
+                        module: module,
+                        app: app,
+                        outputDevices: state.outputDevices,
+                        issue: state.tapIssues[app.id]
+                    )
                 }
             }
         }
         .onAppear {
-            module.refreshDevicesAndLevels()
-            module.refreshActiveAudioApps()
+            module.settingsDidAppear()
         }
     }
 }
@@ -1572,15 +992,23 @@ private struct AudioAppOptionsRow: View {
     let module: AudioControlModule
     let app: ActiveAudioApp
     let outputDevices: [AudioDeviceInfo]
+    let issue: String?
 
     @State private var showsOptions = false
 
     var body: some View {
         HStack {
-            if let bundleID = app.bundleID {
-                AppLabel(AppReference(bundleID: bundleID, name: app.name))
-            } else {
-                Text(app.name)
+            VStack(alignment: .leading, spacing: 2) {
+                if let bundleID = app.bundleID {
+                    AppLabel(AppReference(bundleID: bundleID, name: app.name))
+                } else {
+                    Text(app.name)
+                }
+                if let issue {
+                    Text(issue)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             Button("Options…") {
