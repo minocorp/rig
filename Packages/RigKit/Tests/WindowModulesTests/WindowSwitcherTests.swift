@@ -171,6 +171,18 @@ struct SwitcherKeyMachineTests {
         #expect(SwitcherKeyMachine.actionModifierSymbol(for: SwitcherKeyMachine.defaultCycleSpec) == "⌘")
     }
 
+    @Test func shortcutHeldWithEveryOtherModifierUsesShiftForActions() {
+        var m = SwitcherKeyMachine()
+        m.cycleSpec = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: ["control", "option", "command"])
+        let held: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+        _ = down(&m, kVK_ANSI_Grave, held)
+        #expect(down(&m, kVK_ANSI_W, held).command == .appendSearch("w"))
+        #expect(down(&m, kVK_ANSI_W, held.union(.maskShift)).command == .closeSelected)
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: m.cycleSpec) == "⇧")
+        let all = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: ["control", "option", "shift", "command"])
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: all) == nil)
+    }
+
     @Test func unknownKeysAreSwallowedWithoutCommand() {
         var m = SwitcherKeyMachine()
         _ = down(&m, kVK_Tab, option)

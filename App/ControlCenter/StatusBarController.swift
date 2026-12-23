@@ -20,6 +20,15 @@ final class StatusBarController: NSObject {
         super.init()
         setupStatusItem()
         observeAttention()
+        // The panel itself never activates Rig, so this is a window of ours the user turned
+        // to, such as App Uninstaller opened from the panel. It would sit on top of it.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowBecameMain), name: NSWindow.didBecomeMainNotification, object: nil
+        )
+    }
+
+    @objc private func windowBecameMain() {
+        panelController.hide()
     }
 
     func hideControlCenter() {
@@ -54,7 +63,7 @@ final class StatusBarController: NSObject {
     /// or safe mode. Still a template image, so it follows the menu bar's appearance; a
     /// cleared ring keeps the dot apart from the symbol.
     private static func icon(needsAttention: Bool) -> NSImage? {
-        let description = needsAttention ? "Rig, needs attention" : "Rig"
+        let description = needsAttention ? String(localized: "Rig, needs attention") : "Rig"
         guard let base = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: description) else { return nil }
         guard needsAttention else {
             base.isTemplate = true
@@ -89,11 +98,16 @@ final class StatusBarController: NSObject {
     private func showMenu() {
         panelController.hide()
         let menu = NSMenu()
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        let modules = ModuleMenu.items(for: host)
+        if !modules.isEmpty {
+            modules.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
+        let settings = NSMenuItem(title: String(localized: "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Rig", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: String(localized: "Quit Rig"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem?.menu = menu
         statusItem?.button?.performClick(nil)
         statusItem?.menu = nil
@@ -107,8 +121,12 @@ final class StatusBarController: NSObject {
     private func toggleControlCenter() {
         if panelController.isVisible {
             panelController.hide()
-            return
+        } else {
+            showControlCenter()
         }
+    }
+
+    func showControlCenter() {
         let view = ControlCenterView(
             host: host,
             recovery: recovery,

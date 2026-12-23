@@ -9,13 +9,16 @@ enum SettingsPane: Int, CaseIterable {
     case permissions
     case recovery
 
+    /// The same for every pane, so the window does not jump sideways between them.
+    static let width: CGFloat = 760
+
     var title: String {
         switch self {
-        case .general: return "General"
-        case .modules: return "Modules"
-        case .shortcuts: return "Shortcuts"
-        case .permissions: return "Permissions"
-        case .recovery: return "Recovery"
+        case .general: return String(localized: "General")
+        case .modules: return String(localized: "Modules")
+        case .shortcuts: return String(localized: "Shortcuts")
+        case .permissions: return String(localized: "Permissions")
+        case .recovery: return String(localized: "Recovery")
         }
     }
 
@@ -34,13 +37,6 @@ enum SettingsPane: Int, CaseIterable {
 @Observable
 final class SettingsNavigator {
     var selectedModuleID: String?
-    var shortcutQuery = ""
-    @ObservationIgnored var selectPane: (SettingsPane) -> Void = { _ in }
-
-    func showShortcuts(for module: any UtilityModule) {
-        shortcutQuery = module.name
-        selectPane(.shortcuts)
-    }
 }
 
 @MainActor
@@ -83,7 +79,6 @@ final class SettingsWindowController {
             tabs.addTabViewItem(item)
         }
         tabs.restoreLastPane()
-        navigator.selectPane = { [weak tabs] pane in tabs?.select(pane) }
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -99,7 +94,7 @@ final class SettingsWindowController {
         switch pane {
         case .general: return AnyView(GeneralPane(host: host, updater: updater))
         case .modules: return AnyView(ModulesPane(host: host, navigator: navigator))
-        case .shortcuts: return AnyView(ShortcutsPane(host: host, navigator: navigator))
+        case .shortcuts: return AnyView(ShortcutsPane(host: host))
         case .permissions: return AnyView(PermissionsPane(host: host))
         case .recovery: return AnyView(RecoveryPane(recovery: recovery))
         }

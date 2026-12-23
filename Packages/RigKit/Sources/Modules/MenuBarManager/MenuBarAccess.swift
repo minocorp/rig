@@ -249,7 +249,7 @@ enum MenuBarAccessibility {
                 guard pid != ownPID, !app.isTerminated else { return nil }
                 return RunningApp(
                     pid: pid,
-                    name: app.localizedName ?? app.bundleIdentifier ?? "Unknown",
+                    name: app.localizedName ?? app.bundleIdentifier ?? String(localized: "Unknown"),
                     bundleIdentifier: app.bundleIdentifier
                 )
             }

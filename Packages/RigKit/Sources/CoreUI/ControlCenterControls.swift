@@ -9,11 +9,11 @@ public extension View {
 }
 
 public struct ControlCard<Accessory: View, Content: View>: View {
-    private let title: String?
+    private let title: LocalizedStringResource?
     private let accessory: Accessory
     private let content: Content
 
-    public init(_ title: String? = nil, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+    public init(_ title: LocalizedStringResource? = nil, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
         self.title = title
         self.accessory = accessory()
         self.content = content()
@@ -36,22 +36,22 @@ public struct ControlCard<Accessory: View, Content: View>: View {
 }
 
 public extension ControlCard where Accessory == EmptyView {
-    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringResource? = nil, @ViewBuilder content: () -> Content) {
         self.init(title, accessory: { EmptyView() }, content: content)
     }
 }
 
 public struct ControlTile<MenuContent: View>: View {
-    private let title: String
-    private let status: String
+    private let title: LocalizedStringResource
+    private let status: LocalizedStringResource
     private let symbolName: String
     private let isOn: Bool
     private let action: () -> Void
     private let menu: MenuContent
 
     public init(
-        _ title: String,
-        status: String,
+        _ title: LocalizedStringResource,
+        status: LocalizedStringResource,
         symbolName: String,
         isOn: Bool,
         action: @escaping () -> Void,
@@ -86,6 +86,7 @@ public struct ControlTile<MenuContent: View>: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
 
             if MenuContent.self != EmptyView.self {
                 Menu {
@@ -94,6 +95,7 @@ public struct ControlTile<MenuContent: View>: View {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .accessibilityLabel(Text("\(String(localized: title)) options"))
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
@@ -106,38 +108,63 @@ public struct ControlTile<MenuContent: View>: View {
 }
 
 public extension ControlTile where MenuContent == EmptyView {
-    init(_ title: String, status: String, symbolName: String, isOn: Bool, action: @escaping () -> Void) {
+    init(_ title: LocalizedStringResource, status: LocalizedStringResource, symbolName: String, isOn: Bool, action: @escaping () -> Void) {
         self.init(title, status: status, symbolName: symbolName, isOn: isOn, action: action, menu: { EmptyView() })
     }
 }
 
 public struct ControlSlider: View {
+    private let label: LocalizedStringResource
+    private let caption: String?
     private let symbolName: String
     @Binding private var value: Double
     private let onEditingChanged: (Bool) -> Void
 
-    public init(symbolName: String, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    /// `label` is what VoiceOver reads; `caption` also shows on screen, to tell apart
+    /// several sliders with the same symbol.
+    public init(
+        _ label: LocalizedStringResource,
+        caption: String? = nil,
+        symbolName: String,
+        value: Binding<Double>,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in }
+    ) {
+        self.label = label
+        self.caption = caption
         self.symbolName = symbolName
         self._value = value
         self.onEditingChanged = onEditingChanged
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbolName)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Slider(value: $value, onEditingChanged: onEditingChanged)
-                .controlSize(.small)
+        VStack(alignment: .leading, spacing: 2) {
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: symbolName)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                Slider(value: $value, onEditingChanged: onEditingChanged)
+                    .controlSize(.small)
+                    .accessibilityLabel(Text(label))
+            }
         }
     }
 }
 
 public struct ControlAppSlider: View {
+    private let appName: String
     private let icon: NSImage
     @Binding private var value: Double
 
-    public init(icon: NSImage, value: Binding<Double>) {
+    public init(_ appName: String, icon: NSImage, value: Binding<Double>) {
+        self.appName = appName
         self.icon = icon
         self._value = value
     }
@@ -147,18 +174,21 @@ public struct ControlAppSlider: View {
             Image(nsImage: icon)
                 .resizable()
                 .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
             Slider(value: $value)
                 .controlSize(.small)
+                .accessibilityLabel(Text(appName))
+                .help(Text(appName))
         }
     }
 }
 
 public struct ControlActionButton: View {
-    private let title: String
+    private let title: LocalizedStringResource
     private let symbolName: String
     private let action: () -> Void
 
-    public init(_ title: String, symbolName: String, action: @escaping () -> Void) {
+    public init(_ title: LocalizedStringResource, symbolName: String, action: @escaping () -> Void) {
         self.title = title
         self.symbolName = symbolName
         self.action = action

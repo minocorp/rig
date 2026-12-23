@@ -16,7 +16,7 @@ struct GeneralPane: View {
         Form {
             if let issue = store.loadIssue {
                 Section {
-                    SettingsNotice(issue.message, severity: .error, actionTitle: "Try Again") {
+                    SettingsNotice(.verbatim(issue.message), severity: .error, actionTitle: "Try Again") {
                         Task { await store.reloadFromDisk() }
                     }
                     Button("Use Default Settings") { store.startFresh() }
@@ -65,7 +65,7 @@ struct GeneralPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 340)
+        .frame(width: SettingsPane.width, height: 340)
         .alert("Couldn’t Import Settings", isPresented: Binding(
             get: { importError != nil },
             set: { if !$0 { importError = nil } }
@@ -130,14 +130,14 @@ struct ModulesPane: View {
             Divider()
 
             if let id = navigator.selectedModuleID, let module = host.module(id: id) {
-                ModuleDetail(host: host, module: module, navigator: navigator)
+                ModuleDetail(host: host, module: module)
                     .id(id)
             } else {
                 ContentUnavailableView("No Module Selected", systemImage: "square.grid.2x2")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: 800, height: 580)
+        .frame(width: SettingsPane.width, height: 580)
         .onAppear { host.permissionCenter.beginActivePolling() }
         .onDisappear { host.permissionCenter.endActivePolling() }
     }
@@ -154,6 +154,7 @@ private struct ModuleListRow: View {
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             Image(systemName: module.symbolName)
+                .accessibilityHidden(true)
                 .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
             Text(module.name)
@@ -164,6 +165,7 @@ private struct ModuleListRow: View {
                 Image(systemName: attention.symbolName)
                     .foregroundStyle(attention.tint)
                     .imageScale(.small)
+                    .accessibilityLabel("Needs attention")
             }
         }
     }
@@ -172,7 +174,6 @@ private struct ModuleListRow: View {
 private struct ModuleDetail: View {
     let host: ModuleHost
     let module: any UtilityModule
-    let navigator: SettingsNavigator
 
     var body: some View {
         let enabled = host.configStore.isModuleEnabled(module.id)
@@ -180,11 +181,18 @@ private struct ModuleDetail: View {
             Section {
                 HStack(spacing: 12) {
                     Image(systemName: module.symbolName)
+                        .accessibilityHidden(true)
                         .font(.title2)
                         .foregroundStyle(.tint)
                         .frame(width: 32)
-                    Text(module.name)
-                        .font(.headline)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(module.name)
+                            .font(.headline)
+                        Text(module.summary)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer()
                     Toggle(module.name, isOn: host.enabledBinding(for: module.id))
                         .toggleStyle(.switch)
@@ -199,19 +207,20 @@ private struct ModuleDetail: View {
             }
             .disabled(!enabled)
 
-            if hasShortcuts {
-                Section {
-                    LabeledContent("Shortcuts") {
-                        Button("Edit Shortcuts…") { navigator.showShortcuts(for: module) }
+            if !shortcuts.isEmpty {
+                Section("Shortcuts") {
+                    ForEach(shortcuts) { descriptor in
+                        ShortcutRow(host: host, module: module, descriptor: descriptor)
                     }
                 }
+                .disabled(!enabled)
             }
         }
         .formStyle(.grouped)
     }
 
-    private var hasShortcuts: Bool {
-        host.hotkeyRegistry.descriptors.contains { $0.moduleID == module.id }
+    private var shortcuts: [HotkeyDescriptor] {
+        host.hotkeyRegistry.descriptors.filter { $0.moduleID == module.id }
     }
 
     @ViewBuilder
@@ -243,14 +252,14 @@ private struct ModuleDetail: View {
             }
         case .running(.degraded(let reason)):
             Section {
-                SettingsNotice(reason)
+                SettingsNotice(.verbatim(reason))
             }
         case .running(.ok), .off, .starting:
             EmptyView()
         }
     }
 
-    private static func failureMessage(_ reason: ModuleFailureReason, nextRetry: Date?) -> String {
+    private static func failureMessage(_ reason: ModuleFailureReason, nextRetry: Date?) -> LocalizedStringResource {
         guard let nextRetry else {
             return "\(reason.description). Rig stopped retrying."
         }
@@ -261,11 +270,13 @@ private struct ModuleDetail: View {
 
 struct ShortcutsPane: View {
     let host: ModuleHost
-    @Bindable var navigator: SettingsNavigator
+
+    @State private var searchText = ""
 
     var body: some View {
         let groups = visibleGroups
         Form {
+            VoiceOverShortcutNotice(host: host)
             ForEach(groups, id: \.module.id) { group in
                 Section(group.module.name) {
                     ForEach(group.descriptors) { descriptor in
@@ -277,20 +288,20 @@ struct ShortcutsPane: View {
         .formStyle(.grouped)
         .overlay {
             if groups.isEmpty {
-                ContentUnavailableView(navigator.shortcutQuery.isEmpty ? "No Shortcuts" : "No Results", systemImage: "command")
+                ContentUnavailableView(searchText.isEmpty ? "No Shortcuts" : "No Results", systemImage: "command")
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            TextField("Search", text: $navigator.shortcutQuery)
+            TextField("Search", text: $searchText)
                 .textFieldStyle(.roundedBorder)
                 .padding([.horizontal, .top], 20)
         }
-        .frame(width: 560, height: 560)
+        .frame(width: SettingsPane.width, height: 560)
         .onAppear { host.hotkeyRegistry.refreshSystemHotkeys() }
     }
 
     private var visibleGroups: [(module: any UtilityModule, descriptors: [HotkeyDescriptor])] {
-        let query = navigator.shortcutQuery.trimmingCharacters(in: .whitespaces)
+        let query = searchText.trimmingCharacters(in: .whitespaces)
         return host.modules.compactMap { module in
             guard host.configStore.isModuleEnabled(module.id) else { return nil }
             let moduleMatches = query.isEmpty || module.name.localizedCaseInsensitiveContains(query)
@@ -302,41 +313,11 @@ struct ShortcutsPane: View {
     }
 }
 
-private struct ShortcutRow: View {
-    let host: ModuleHost
-    let module: any UtilityModule
-    let descriptor: HotkeyDescriptor
-
-    var body: some View {
-        let current = host.configStore.hotkey(for: descriptor.id)
-        LabeledContent(descriptor.actionTitle) {
-            KeycapRecorder(
-                spec: Binding(
-                    get: { current },
-                    set: { host.hotkeyRegistry.updateShortcut($0, for: descriptor.id) }
-                ),
-                host: host,
-                conflictText: host.hotkeyRegistry.conflictDescription(for: descriptor.id)
-            )
-        }
-        .contextMenu {
-            Button("Clear Shortcut") {
-                host.hotkeyRegistry.updateShortcut(nil, for: descriptor.id)
-            }
-            .disabled(current == nil)
-            Button("Reset to Default") {
-                host.hotkeyRegistry.resetShortcutToDefault(for: descriptor.id)
-            }
-            .disabled(module.defaultHotkeys[descriptor.id] == current)
-        }
-    }
-}
-
 struct PermissionsPane: View {
     let host: ModuleHost
 
     /// Event tap lanes that handlers want but that are not running (§4).
-    private var inputWarning: String? {
+    private var inputWarning: LocalizedStringResource? {
         let lanes = host.troubledLanes
         guard !lanes.isEmpty else { return nil }
         let blocked = lanes.contains { _, state in
@@ -346,8 +327,7 @@ struct PermissionsPane: View {
         if blocked {
             return "Keyboard and mouse features are paused until Rig has Accessibility access."
         }
-        let names = lanes.map { $0.0.rawValue }.joined(separator: ", ")
-        return "Rig is restarting its \(names) event monitoring. Keyboard and mouse features resume on their own."
+        return "Rig is reconnecting to the keyboard and mouse. Features that use them resume on their own."
     }
 
     var body: some View {
@@ -396,7 +376,7 @@ struct PermissionsPane: View {
                 ContentUnavailableView("No Permissions Needed", systemImage: "hand.raised")
             }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: SettingsPane.width, height: 420)
         .onAppear {
             host.permissionCenter.refresh()
             host.helperManager.refreshStatus()

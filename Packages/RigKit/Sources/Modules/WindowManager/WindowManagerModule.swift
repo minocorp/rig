@@ -36,7 +36,7 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
-    public var title: String {
+    public var title: LocalizedStringResource {
         switch self {
         case .leftHalf: return "Left half"
         case .rightHalf: return "Right half"
@@ -70,7 +70,6 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
     /// repeating a quarter shortcut reaches the corner ones.
     public var defaultHotkey: HotkeySpec? {
         let ctrlOpt = ["control", "option"]
-        let ctrlOptShift = ["control", "option", "shift"]
         let ctrlOptCmd = ["control", "option", "command"]
         switch self {
         case .leftHalf: return HotkeySpec(keyCode: UInt32(kVK_LeftArrow), modifiers: ctrlOpt)
@@ -94,6 +93,24 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
         case .restore: return HotkeySpec(keyCode: UInt32(kVK_Delete), modifiers: ctrlOpt)
         case .nextDisplay: return HotkeySpec(keyCode: UInt32(kVK_RightArrow), modifiers: ctrlOptCmd)
         case .previousDisplay: return HotkeySpec(keyCode: UInt32(kVK_LeftArrow), modifiers: ctrlOptCmd)
+        }
+    }
+
+    /// The part of the screen the window fills, for the picture next to the shortcut. Nil
+    /// when the result depends on where the window was.
+    var region: CGRect? {
+        switch self {
+        case .center, .restore, .nextDisplay, .previousDisplay: return nil
+        case .almostMaximize: return CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        default:
+            let unit = CGRect(x: 0, y: 0, width: 1200, height: 1200)
+            let frame = WindowGeometry.targetFrame(action: self, in: unit, gap: 0, currentSize: unit.size)
+            return CGRect(
+                x: frame.minX / unit.width,
+                y: frame.minY / unit.height,
+                width: frame.width / unit.width,
+                height: frame.height / unit.height
+            )
         }
     }
 
@@ -235,6 +252,7 @@ public final class WindowManagerModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.windowManager,
         name: "Window Snapping",
+        summary: "Move windows to halves, thirds and corners",
         symbolName: "rectangle.split.2x1",
         requiredPermissions: [.accessibility]
     )
@@ -270,7 +288,7 @@ public final class WindowManagerModule: UtilityModule {
                 moduleID: id,
                 moduleName: name,
                 actionTitle: action.title,
-                usesCarbonEngine: true
+                region: action.region
             )
         }
         for (idx, actionID) in Self.layoutHotkeyIDs.enumerated() {
@@ -278,8 +296,7 @@ public final class WindowManagerModule: UtilityModule {
                 id: actionID,
                 moduleID: id,
                 moduleName: name,
-                actionTitle: "Restore layout \(idx + 1)",
-                usesCarbonEngine: true
+                actionTitle: "Restore layout \(idx + 1)"
             ))
         }
         return list
@@ -463,7 +480,7 @@ public final class WindowManagerModule: UtilityModule {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return }
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let presetName = trimmed.isEmpty ? "Workspace \(config.savedLayouts.count + 1)" : trimmed
+        let presetName = trimmed.isEmpty ? String(localized: "Workspace \(config.savedLayouts.count + 1)") : trimmed
         let screenRects = WindowGeometry.screenRects(screens.map { ($0.frame, $0.visibleFrame) })
         let apps = layoutApps(excluding: Set(config.excludedBundleIDs))
 
@@ -483,7 +500,7 @@ public final class WindowManagerModule: UtilityModule {
             HUDController.shared.show(
                 symbol: "rectangle.3.group",
                 title: "Saved \(presetName)",
-                subtitle: "\(specs.count) window\(specs.count == 1 ? "" : "s")"
+                subtitle: "\(specs.count) windows"
             )
         }
     }
@@ -511,11 +528,13 @@ public final class WindowManagerModule: UtilityModule {
 
     public func restoreWorkspaceLayout(at index: Int) {
         guard config.savedLayouts.indices.contains(index) else {
-            HUDController.shared.show(
+            NoticeController.shared.show(
                 symbol: "rectangle.3.group",
                 title: "No Layout \(index + 1)",
-                subtitle: "Save it in Settings",
-                duration: 2.5
+                detail: "This shortcut restores a saved window layout.",
+                action: .init("Save Current Layout") { [weak self] in
+                    self?.captureWorkspaceLayout(named: "")
+                }
             )
             return
         }
@@ -549,14 +568,14 @@ public final class WindowManagerModule: UtilityModule {
             guard rt.isOpen else { return }
             HUDController.shared.show(
                 symbol: "rectangle.3.group",
-                title: presetName,
-                subtitle: "Restored \(count) window\(count == 1 ? "" : "s")"
+                title: .verbatim(presetName),
+                subtitle: "Restored \(count) windows"
             )
         }
     }
 
     private func showNotRunning() {
-        HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Window Snapping Is Not Running")
+        NoticeController.shared.show(title: "Window Snapping Is Not Running")
     }
 
     // MARK: Snap on drag
@@ -731,7 +750,7 @@ public final class WindowManagerModule: UtilityModule {
             box.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
             box.layer?.borderWidth = 2
 
-            let label = NSTextField(labelWithString: action.title)
+            let label = NSTextField(labelWithString: String(localized: action.title))
             label.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
             label.textColor = .white
             label.alignment = .center
@@ -753,7 +772,7 @@ public final class WindowManagerModule: UtilityModule {
             return p
         }()
 
-        previewLabel?.stringValue = "  \(action.title)  "
+        previewLabel?.stringValue = "  \(String(localized: action.title))  "
         if panel.frame != previewRect {
             panel.setFrame(previewRect, display: true, animate: panel.isVisible)
         }

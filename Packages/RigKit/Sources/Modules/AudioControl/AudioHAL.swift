@@ -43,7 +43,7 @@ enum CoreAudioHAL {
         devices.reserveCapacity(ids.count)
         for deviceID in ids {
             guard let uid = deviceUID(deviceID), !uid.hasPrefix(rigAggregatePrefix) else { continue }
-            let name = deviceName(deviceID) ?? "Audio Device"
+            let name = deviceName(deviceID) ?? String(localized: "Audio Device")
             let hasInput = channelCount(deviceID: deviceID, scope: kAudioDevicePropertyScopeInput) > 0
             let hasOutput = channelCount(deviceID: deviceID, scope: kAudioDevicePropertyScopeOutput) > 0
             guard hasInput || hasOutput else { continue }
@@ -410,7 +410,7 @@ enum CoreAudioHAL {
     static func enforceMicLock(preferredID: AudioDeviceID) -> String? {
         let currentID = defaultDevice(isInput: true)
         guard currentID != 0, currentID != preferredID, isBluetooth(transportType(currentID)) else { return nil }
-        let blockedName = deviceName(currentID) ?? "Bluetooth Mic"
+        let blockedName = deviceName(currentID) ?? String(localized: "Bluetooth Mic")
         guard setDefaultDevice(preferredID, isInput: true) else { return nil }
         return blockedName
     }
@@ -526,6 +526,6 @@ final class MicMuteController: @unchecked Sendable {
                 _ = CoreAudioHAL.setVolume(deviceID: inputID, scope: kAudioDevicePropertyScopeInput, value: restore)
             }
         }
-        return Outcome(inputName: CoreAudioHAL.deviceName(inputID) ?? "Microphone")
+        return Outcome(inputName: CoreAudioHAL.deviceName(inputID) ?? String(localized: "Microphone"))
     }
 }

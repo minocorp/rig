@@ -27,4 +27,11 @@ struct DefaultHotkeyTests {
             }
         }
     }
+
+    /// Onboarding shows the summary, and the first shortcut in the list as the main one.
+    @Test func everyModuleSaysWhatItDoes() {
+        for module in RigModules.all() {
+            #expect(!module.summary.isEmpty, "\(module.id)")
+        }
+    }
 }

@@ -19,8 +19,8 @@ public enum CmdQGuardMode: String, Codable, CaseIterable, Sendable, Identifiable
 
     public var title: String {
         switch self {
-        case .hold: return "Hold ⌘Q"
-        case .doubleTap: return "Press ⌘Q twice"
+        case .hold: return String(localized: "Hold ⌘Q")
+        case .doubleTap: return String(localized: "Press ⌘Q twice")
         }
     }
 }
@@ -110,6 +110,7 @@ public final class MacOSTweaksModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.macosTweaks,
         name: "Tweaks",
+        summary: "Cut files in Finder, hide desktop icons, prevent accidental quits",
         symbolName: "wand.and.stars",
         optionalPermissions: [.accessibility],
         inputLanes: [.keyboard, .media],
@@ -341,7 +342,7 @@ public final class MacOSTweaksModule: UtilityModule {
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         let pid = front.processIdentifier
         let bundle = front.bundleIdentifier ?? ""
-        let appName = front.localizedName ?? "App"
+        let appName = front.localizedName ?? String(localized: "App")
         tapState.withLock { state in
             state.frontmostPID = pid
             state.frontmostBundleID = bundle
@@ -363,7 +364,7 @@ public final class MacOSTweaksModule: UtilityModule {
             }
             let pid = app.processIdentifier
             let bundle = app.bundleIdentifier ?? ""
-            let name = app.localizedName ?? "App"
+            let name = app.localizedName ?? String(localized: "App")
             self.tapState.withLock { state in
                 state.frontmostPID = pid
                 state.frontmostBundleID = bundle
@@ -545,7 +546,7 @@ public final class MacOSTweaksModule: UtilityModule {
                     symbol: "power",
                     title: "Hold ⌘Q to Quit",
                     value: progress,
-                    subtitle: appName,
+                    subtitle: .verbatim(appName),
                     duration: 0.35
                 )
                 if progress >= 1.0 {
@@ -660,7 +661,7 @@ public final class MacOSTweaksModule: UtilityModule {
         let count = urls.count
         HUDController.shared.show(
             symbol: "scissors",
-            title: "Cut \(count) item\(count == 1 ? "" : "s")",
+            title: "Cut \(count) items",
             subtitle: "Press ⌘V to move",
             duration: 1.1
         )
@@ -1000,11 +1001,10 @@ public final class MacOSTweaksModule: UtilityModule {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                 NSWorkspace.shared.open(url)
             }
-            HUDController.shared.show(
+            NoticeController.shared.show(
                 symbol: "hand.raised",
-                title: "Accessibility Required",
-                subtitle: "Grant access to lock keyboard",
-                duration: 1.5
+                title: "Needs Accessibility access",
+                detail: "Rig needs it to lock the keyboard."
             )
             return
         }
@@ -1139,12 +1139,12 @@ public final class MacOSTweaksModule: UtilityModule {
 
     public func ejectExternalDisks() {
         guard let rt else { return }
-        rt.task("tweaks.eject") {
+        rt.task("tweaks.eject") { [weak self] in
             let volumes: [VolumeCandidate]
             do {
                 volumes = try await rt.blocking("tweaks.listVolumes", timeout: .seconds(5)) { Self.mountedVolumes() }
             } catch {
-                HUDController.shared.show(symbol: "eject", title: "Couldn't List Disks", duration: 1.2)
+                NoticeController.shared.show(title: "Couldn’t List Disks")
                 return
             }
             let targets = EjectPlan.targets(volumes)
@@ -1154,7 +1154,7 @@ public final class MacOSTweaksModule: UtilityModule {
             }
             HUDController.shared.show(
                 symbol: "eject",
-                title: "Ejecting \(targets.count) Disk\(targets.count == 1 ? "" : "s")…",
+                title: "Ejecting \(targets.count) Disks…",
                 duration: 1.0
             )
 
@@ -1182,13 +1182,15 @@ public final class MacOSTweaksModule: UtilityModule {
                 rt.log.info("eject: \(targets.count - ejected) of \(targets.count) disk(s) could not be ejected")
             }
 
-            let title = ejected > 0
-                ? "Ejected \(ejected) Disk\(ejected == 1 ? "" : "s")"
-                : "Disk Busy"
-            let subtitle = ejected < targets.count
-                ? "\(targets.count - ejected) could not be ejected"
-                : nil
-            HUDController.shared.show(symbol: "eject.fill", title: title, subtitle: subtitle, duration: 1.2)
+            if ejected < targets.count {
+                NoticeController.shared.show(
+                    title: "\(targets.count - ejected) Disks Not Ejected",
+                    detail: "An app may be using them. Close it and try again.",
+                    action: .init("Try Again") { [weak self] in self?.ejectExternalDisks() }
+                )
+            } else {
+                HUDController.shared.show(symbol: "eject.fill", title: "Ejected \(ejected) Disks")
+            }
         }
     }
 
@@ -1254,11 +1256,11 @@ public final class MacOSTweaksModule: UtilityModule {
             switch result {
             case .unreadable:
                 rt.log.error("empty trash: the Trash could not be read")
-                HUDController.shared.show(
-                    symbol: "exclamationmark.triangle.fill",
-                    title: "Can't Read the Trash",
-                    subtitle: "Allow Full Disk Access for Rig",
-                    duration: 1.8
+                let permissions = rt.context.permissionCenter
+                NoticeController.shared.show(
+                    title: "Couldn’t Read the Trash",
+                    detail: "Rig needs Full Disk Access.",
+                    action: .init("Open System Settings…") { permissions.request(.fullDiskAccess) }
                 )
             case .alreadyEmpty:
                 HUDController.shared.show(symbol: "trash", title: "Trash Empty", duration: 1.0)
@@ -1266,14 +1268,14 @@ public final class MacOSTweaksModule: UtilityModule {
                 if failed > 0 {
                     rt.log.error("empty trash: \(failed) item(s) could not be removed")
                 }
-                HUDController.shared.show(
-                    symbol: "trash.fill",
-                    title: "Trash Emptied",
-                    subtitle: failed > 0
-                        ? "\(failed) item\(failed == 1 ? "" : "s") could not be removed"
-                        : "\(removed) item\(removed == 1 ? "" : "s")",
-                    duration: 1.2
-                )
+                if failed > 0 {
+                    NoticeController.shared.show(
+                        title: "Couldn’t Empty the Whole Trash",
+                        detail: "\(failed) items could not be removed."
+                    )
+                } else {
+                    HUDController.shared.show(symbol: "trash.fill", title: "Trash Emptied", subtitle: "\(removed) items")
+                }
             }
         }
     }

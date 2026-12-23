@@ -107,7 +107,7 @@ enum ExternalDisplayPlan {
                 cgDisplayID: cgID,
                 vendorID: model.vendor,
                 productID: model.product,
-                name: context.screenNames[cgID] ?? "External Display \(position + 1)",
+                name: context.screenNames[cgID] ?? String(localized: "External Display \(position + 1)"),
                 supportsDDC: false,
                 brightness: existing?.brightness ?? 100,
                 brightnessMax: existing?.brightnessMax ?? 100,

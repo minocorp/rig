@@ -24,6 +24,7 @@ public struct KeycapRecorder: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .help(conflictText)
+                    .accessibilityLabel(conflictText)
             }
             Button(action: toggleRecording) {
                 Text(title)
@@ -36,8 +37,8 @@ public struct KeycapRecorder: View {
     }
 
     private var title: String {
-        if isRecording { return "Type Shortcut" }
-        return spec?.displayString ?? "Record Shortcut"
+        if isRecording { return String(localized: "Type Shortcut") }
+        return spec?.displayString ?? String(localized: "Record Shortcut")
     }
 
     private func toggleRecording() {

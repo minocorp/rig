@@ -533,15 +533,15 @@ private enum RecordingEngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .displayNotFound:
-            return "Could not match target display for screen recording."
+            return String(localized: "Could not match target display for screen recording.")
         case .writerSetupFailed(let msg):
-            return "Failed to configure video writer: \(msg)"
+            return String(localized: "The recording could not start (\(msg)).")
         case .writerFailed:
-            return "The recording could not be written. Check that the save folder is available and has free space."
+            return String(localized: "The recording could not be written. Check that the save folder is available and has free space.")
         case .gifDestinationFailed:
-            return "Failed to create animated GIF file."
+            return String(localized: "Failed to create animated GIF file.")
         case .noFramesCaptured:
-            return "No video frames were captured."
+            return String(localized: "No video frames were captured.")
         }
     }
 }
@@ -952,6 +952,7 @@ private struct RecordingStopPillView: View {
             }
             .buttonStyle(.borderless)
             .help("Cancel")
+            .accessibilityLabel("Cancel")
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

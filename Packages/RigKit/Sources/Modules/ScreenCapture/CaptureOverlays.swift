@@ -166,7 +166,7 @@ public final class AreaSelectionOverlayController {
 
     public init() {}
 
-    public func beginSelection(modeTitle: String, completion: @escaping (AreaSelectionResult?) -> Void) {
+    public func beginSelection(modeTitle: LocalizedStringResource, completion: @escaping (AreaSelectionResult?) -> Void) {
         cancel()
         self.completion = completion
 
@@ -190,7 +190,7 @@ public final class AreaSelectionOverlayController {
             let view = AreaSelectionView(
                 frame: NSRect(origin: .zero, size: screen.frame.size),
                 screen: screen,
-                modeTitle: modeTitle,
+                modeTitle: String(localized: modeTitle),
                 onComplete: { [weak self] localRect in
                     let globalRect = NSRect(
                         x: screen.frame.minX + localRect.minX,
@@ -408,7 +408,7 @@ private final class AreaSelectionView: NSView {
                 guides.line(to: NSPoint(x: bounds.width, y: pt.y))
                 guides.stroke()
 
-                let hudText = "\(modeTitle) · Drag to select"
+                let hudText = String(localized: "\(modeTitle) · Drag to select")
                 drawHUDLabel(hudText, near: NSPoint(x: pt.x + 14, y: pt.y - 34))
             }
         }
@@ -750,7 +750,8 @@ private final class ColorPickerLoupeView: NSView {
         outerRing.stroke()
 
         let primaryLine = picked.formatted(as: format)
-        let secondaryLine = format == .hex ? "\(picked.rgbString)  ·  Tab Format" : "\(picked.hexString)  ·  Tab Format"
+        let changeFormat = String(localized: "Tab to change format")
+        let secondaryLine = format == .hex ? "\(picked.rgbString)  ·  \(changeFormat)" : "\(picked.hexString)  ·  \(changeFormat)"
         let pAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -982,7 +983,7 @@ private final class PixelRulerView: NSView {
             guides.stroke()
 
             if dragStart == nil {
-                drawBadge("Drag to measure", at: NSPoint(x: pt.x + 14, y: pt.y + 14))
+                drawBadge(String(localized: "Drag to measure"), at: NSPoint(x: pt.x + 14, y: pt.y + 14))
             }
         }
 
@@ -1016,7 +1017,8 @@ private final class PixelRulerView: NSView {
             let wPx = Int((rect.width * scaleFactor).rounded())
             let hPx = Int((rect.height * scaleFactor).rounded())
 
-            let summary = "\(wPt) × \(hPt) pt  ·  \(wPx) × \(hPx) px  ·  C Copy"
+            let size = "\(wPt) × \(hPt) pt  ·  \(wPx) × \(hPx) px"
+            let summary = String(localized: "\(size)  ·  C to copy")
             drawBadge(summary, at: NSPoint(x: rect.minX, y: rect.maxY + 10))
         }
     }
@@ -1213,7 +1215,7 @@ private struct QuickAccessCardView: View {
                     }
 
                 HStack(spacing: 6) {
-                    Text("\(pixelWidth) × \(pixelHeight)")
+                    Text(verbatim: "\(pixelWidth) × \(pixelHeight)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
@@ -1229,6 +1231,7 @@ private struct QuickAccessCardView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Close")
+                    .accessibilityLabel("Close")
                 }
                 .padding(6)
             }
@@ -1249,7 +1252,7 @@ private struct QuickAccessCardView: View {
         }
     }
 
-    private func quickActionButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func quickActionButton(_ title: LocalizedStringResource, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
@@ -1428,8 +1431,8 @@ private final class PinnedImageContentView: NSView {
         return menu
     }
 
-    private func makeItem(_ title: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    private func makeItem(_ title: LocalizedStringResource, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: String(localized: title), action: action, keyEquivalent: "")
         item.target = self
         return item
     }

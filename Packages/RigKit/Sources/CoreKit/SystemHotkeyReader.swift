@@ -15,7 +15,7 @@ public struct SystemHotkeyConflict: Sendable, Equatable, Identifiable {
 }
 
 public enum SystemHotkeyReader {
-    private static let knownNames: [Int: String] = [
+    private static let knownNames: [Int: LocalizedStringResource] = [
         7: "Move focus to the menu bar",
         8: "Move focus to the Dock",
         9: "Move focus to active or next window",
@@ -78,7 +78,7 @@ public enum SystemHotkeyReader {
             if (modMask & (1 << 20)) != 0 { mods.append("command") }
 
             let spec = HotkeySpec(keyCode: keyCode, modifiers: mods)
-            let name = knownNames[symbolicID] ?? "macOS Shortcut #\(symbolicID)"
+            let name = String(localized: knownNames[symbolicID] ?? "macOS Shortcut #\(symbolicID)")
             results.append(SystemHotkeyConflict(symbolicID: symbolicID, systemName: name, spec: spec))
         }
         return results.sorted { $0.symbolicID < $1.symbolicID }

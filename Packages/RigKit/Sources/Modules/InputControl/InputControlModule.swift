@@ -16,8 +16,8 @@ public enum SideButtonNavStyle: String, Codable, CaseIterable, Sendable, Identif
 
     public var title: String {
         switch self {
-        case .brackets: return "⌘[ and ⌘]"
-        case .arrows: return "⌘← and ⌘→"
+        case .brackets: return "⌘[  ⌘]"
+        case .arrows: return "⌘←  ⌘→"
         }
     }
 }
@@ -31,9 +31,9 @@ public enum MiddleButtonMode: String, Codable, CaseIterable, Sendable, Identifia
 
     public var title: String {
         switch self {
-        case .off: return "Off"
-        case .missionControl: return "Mission Control"
-        case .spacesGesture: return "Mission Control and Spaces"
+        case .off: return String(localized: "Off")
+        case .missionControl: return String(localized: "Mission Control")
+        case .spacesGesture: return String(localized: "Mission Control and Spaces")
         }
     }
 }
@@ -47,9 +47,9 @@ public enum InputSourceMode: String, Codable, CaseIterable, Sendable, Identifiab
 
     public var title: String {
         switch self {
-        case .off: return "Off"
-        case .remember: return "Remember per app"
-        case .rules: return "Use app rules"
+        case .off: return String(localized: "Off")
+        case .remember: return String(localized: "Remember per app")
+        case .rules: return String(localized: "Use app rules")
         }
     }
 }
@@ -64,7 +64,9 @@ struct InputControlConfig: ModuleConfig {
     var reverseMouseScroll: Bool
     var scrollMultiplier: Double
     var smoothScroll: Bool
-    var linearPointer: Bool
+    /// From versions that had their own linear pointer setting; true until the user has been
+    /// told to use the macOS one instead.
+    var linearPointer: Bool?
     var sideButtonNavigation: Bool
     var sideButtonStyle: SideButtonNavStyle
     var middleButtonMode: MiddleButtonMode
@@ -81,7 +83,6 @@ struct InputControlConfig: ModuleConfig {
         self.reverseMouseScroll = true
         self.scrollMultiplier = 1.0
         self.smoothScroll = false
-        self.linearPointer = false
         self.sideButtonNavigation = true
         self.sideButtonStyle = .brackets
         self.middleButtonMode = .off
@@ -108,7 +109,7 @@ struct InputControlConfig: ModuleConfig {
         self.reverseMouseScroll = try c.decodeIfPresent(Bool.self, forKey: .reverseMouseScroll) ?? true
         self.scrollMultiplier = try c.decodeIfPresent(Double.self, forKey: .scrollMultiplier) ?? 1.0
         self.smoothScroll = try c.decodeIfPresent(Bool.self, forKey: .smoothScroll) ?? false
-        self.linearPointer = try c.decodeIfPresent(Bool.self, forKey: .linearPointer) ?? false
+        self.linearPointer = try c.decodeIfPresent(Bool.self, forKey: .linearPointer) == true ? true : nil
         self.sideButtonNavigation = try c.decodeIfPresent(Bool.self, forKey: .sideButtonNavigation) ?? true
         self.sideButtonStyle = try c.decodeIfPresent(SideButtonNavStyle.self, forKey: .sideButtonStyle) ?? .brackets
         self.middleButtonMode = try c.decodeIfPresent(MiddleButtonMode.self, forKey: .middleButtonMode) ?? .off
@@ -281,6 +282,7 @@ public final class InputControlModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.input,
         name: "Keyboard & Mouse",
+        summary: "Change scrolling, mouse buttons and the Caps Lock key",
         symbolName: "keyboard",
         requiredPermissions: [.accessibility],
         inputLanes: [.keyboard, .pointer],
@@ -316,6 +318,25 @@ public final class InputControlModule: UtilityModule {
         installInputSourceObservers(rt)
         // Hold the effects before start returns, so the boot reconcile sees them claimed.
         await effectTask?.value
+        retireLinearPointer(rt)
+    }
+
+    /// Undoing the setting itself needs nothing here: nobody claims the old effect after
+    /// launch, so `SystemEffects` puts back the values it saved.
+    private func retireLinearPointer(_ rt: ModuleRuntime) {
+        guard config.linearPointer == true else { return }
+        config.linearPointer = nil
+        rt.config.save(config)
+        NoticeController.shared.show(
+            symbol: "computermouse",
+            title: "Rig No Longer Changes Pointer Acceleration",
+            detail: "macOS now has its own setting. To keep acceleration off, turn it off under Mouse > Advanced.",
+            action: .init("Open Mouse Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Mouse-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        )
     }
 
     public func willStop(_ rt: ModuleRuntime) async {
@@ -326,7 +347,7 @@ public final class InputControlModule: UtilityModule {
         effectTask = nil
         runtime = nil
         // The runtime removes the input handlers and observers and releases the Caps Lock
-        // mapping and the pointer settings when it closes.
+        // mapping when it closes.
     }
 
     public func configDidChange(_ rt: ModuleRuntime) async {
@@ -367,8 +388,7 @@ public final class InputControlModule: UtilityModule {
 
     /// Holds or releases the persistent effects through the journal (§5): only Rig's Caps
     /// Lock pair is added or removed and the user's other mappings stay (C4), the real state
-    /// decides instead of a cached flag (C1), and pointer settings are restored only while
-    /// they are still Rig's (C9). Changes run one after another.
+    /// decides instead of a cached flag (C1). Changes run one after another.
     private func applyEffects(_ cfg: InputControlConfig) {
         guard let runtime else { return }
         let previous = effectTask
@@ -376,11 +396,10 @@ public final class InputControlModule: UtilityModule {
             await previous?.value
             guard let self, runtime.isOpen else { return }
             await self.setEffect(.hidKeyMapping(.capsLockToF18), held: cfg.hyperkeyEnabled, title: "Hyper key", runtime)
-            await self.setEffect(.pointerLinear, held: cfg.linearPointer, title: "Linear pointer", runtime)
         }
     }
 
-    private func setEffect(_ effect: SystemEffect, held: Bool, title: String, _ runtime: ModuleRuntime) async {
+    private func setEffect(_ effect: SystemEffect, held: Bool, title: LocalizedStringResource, _ runtime: ModuleRuntime) async {
         let key = "effect.\(effect.kind.rawValue)"
         guard held else {
             await runtime.effects.release(effect)
@@ -393,7 +412,7 @@ public final class InputControlModule: UtilityModule {
         } catch RuntimeError.closed {
             return
         } catch {
-            runtime.degrade("\(title): \(error)", key: key)
+            runtime.degrade("\(String(localized: title)): \(String(describing: error))", key: key)
         }
     }
 
@@ -698,8 +717,8 @@ public final class InputControlModule: UtilityModule {
                let info = availableInputSources.first(where: { $0.id == targetID }) {
                 HUDController.shared.show(
                     symbol: "globe",
-                    title: info.shortLabel,
-                    subtitle: info.localizedName,
+                    title: .verbatim(info.shortLabel),
+                    subtitle: .verbatim(info.localizedName),
                     duration: 0.85
                 )
             }
@@ -723,8 +742,8 @@ public final class InputControlModule: UtilityModule {
         if !wasAuto && config.showInputSourceHUD {
             HUDController.shared.show(
                 symbol: "globe",
-                title: current.shortLabel,
-                subtitle: current.localizedName,
+                title: .verbatim(current.shortLabel),
+                subtitle: .verbatim(current.localizedName),
                 duration: 0.85
             )
         }
@@ -919,7 +938,6 @@ private struct InputControlSettingsView: View {
 
         Section {
             DisclosureGroup("Advanced") {
-                SettingsToggle("Linear pointer acceleration", isOn: binding(\.linearPointer))
                 LabeledContent("Mouse scroll speed") {
                     HStack {
                         Slider(

@@ -14,11 +14,11 @@ public enum ConfigLoadIssue: Equatable, Sendable {
         switch self {
         case .corrupt(let backup, _):
             if let backup {
-                return "config.json could not be read, so Rig started with default settings. A copy was saved as \(backup.lastPathComponent)."
+                return String(localized: "config.json could not be read, so Rig started with default settings. A copy was saved as \(backup.lastPathComponent).")
             }
-            return "config.json could not be read, so Rig started with default settings."
+            return String(localized: "config.json could not be read, so Rig started with default settings.")
         case .unreadable(let detail):
-            return "config.json could not be opened (\(detail)). Rig is using default settings and will not change the file."
+            return String(localized: "config.json could not be opened (\(detail)). Rig is using default settings and will not change the file.")
         }
     }
 }

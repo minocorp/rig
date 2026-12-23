@@ -132,6 +132,7 @@ public final class AudioControlModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.audioControl,
         name: "Audio",
+        summary: "Set the volume of each app and mute the microphone",
         symbolName: "speaker.wave.2",
         optionalPermissions: [.audioCapture],
         supportsControlCenter: true
@@ -148,7 +149,7 @@ public final class AudioControlModule: UtilityModule {
         HotkeyDescriptor(
             id: "audioControl.toggleMicMute",
             moduleID: RigModuleID.audioControl,
-            moduleName: "Audio",
+            moduleName: AudioControlModule.descriptor.name,
             actionTitle: "Toggle microphone mute",
             usesCarbonEngine: true
         )
@@ -475,14 +476,14 @@ public final class AudioControlModule: UtilityModule {
                     HUDController.shared.show(
                         symbol: muted ? "mic.slash.fill" : "mic.fill",
                         title: muted ? "Microphone Muted" : "Microphone Live",
-                        subtitle: result.inputName
+                        subtitle: .verbatim(result.inputName)
                     )
                 }
             case .none:
                 self.state.isMicMuted = previous
                 self.updateMicMenuBarIcon()
                 if showHUD {
-                    HUDController.shared.show(symbol: "mic.slash", title: "No Microphone", subtitle: "No active input device")
+                    NoticeController.shared.show(symbol: "mic.slash", title: "No Microphone", detail: "No active input device")
                 }
             }
         }
@@ -560,7 +561,7 @@ public final class AudioControlModule: UtilityModule {
     private func updateMicMenuBarIcon() {
         guard let button = micStatusItem?.button else { return }
         let symbol = state.isMicMuted ? "mic.slash.fill" : "mic.fill"
-        let desc = state.isMicMuted ? "Unmute microphone" : "Mute microphone"
+        let desc = state.isMicMuted ? String(localized: "Unmute microphone") : String(localized: "Mute microphone")
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: desc)
         button.toolTip = desc
         button.contentTintColor = state.isMicMuted ? .systemRed : nil
@@ -616,7 +617,7 @@ public final class AudioControlModule: UtilityModule {
             let runningApp = runningApps[process.pid]
             let displayName = runningApp?.localizedName
                 ?? candidate.bundleID?.split(separator: ".").last.map(String.init)
-                ?? "Process \(process.pid)"
+                ?? String(localized: "Process \(String(process.pid))")
             if let icon = runningApp?.icon ?? appIconCache[candidate.key] {
                 icons[candidate.key] = icon
             }
@@ -894,9 +895,11 @@ private struct AudioSoundCard: View {
                         .rotationEffect(.degrees(showsApps ? 90 : 0))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(showsApps ? "Hide app volumes" : "Show app volumes")
             }
         } content: {
             ControlSlider(
+                "Volume",
                 symbolName: state.masterMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                 value: Binding(
                     get: { state.masterVolume },
@@ -907,6 +910,7 @@ private struct AudioSoundCard: View {
             if showsApps {
                 ForEach(apps) { app in
                     ControlAppSlider(
+                        app.name,
                         icon: module.icon(for: app.id) ?? NSWorkspace.shared.icon(for: .application),
                         value: Binding(
                             get: { app.profile.volume / 2 },
@@ -1051,8 +1055,8 @@ private struct AudioAppOptionsRow: View {
         .frame(width: 300)
     }
 
-    private func equalizerSlider(_ title: String, value: Double, apply: @escaping (inout AudioAppProfile, Double) -> Void) -> some View {
-        LabeledContent(title) {
+    private func equalizerSlider(_ title: LocalizedStringResource, value: Double, apply: @escaping (inout AudioAppProfile, Double) -> Void) -> some View {
+        LabeledContent {
             Slider(
                 value: Binding(
                     get: { value },
@@ -1064,6 +1068,9 @@ private struct AudioAppOptionsRow: View {
                 step: 0.5
             )
             .frame(width: 180)
+            .accessibilityLabel(Text(title))
+        } label: {
+            Text(title)
         }
     }
 }

@@ -9,7 +9,7 @@ import CoreUI
 struct RecoveryPane: View {
     let recovery: RecoveryCenter
 
-    @State private var exportMessage: String?
+    @State private var exportMessage: LocalizedStringResource?
     @State private var isExporting = false
 
     var body: some View {
@@ -33,7 +33,7 @@ struct RecoveryPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 520)
+        .frame(width: SettingsPane.width, height: 520)
         .onAppear { recovery.reload() }
     }
 
@@ -92,18 +92,18 @@ struct RecoveryPane: View {
             } else {
                 ForEach(recovery.recentCrashes) { crash in
                     LabeledContent {
-                        Text(crash.kind == .crash ? "Confidence: \(recovery.confidenceText(crash.confidence))" : recovery.kindText(crash.kind))
+                        Text(crash.kind == .crash ? String(localized: "Confidence: \(recovery.confidenceText(crash.confidence))") : recovery.kindText(crash.kind))
                             .foregroundStyle(.secondary)
                     } label: {
                         Text(recovery.moduleName(crash.module))
-                        Text(crash.time.formatted(date: .abbreviated, time: .shortened) + " · build \(crash.build)")
+                        Text(crash.time.formatted(date: .abbreviated, time: .shortened) + " · " + String(localized: "build \(crash.build)"))
                     }
                 }
             }
         }
     }
 
-    private var statusText: String {
+    private var statusText: LocalizedStringResource {
         switch recovery.autoRecovery {
         case .on:
             return "On. If Rig quits unexpectedly, it reopens within seconds and turns off a module that keeps crashing."

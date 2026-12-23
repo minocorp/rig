@@ -50,18 +50,19 @@ struct SwitcherKeyMachine: Sendable {
     }
 
     /// The modifier that turns W, M and Q into window actions; without it they are search
-    /// text. ⌘, unless the shortcut itself is held with ⌘.
+    /// text. ⌘, or the first modifier the shortcut itself is not held with.
     static func actionModifier(for spec: HotkeySpec?) -> String? {
         let held = spec?.modifiers ?? []
-        return ["command", "option", "control"].first { !held.contains($0) }
+        return ["command", "option", "control", "shift"].first { !held.contains($0) }
     }
 
-    static func actionModifierSymbol(for spec: HotkeySpec?) -> String {
+    static func actionModifierSymbol(for spec: HotkeySpec?) -> String? {
         switch actionModifier(for: spec) {
         case "command": "⌘"
         case "option": "⌥"
         case "control": "⌃"
-        default: ""
+        case "shift": "⇧"
+        default: nil
         }
     }
 

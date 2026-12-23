@@ -147,13 +147,13 @@ private enum MonitorFormat {
     }
 
     static func timeRemaining(_ minutes: Int) -> String {
-        guard minutes > 0 else { return "Calculating" }
+        guard minutes > 0 else { return String(localized: "Calculating") }
         let h = minutes / 60
         let m = minutes % 60
         if h > 0 {
-            return "\(h)h \(m)m"
+            return String(localized: "\(h)h \(m)m")
         }
-        return "\(m)m"
+        return String(localized: "\(m)m")
     }
 }
 
@@ -384,6 +384,7 @@ public final class SystemMonitorModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.systemMonitor,
         name: "System Monitor",
+        summary: "See CPU, memory and network use",
         symbolName: "gauge.with.dots.needle.33percent",
         supportsControlCenter: true
     )
@@ -576,7 +577,7 @@ public final class SystemMonitorModule: UtilityModule {
                 if let button = item.button {
                     button.target = self
                     button.action = #selector(statusItemClicked(_:))
-                    button.toolTip = "System Monitor — Click for live telemetry"
+                    button.toolTip = String(localized: "System Monitor")
                     view.frame = NSRect(x: 0, y: 0, width: width, height: 22)
                     button.addSubview(view)
                 }
@@ -794,9 +795,10 @@ private struct SystemTelemetryPopoverView: View {
     @State private var processTab: ProcessTab = .cpu
 
     enum ProcessTab: String, CaseIterable, Identifiable {
-        case cpu = "CPU"
-        case memory = "Memory"
+        case cpu
+        case memory
         var id: String { rawValue }
+        var title: LocalizedStringResource { self == .cpu ? "CPU" : "Memory" }
     }
 
     var body: some View {
@@ -816,6 +818,7 @@ private struct SystemTelemetryPopoverView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Open Activity Monitor")
+                .accessibilityLabel("Open Activity Monitor")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -843,16 +846,16 @@ private struct SystemTelemetryPopoverView: View {
                             title: "Memory",
                             value: String(format: "%.0f%%", m.memoryUsagePercent),
                             detail: m.swapUsedBytes > 0
-                                ? "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) · Swap \(MonitorFormat.bytesGB(m.swapUsedBytes))"
-                                : "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) of \(MonitorFormat.bytesGB(m.memoryTotalBytes))",
+                                ? String(localized: "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) · Swap \(MonitorFormat.bytesGB(m.swapUsedBytes))")
+                                : String(localized: "\(MonitorFormat.bytesGB(m.memoryUsedBytes)) of \(MonitorFormat.bytesGB(m.memoryTotalBytes))"),
                             values: state.memoryHistory.values,
                             color: MonitorPalette.memory,
                             maxValue: 100
                         )
                         sparkCard(
                             title: "Disk",
-                            value: "\(MonitorFormat.bytesGB(m.diskFreeBytes)) free",
-                            detail: "Read \(MonitorFormat.rateCompact(m.diskReadBytesPerSec)) · Write \(MonitorFormat.rateCompact(m.diskWriteBytesPerSec))",
+                            value: String(localized: "\(MonitorFormat.bytesGB(m.diskFreeBytes)) free"),
+                            detail: String(localized: "Read \(MonitorFormat.rateCompact(m.diskReadBytesPerSec)) · Write \(MonitorFormat.rateCompact(m.diskWriteBytesPerSec))"),
                             values: state.diskReadHistory.values,
                             secondaryValues: state.diskWriteHistory.values,
                             color: MonitorPalette.diskRead,
@@ -944,7 +947,7 @@ private struct SystemTelemetryPopoverView: View {
                                 Spacer()
                                 Picker("Sort by", selection: $processTab) {
                                     ForEach(ProcessTab.allCases) { tab in
-                                        Text(tab.rawValue).tag(tab)
+                                        Text(tab.title).tag(tab)
                                     }
                                 }
                                 .pickerStyle(.segmented)
@@ -1007,7 +1010,7 @@ private struct SystemTelemetryPopoverView: View {
     }
 
     private func sparkCard(
-        title: String,
+        title: LocalizedStringResource,
         value: String,
         detail: String?,
         values: [Double],
@@ -1049,7 +1052,7 @@ private struct SystemTelemetryPopoverView: View {
             .background(.quaternary, in: .rect(cornerRadius: 8, style: .continuous))
     }
 
-    private func sensorCell(label: String, value: String) -> some View {
+    private func sensorCell(label: LocalizedStringResource, value: String) -> some View {
         VStack(spacing: 2) {
             Text(label)
                 .font(.caption2)

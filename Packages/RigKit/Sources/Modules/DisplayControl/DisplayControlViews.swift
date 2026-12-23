@@ -7,10 +7,17 @@ struct DisplayControlCard: View {
     let module: DisplayControlModule
     let state: DisplayControlState
 
+    /// With one display the symbols say enough; with more, each slider needs a name.
+    private func caption(_ name: String) -> String? {
+        state.appleDisplays.count + state.externalDisplays.count > 1 ? name : nil
+    }
+
     var body: some View {
         ControlCard("Display", accessory: { inputMenu }) {
             ForEach(state.appleDisplays) { display in
                 ControlSlider(
+                    "Brightness of \(display.name)",
+                    caption: caption(display.name),
                     symbolName: "sun.max.fill",
                     value: Binding(
                         get: { display.brightness },
@@ -20,7 +27,9 @@ struct DisplayControlCard: View {
             }
             ForEach(state.externalDisplays) { display in
                 ControlSlider(
-                    symbolName: "display",
+                    "Brightness of \(display.name)",
+                    caption: caption(display.name),
+                    symbolName: "sun.max.fill",
                     value: Binding(
                         get: { Double(display.brightness) / 100 },
                         set: { module.setExternalBrightness(displayIndex: display.index, percent: Self.percent($0)) }
@@ -28,6 +37,7 @@ struct DisplayControlCard: View {
                 )
                 if display.supportsDDC {
                     ControlSlider(
+                        "Volume of \(display.name)",
                         symbolName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                         value: Binding(
                             get: { Double(display.volume) / 100 },
@@ -64,6 +74,8 @@ struct DisplayControlCard: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .help("Input Source")
+            .accessibilityLabel("Input Source")
         }
     }
 }
@@ -176,7 +188,7 @@ private struct VirtualDisplaysSheet: View {
     let state: DisplayControlState
 
     @Environment(\.dismiss) private var dismiss
-    @State private var customName = "Virtual Display"
+    @State private var customName = String(localized: "Virtual Display")
     @State private var customWidth = 2560
     @State private var customHeight = 1440
     @State private var customHiDPI = true
@@ -203,7 +215,7 @@ private struct VirtualDisplaysSheet: View {
                     SettingsToggle("HiDPI", isOn: $customHiDPI)
                     Button("Create") {
                         module.createVirtualDisplay(
-                            name: customName.isEmpty ? "Virtual Display" : customName,
+                            name: customName.isEmpty ? String(localized: "Virtual Display") : customName,
                             width: UInt32(max(640, min(7680, customWidth))),
                             height: UInt32(max(480, min(4320, customHeight))),
                             ppi: customHiDPI ? 184 : 110,
@@ -211,7 +223,7 @@ private struct VirtualDisplaysSheet: View {
                         )
                     }
                     if let error = state.lastVirtualDisplayError {
-                        SettingsNotice(error)
+                        SettingsNotice(.verbatim(error))
                     }
                 }
 
@@ -220,7 +232,7 @@ private struct VirtualDisplaysSheet: View {
                         ForEach(state.virtualDisplays) { display in
                             LabeledContent(display.name) {
                                 HStack {
-                                    Text("\(display.width) × \(display.height)")
+                                    Text(verbatim: "\(display.width) × \(display.height)")
                                         .foregroundStyle(.secondary)
                                     RemoveButton { module.removeVirtualDisplay(id: display.id) }
                                 }

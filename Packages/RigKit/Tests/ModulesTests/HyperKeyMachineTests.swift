@@ -123,3 +123,24 @@ struct InputControlConfigTests {
         #expect(config.reverseMouseScroll == false)
     }
 }
+
+struct LinearPointerRetirementTests {
+    private func decode(_ stored: [String: JSONValue]) -> InputControlConfig {
+        LenientConfigDecoder.decode(InputControlConfig.self, from: stored, default: InputControlConfig())
+    }
+
+    /// Only someone who used the old setting is told that it moved to macOS.
+    @Test func onlyAnOldTrueIsKept() {
+        #expect(decode(["linearPointer": .bool(true)]).linearPointer == true)
+        #expect(decode(["linearPointer": .bool(false)]).linearPointer == nil)
+        #expect(decode([:]).linearPointer == nil)
+    }
+
+    @Test func onceToldTheKeyIsGone() throws {
+        var config = decode(["linearPointer": .bool(true), "smoothScroll": .bool(true)])
+        config.linearPointer = nil
+        let saved = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(config))
+        #expect(saved["linearPointer"] == nil)
+        #expect(saved["smoothScroll"] == .bool(true))
+    }
+}

@@ -14,12 +14,12 @@ public enum SystemPermission: String, Codable, Hashable, Sendable, CaseIterable,
 
     public var displayName: String {
         switch self {
-        case .accessibility: return "Accessibility"
-        case .screenRecording: return "Screen Recording"
-        case .audioCapture: return "System Audio Recording"
-        case .inputMonitoring: return "Input Monitoring"
-        case .fullDiskAccess: return "Full Disk Access"
-        case .systemHelper: return "Rig Helper"
+        case .accessibility: return String(localized: "Accessibility")
+        case .screenRecording: return String(localized: "Screen Recording")
+        case .audioCapture: return String(localized: "System Audio Recording")
+        case .inputMonitoring: return String(localized: "Input Monitoring")
+        case .fullDiskAccess: return String(localized: "Full Disk Access")
+        case .systemHelper: return String(localized: "Rig Helper")
         }
     }
 
@@ -54,8 +54,8 @@ public enum ModuleFailureReason: Equatable, Sendable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .startTimeout: return "Did not finish starting within 10 seconds"
-        case .stopTimeout: return "Did not finish stopping within 10 seconds"
+        case .startTimeout: return String(localized: "Did not finish starting within 10 seconds")
+        case .stopTimeout: return String(localized: "Did not finish stopping within 10 seconds")
         case .threw(let message): return message
         }
     }
@@ -121,6 +121,8 @@ public struct ControlCenterItem: Identifiable {
 public struct ModuleDescriptor: Sendable, Equatable {
     public let id: String
     public let name: String
+    /// One line on what the module does, for onboarding and Settings.
+    public let summary: String
     public let symbolName: String
     public let requiredPermissions: Set<SystemPermission>
     public let optionalPermissions: Set<SystemPermission>
@@ -132,7 +134,8 @@ public struct ModuleDescriptor: Sendable, Equatable {
 
     public init(
         id: String,
-        name: String,
+        name: LocalizedStringResource,
+        summary: LocalizedStringResource = "",
         symbolName: String,
         requiredPermissions: Set<SystemPermission> = [],
         optionalPermissions: Set<SystemPermission> = [],
@@ -141,7 +144,8 @@ public struct ModuleDescriptor: Sendable, Equatable {
         supportsControlCenter: Bool = false
     ) {
         self.id = id
-        self.name = name
+        self.name = String(localized: name)
+        self.summary = String(localized: summary)
         self.symbolName = symbolName
         self.requiredPermissions = requiredPermissions
         self.optionalPermissions = optionalPermissions
@@ -174,6 +178,7 @@ public extension UtilityModule {
     var descriptor: ModuleDescriptor { Self.descriptor }
     var id: String { Self.descriptor.id }
     var name: String { Self.descriptor.name }
+    var summary: String { Self.descriptor.summary }
     var symbolName: String { Self.descriptor.symbolName }
     var requiredPermissions: Set<SystemPermission> { Self.descriptor.requiredPermissions }
     var optionalPermissions: Set<SystemPermission> { Self.descriptor.optionalPermissions }

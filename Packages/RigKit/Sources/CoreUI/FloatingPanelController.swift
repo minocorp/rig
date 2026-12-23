@@ -6,14 +6,23 @@ public final class FloatingPanelController<Content: View> {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<Content>?
     private var clickOutsideMonitor: Any?
+    private var ownWindowClickMonitor: Any?
     private var localKeyMonitor: Any?
     public var onDismiss: (() -> Void)?
+    /// Lets the keyboard reach a panel that does not take focus when it opens.
+    private let acceptsKeyFocus: Bool
 
     public var isVisible: Bool {
         panel?.isVisible ?? false
     }
 
-    public init() {}
+    public var frame: NSRect {
+        panel?.frame ?? .zero
+    }
+
+    public init(acceptsKeyFocus: Bool = false) {
+        self.acceptsKeyFocus = acceptsKeyFocus
+    }
 
     public func toggle(relativeTo anchorButton: NSStatusBarButton?, content: Content, size: NSSize) {
         if isVisible {
@@ -128,7 +137,8 @@ public final class FloatingPanelController<Content: View> {
             backing: .buffered,
             defer: false
         )
-        p.allowsKeyFocus = activatesKey
+        p.allowsKeyFocus = activatesKey || acceptsKeyFocus
+        p.becomesKeyOnlyIfNeeded = !activatesKey
         p.level = .statusBar
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -151,6 +161,14 @@ public final class FloatingPanelController<Content: View> {
                 self?.hide()
             }
         }
+        // The global monitor does not see clicks in Rig's own windows. Menus and popovers
+        // that belong to the panel cannot become main, so they do not close it.
+        ownWindowClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, let window = event.window, window !== self.panel, window.canBecomeMain {
+                self.hide()
+            }
+            return event
+        }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 self?.hide()
@@ -164,6 +182,10 @@ public final class FloatingPanelController<Content: View> {
         if let m = clickOutsideMonitor {
             NSEvent.removeMonitor(m)
             clickOutsideMonitor = nil
+        }
+        if let m = ownWindowClickMonitor {
+            NSEvent.removeMonitor(m)
+            ownWindowClickMonitor = nil
         }
         if let m = localKeyMonitor {
             NSEvent.removeMonitor(m)

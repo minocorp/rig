@@ -262,15 +262,15 @@ enum ProcessTapError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .tapCreationFailed(let s):
-            return "Could not create process audio tap (OSStatus \(s))."
+            return String(localized: "Could not create process audio tap (OSStatus \(s)).")
         case .tapUIDUnavailable:
-            return "Audio tap UID could not be queried."
+            return String(localized: "Audio tap UID could not be queried.")
         case .aggregateCreationFailed(let s):
-            return "Could not create private aggregate device (OSStatus \(s))."
+            return String(localized: "Could not create private aggregate device (OSStatus \(s)).")
         case .ioProcCreationFailed(let s):
-            return "Could not attach CoreAudio IOProc (OSStatus \(s))."
+            return String(localized: "Could not attach CoreAudio IOProc (OSStatus \(s)).")
         case .deviceStartFailed(let s):
-            return "Could not start aggregate audio device (OSStatus \(s))."
+            return String(localized: "Could not start aggregate audio device (OSStatus \(s)).")
         }
     }
 

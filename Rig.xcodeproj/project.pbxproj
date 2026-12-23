@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0243864E2E230D377126F2BC /* ModuleMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDFF67608D998BA0DB896634 /* ModuleMenu.swift */; };
 		07529A529F911A8A69991A2E /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 7C2C08CB45C52A676CF5ABAE /* PlatformCBridge */; };
 		1037454FAB8B9EFAA4994C55 /* ControlCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF40F0E71BAEAA270DF13A21 /* ControlCenterView.swift */; };
 		13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = CCD06982A182F5F974D3CCE5 /* ai.minocorp.rig.supervisor.plist */; };
@@ -20,6 +21,7 @@
 		4AFFDC022C2319CD7838C501 /* CoreUI in Frameworks */ = {isa = PBXBuildFile; productRef = A3614F494C26C9D609B15591 /* CoreUI */; };
 		4F7CC1D893C9B431C9C4F329 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = C2D78580AFEC03DDE650895A /* RigIPC */; };
 		54DF057D3E6FD5F0734EC233 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4B7AFB0650F3951AAE46F4 /* main.swift */; };
+		5AAEF2FF48F67EE738AFB115 /* AttentionCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1915A5DCD5415FFF115F6F5 /* AttentionCards.swift */; };
 		5DA04E78C90C0FDB6BD54A11 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29EE88F4D0CA3E0E4D0FA11A /* main.swift */; };
 		5E63A656FF99B08C0CF90B94 /* Supervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C7695D0589338FB737673B0 /* Supervisor.swift */; };
 		5F4CC9F6C9CE701B87942F5A /* DiagnosticsExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E7FB6CF34C311F6C592F65 /* DiagnosticsExporter.swift */; };
@@ -32,6 +34,7 @@
 		8A004D8CB4FEE91FA2D28B46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2C8F31EB193F6173D65B35 /* SettingsView.swift */; };
 		8FAE0710790311D18842E898 /* Modules in Frameworks */ = {isa = PBXBuildFile; productRef = 4B008594E7E42F8D20B52456 /* Modules */; };
 		926044B4AC06F321938302C8 /* PlatformCBridge in Frameworks */ = {isa = PBXBuildFile; productRef = A8F75E0BF871BE2D726B1AA3 /* PlatformCBridge */; };
+		9AF4E15B10DFD9329F5F2809 /* VoiceOverShortcutNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87118A0CC49ADEA1A89AF8B1 /* VoiceOverShortcutNotice.swift */; };
 		9C30AFA84A93A2E2A02AD7D2 /* RecoveryPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE32F7DCAC93666EF5DDA98 /* RecoveryPane.swift */; };
 		A7FAA031374C7FE2F7451809 /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3836B7E5B0B74EBA5BFE95B0 /* OnboardingWindowController.swift */; };
 		B1E26616891D5B201CEC5824 /* RigIPC in Frameworks */ = {isa = PBXBuildFile; productRef = 8FF92C2F1D044F2FB9047A80 /* RigIPC */; };
@@ -85,10 +88,10 @@
 		17A0864F22D6D381F8D552BE /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Library/LaunchAgents;
+			dstPath = Contents/Library/LaunchDaemons;
 			dstSubfolderSpec = 1;
 			files = (
-				13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */,
+				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -128,10 +131,10 @@
 		EC3250244014C5FB1963959C /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = Contents/Library/LaunchDaemons;
+			dstPath = Contents/Library/LaunchAgents;
 			dstSubfolderSpec = 1;
 			files = (
-				4AC1401A207218F8699B6401 /* ai.minocorp.rig.system-helper.plist in CopyFiles */,
+				13CFABA8E0CEE7C76BECA9BE /* ai.minocorp.rig.supervisor.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -150,16 +153,19 @@
 		6DB00471C4065AFB7DFA7E13 /* Rig.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rig.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6FC99171D8294A86D079FB54 /* SupervisorEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupervisorEnvironment.swift; sourceTree = "<group>"; };
 		808A615EE384E94F8E9DF1B9 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		87118A0CC49ADEA1A89AF8B1 /* VoiceOverShortcutNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOverShortcutNotice.swift; sourceTree = "<group>"; };
 		8EA521257E46BDF57733BF43 /* RigMonitorWorker.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = RigMonitorWorker.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		8FF071F59544E600ED43E757 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		95A4633AD0B9FB1938CEA3F4 /* ai.minocorp.rig.system-helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "ai.minocorp.rig.system-helper.plist"; sourceTree = "<group>"; };
 		9913C2A489E9787659E3BF97 /* RigSystemHelper */ = {isa = PBXFileReference; includeInIndex = 0; path = RigSystemHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		9C7695D0589338FB737673B0 /* Supervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Supervisor.swift; sourceTree = "<group>"; };
+		A1915A5DCD5415FFF115F6F5 /* AttentionCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionCards.swift; sourceTree = "<group>"; };
 		A7E82511D026920981C17F69 /* RigSupervisor */ = {isa = PBXFileReference; includeInIndex = 0; path = RigSupervisor; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA1EF3B2BA5B7A217DF4F22A /* RigDisplayWorker.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = RigDisplayWorker.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		B2C6676894EAD8D20FB3C580 /* CrashLabTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashLabTrigger.swift; sourceTree = "<group>"; };
 		B6012E312C4B5AF8AFB2D94A /* RigKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RigKit; path = Packages/RigKit; sourceTree = SOURCE_ROOT; };
 		CCD06982A182F5F974D3CCE5 /* ai.minocorp.rig.supervisor.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = ai.minocorp.rig.supervisor.plist; sourceTree = "<group>"; };
+		CDFF67608D998BA0DB896634 /* ModuleMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleMenu.swift; sourceTree = "<group>"; };
 		D4F58C68EB9003158470E312 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		DF40F0E71BAEAA270DF13A21 /* ControlCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlCenterView.swift; sourceTree = "<group>"; };
 		E27EF66A57BEFE0954B02701 /* StatusBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarController.swift; sourceTree = "<group>"; };
@@ -268,8 +274,11 @@
 		534AA8955DDE428EA708F50D /* ControlCenter */ = {
 			isa = PBXGroup;
 			children = (
+				A1915A5DCD5415FFF115F6F5 /* AttentionCards.swift */,
 				DF40F0E71BAEAA270DF13A21 /* ControlCenterView.swift */,
+				CDFF67608D998BA0DB896634 /* ModuleMenu.swift */,
 				E27EF66A57BEFE0954B02701 /* StatusBarController.swift */,
+				87118A0CC49ADEA1A89AF8B1 /* VoiceOverShortcutNotice.swift */,
 			);
 			path = ControlCenter;
 			sourceTree = "<group>";
@@ -589,9 +598,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5AAEF2FF48F67EE738AFB115 /* AttentionCards.swift in Sources */,
 				1037454FAB8B9EFAA4994C55 /* ControlCenterView.swift in Sources */,
 				7A99A88D5269FA01C1C2AD02 /* CrashLabTrigger.swift in Sources */,
 				5F4CC9F6C9CE701B87942F5A /* DiagnosticsExporter.swift in Sources */,
+				0243864E2E230D377126F2BC /* ModuleMenu.swift in Sources */,
 				A7FAA031374C7FE2F7451809 /* OnboardingWindowController.swift in Sources */,
 				BC94C5387D5404762196A559 /* RecoveryBanner.swift in Sources */,
 				B603A98386411EA85E58A136 /* RecoveryCenter.swift in Sources */,
@@ -601,6 +612,7 @@
 				3108BA45723B46D962C540A3 /* SettingsWindowController.swift in Sources */,
 				8548A5399E5788A02AF5A892 /* SparkleUpdater.swift in Sources */,
 				2F4CD5AD34AA375108637139 /* StatusBarController.swift in Sources */,
+				9AF4E15B10DFD9329F5F2809 /* VoiceOverShortcutNotice.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
