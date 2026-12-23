@@ -61,7 +61,7 @@ final class RigAppDelegate: NSObject, NSApplicationDelegate {
             if !self.host.configStore.config.hasCompletedOnboarding, self.host.configStore.loadIssue == nil {
                 let onboarding = OnboardingWindowController(host: self.host) { [weak self] in
                     self?.onboardingController = nil
-                    self?.settingsController.show(.modules)
+                    self?.statusBarController.showControlCenter()
                 }
                 self.onboardingController = onboarding
                 onboarding.show()

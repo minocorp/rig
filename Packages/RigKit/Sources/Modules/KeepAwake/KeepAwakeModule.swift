@@ -111,7 +111,7 @@ public final class KeepAwakeState {
     public var isRestoringSleep: Bool = false
     public var restoreSleepError: String?
 
-    public var tileStatus: String {
+    public var tileStatus: LocalizedStringResource {
         guard isActive else { return "Off" }
         guard reason == .manual || reason == nil, let remainingSeconds else { return "On" }
         let h = remainingSeconds / 3600
@@ -126,9 +126,9 @@ public final class KeepAwakeState {
         let h = remainingSeconds / 3600
         let m = (remainingSeconds % 3600) / 60
         if h > 0 {
-            return "\(h)h\(m > 0 ? "\(m)m" : "")"
+            return m > 0 ? String(localized: "\(h)h \(m)m") : String(localized: "\(h)h")
         }
-        return "\(max(1, m))m"
+        return String(localized: "\(max(1, m))m")
     }
 }
 
@@ -191,6 +191,7 @@ public final class KeepAwakeModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.keepAwake,
         name: "Keep Awake",
+        summary: "Stop the Mac from sleeping",
         symbolName: "cup.and.saucer",
         optionalPermissions: [.systemHelper],
         effects: [.clamshellSleep],
@@ -208,7 +209,7 @@ public final class KeepAwakeModule: UtilityModule {
         HotkeyDescriptor(
             id: "keepAwake.toggle",
             moduleID: RigModuleID.keepAwake,
-            moduleName: "Keep Awake",
+            moduleName: KeepAwakeModule.descriptor.name,
             actionTitle: "Toggle Keep Awake",
             usesCarbonEngine: true
         )
@@ -394,7 +395,7 @@ public final class KeepAwakeModule: UtilityModule {
         manualACOverride = false
 
         let targetEndDate: Date? = minutes > 0 ? Date().addingTimeInterval(TimeInterval(minutes * 60)) : nil
-        let subtitle: String
+        let subtitle: LocalizedStringResource
         if minutes == 0 {
             subtitle = "Indefinitely"
         } else if minutes >= 60 && minutes % 60 == 0 {
@@ -501,7 +502,7 @@ public final class KeepAwakeModule: UtilityModule {
 
     // MARK: Session
 
-    private func beginSession(_ next: Session, hudSubtitle: String?) {
+    private func beginSession(_ next: Session, hudSubtitle: LocalizedStringResource?) {
         session = next
         updateCountdown()
         guard let rt = runtime else { return }
@@ -512,7 +513,7 @@ public final class KeepAwakeModule: UtilityModule {
             if self.state.isActive, self.session == next {
                 HUDController.shared.show(symbol: "cup.and.saucer.fill", title: "Keep Awake On", subtitle: hudSubtitle)
             } else if self.session == nil, self.assertionRefused {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Keep Awake Failed", subtitle: "macOS refused the power assertion")
+                NoticeController.shared.show(title: "Keep Awake Failed", detail: "macOS refused the request")
             }
         }
     }
@@ -690,10 +691,11 @@ public final class KeepAwakeModule: UtilityModule {
             break
         case .stopForLowBattery(let percent):
             endSession()
-            HUDController.shared.show(
+            // Stays on screen: this happens on its own, often while nobody is looking.
+            NoticeController.shared.show(
                 symbol: "battery.25percent",
                 title: "Keep Awake Off",
-                subtitle: "Battery at \(percent)%"
+                detail: "Battery at \(percent)%"
             )
         case .activate(let reason):
             beginSession(Session(reason: reason, endDate: nil), hudSubtitle: nil)
@@ -754,9 +756,9 @@ public final class KeepAwakeModule: UtilityModule {
                     self.answerStaleSleepOffer()
                     HUDController.shared.show(symbol: "moon.zzz", title: "Sleep Restored")
                 } else {
-                    let detail = holdMessage ?? releaseMessage ?? "sleep is still disabled"
+                    let detail = holdMessage ?? releaseMessage ?? String(localized: "sleep is still disabled")
                     rt.log.error("could not restore system sleep: \(detail, privacy: .public)")
-                    self.state.restoreSleepError = "Could not restore sleep (\(detail))."
+                    self.state.restoreSleepError = String(localized: "Could not restore sleep (\(detail)).")
                 }
             }
             self?.state.isRestoringSleep = false
@@ -797,7 +799,7 @@ public final class KeepAwakeModule: UtilityModule {
     private func updateMenuBarIcon() {
         guard let button = statusItem?.button else { return }
         let symbol = state.isActive ? "cup.and.saucer.fill" : "cup.and.saucer"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Keep Awake")
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: String(localized: "Keep Awake"))
         button.imagePosition = .imageLeading
         if let label = state.compactMenuBarLabel {
             button.title = " \(label)"
@@ -805,7 +807,7 @@ public final class KeepAwakeModule: UtilityModule {
         } else {
             button.title = ""
         }
-        button.toolTip = "Keep Awake"
+        button.toolTip = String(localized: "Keep Awake")
     }
 
     private func removeMenuBarItem() {
@@ -836,7 +838,7 @@ private struct KeepAwakeTile: View {
     let module: KeepAwakeModule
     let state: KeepAwakeState
 
-    private let durations: [(title: String, minutes: Int)] = [
+    private let durations: [(title: LocalizedStringResource, minutes: Int)] = [
         ("15 Minutes", 15), ("30 Minutes", 30), ("1 Hour", 60), ("2 Hours", 120), ("Indefinitely", 0)
     ]
 
@@ -888,7 +890,7 @@ private struct KeepAwakeSettingsView: View {
                     module.restoreSystemSleep()
                 }
                 if let error = state.restoreSleepError {
-                    SettingsNotice(error, severity: .error)
+                    SettingsNotice(.verbatim(error), severity: .error)
                 }
                 Button("Keep Sleep Off") {
                     module.dismissStaleSleepOffer()

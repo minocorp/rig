@@ -21,14 +21,14 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .arrow: return "Arrow"
-        case .rectangle: return "Rectangle"
-        case .ellipse: return "Ellipse"
-        case .freehand: return "Freehand"
-        case .highlight: return "Highlight"
-        case .text: return "Text"
-        case .stepCounter: return "Step"
-        case .redact: return "Redact"
+        case .arrow: return String(localized: "Arrow")
+        case .rectangle: return String(localized: "Rectangle")
+        case .ellipse: return String(localized: "Ellipse")
+        case .freehand: return String(localized: "Freehand")
+        case .highlight: return String(localized: "Highlight")
+        case .text: return String(localized: "Text")
+        case .stepCounter: return String(localized: "Step")
+        case .redact: return String(localized: "Redact")
         }
     }
 
@@ -54,8 +54,8 @@ public enum RedactionStyle: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .pixelate: return "Pixelate"
-        case .blur: return "Blur"
+        case .pixelate: return String(localized: "Pixelate")
+        case .blur: return String(localized: "Blur")
         }
     }
 }
@@ -537,7 +537,7 @@ public final class CaptureAnnotationWindowController: NSObject, NSWindowDelegate
             backing: .buffered,
             defer: false
         )
-        win.title = "Annotate"
+        win.title = String(localized: "Annotate")
         win.minSize = NSSize(width: 700, height: 480)
         win.isReleasedWhenClosed = false
         win.delegate = self
@@ -760,7 +760,7 @@ private struct CaptureAnnotationView: View {
 
     private var footerBar: some View {
         HStack(spacing: 10) {
-            Text("\(document.baseImage.width) × \(document.baseImage.height) px")
+            Text(verbatim: "\(document.baseImage.width) × \(document.baseImage.height) px")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
 

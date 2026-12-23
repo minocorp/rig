@@ -480,8 +480,9 @@ public final class ModuleRuntime {
     // MARK: Health
 
     /// Marks part of the module as not working. `key` lets a later `recover(key:)` clear it.
-    public func degrade(_ reason: String, key: String = "module") {
+    public func degrade(_ reason: LocalizedStringResource, key: String = "module") {
         guard isOpen else { return }
+        let reason = String(localized: reason)
         if let index = degradations.firstIndex(where: { $0.key == key }) {
             guard degradations[index].reason != reason else { return }
             degradations[index].reason = reason
@@ -638,7 +639,7 @@ public final class ModuleRuntime {
             recover(key: "blocking.\(name)")
             return value
         } catch RuntimeError.timedOut(let what) {
-            degrade("\(what) timed out", key: "blocking.\(what)")
+            degrade("Took too long: \(what)", key: "blocking.\(what)")
             throw RuntimeError.timedOut(what)
         }
     }

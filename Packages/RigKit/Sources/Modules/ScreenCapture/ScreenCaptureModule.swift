@@ -88,7 +88,6 @@ public final class ScreenCaptureState {
     public var scrollingFramesCaptured: Int = 0
     public var isRunningOCR: Bool = false
     public var lastSavedFileURL: URL?
-    public var lastStatusMessage: String?
 }
 
 @MainActor
@@ -96,6 +95,7 @@ public final class ScreenCaptureModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.screenCapture,
         name: "Screen Capture",
+        summary: "Take screenshots, record, and copy text from the screen",
         symbolName: "camera.viewfinder",
         requiredPermissions: [.screenRecording],
         optionalPermissions: [.accessibility],
@@ -249,9 +249,9 @@ public final class ScreenCaptureModule: UtilityModule {
                         try await self.captureRegion(selection)
                     }
                     guard self.isCurrent(rt) else { return }
-                    self.presentCapturedImage(image, label: "Screenshot")
+                    self.presentCapturedImage(image)
                 } catch {
-                    HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
+                    NoticeController.shared.showFailure("Capture Failed", error)
                 }
             }
         }
@@ -274,9 +274,9 @@ public final class ScreenCaptureModule: UtilityModule {
                     try await self.captureDisplay(displayID: displayID, scale: scale)
                 }
                 guard self.isCurrent(rt) else { return }
-                self.presentCapturedImage(image, label: "Fullscreen Capture")
+                self.presentCapturedImage(image)
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Capture Failed", error)
             }
         }
     }
@@ -361,7 +361,7 @@ public final class ScreenCaptureModule: UtilityModule {
                 } catch {
                     if frames.isEmpty {
                         if self.scrolling.owns(token) {
-                            HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Scroll Capture Failed", subtitle: error.localizedDescription)
+                            NoticeController.shared.showFailure("Scrolling Capture Failed", error)
                         }
                         return
                     }
@@ -385,12 +385,12 @@ public final class ScreenCaptureModule: UtilityModule {
                     ScrollingStitcher.stitch(frames: capturedFrames)
                 }
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Scroll Capture Failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Scrolling Capture Failed", error)
                 return
             }
             guard let stitched, self.scrolling.owns(token), self.isCurrent(rt) else { return }
             self.endScrollingSession(token)
-            self.presentCapturedImage(stitched, label: "Scrolling Capture (\(capturedFrames.count) frames)")
+            self.presentCapturedImage(stitched)
         }
     }
 
@@ -467,7 +467,7 @@ public final class ScreenCaptureModule: UtilityModule {
     public func triggerAreaOCR() {
         guard let rt = activeRuntime else { return }
         cancelTransientOverlays()
-        areaSelector.beginSelection(modeTitle: "Area OCR") { [weak self] selection in
+        areaSelector.beginSelection(modeTitle: "Copy Text") { [weak self] selection in
             guard let self, let selection else { return }
             rt.task("capture.ocr") { [weak self] in
                 guard let self else { return }
@@ -479,7 +479,7 @@ public final class ScreenCaptureModule: UtilityModule {
                     }
                     await self.runOCROnImage(image)
                 } catch {
-                    HUDController.shared.show(symbol: "exclamationmark.triangle", title: "OCR Capture Failed", subtitle: error.localizedDescription)
+                    NoticeController.shared.showFailure("Couldn’t Copy Text", error)
                 }
             }
         }
@@ -504,16 +504,14 @@ public final class ScreenCaptureModule: UtilityModule {
             pb.clearContents()
             pb.setString(trimmed, forType: .string)
 
-            let lineCount = trimmed.components(separatedBy: .newlines).count
             let charCount = trimmed.count
-            state.lastStatusMessage = "OCR copied \(charCount) chars (\(lineCount) lines)"
             HUDController.shared.show(
                 symbol: "text.viewfinder",
                 title: "Copied Text",
-                subtitle: "\(charCount) chars · \(lineCount) line\(lineCount == 1 ? "" : "s")"
+                subtitle: "\(charCount) characters"
             )
         } catch {
-            HUDController.shared.show(symbol: "exclamationmark.triangle", title: "OCR Failed", subtitle: error.localizedDescription)
+            NoticeController.shared.showFailure("Couldn’t Copy Text", error)
         }
     }
 
@@ -564,12 +562,12 @@ public final class ScreenCaptureModule: UtilityModule {
 
                     HUDController.shared.show(
                         symbol: "eyedropper.halffull",
-                        title: formatted,
+                        title: .verbatim(formatted),
                         subtitle: "Copied \(usedFormat.shortName) color"
                     )
                 }
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Color picker failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Couldn’t Pick a Color", error)
             }
         }
     }
@@ -581,7 +579,7 @@ public final class ScreenCaptureModule: UtilityModule {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(dimensions, forType: .string)
-            HUDController.shared.show(symbol: "ruler", title: dimensions, subtitle: "Copied dimensions")
+            HUDController.shared.show(symbol: "ruler", title: .verbatim(dimensions), subtitle: "Copied dimensions")
         }
     }
 
@@ -636,28 +634,19 @@ public final class ScreenCaptureModule: UtilityModule {
             pb.clearContents()
             pb.writeObjects([rec.fileURL as NSURL])
             if let limit = rec.stoppedAtLimit {
-                let reason = limit == .duration
-                    ? "GIF recordings stop after 60 seconds"
-                    : "Stopped early to limit memory use"
-                HUDController.shared.show(
-                    symbol: "photo.stack",
-                    title: "GIF Limit Reached",
-                    subtitle: "\(reason) · Saved \(rec.fileURL.lastPathComponent)",
-                    duration: 3
-                )
+                let reason: LocalizedStringResource = limit == .duration
+                    ? "GIF recordings stop after 60 seconds. Saved \(rec.fileURL.lastPathComponent)."
+                    : "Stopped early to limit memory use. Saved \(rec.fileURL.lastPathComponent)."
+                NoticeController.shared.show(symbol: "photo.stack", title: "GIF Limit Reached", detail: reason)
             } else {
                 HUDController.shared.show(
                     symbol: rec.format == .gif ? "photo.stack" : "video.fill",
                     title: "Saved \(rec.format.shortLabel)",
-                    subtitle: rec.fileURL.lastPathComponent
+                    subtitle: .verbatim(rec.fileURL.lastPathComponent)
                 )
             }
         case .failure(let error):
-            HUDController.shared.show(
-                symbol: "exclamationmark.triangle",
-                title: "Recording Failed",
-                subtitle: error.localizedDescription
-            )
+            NoticeController.shared.showFailure("Recording Failed", error)
         }
     }
 
@@ -665,10 +654,9 @@ public final class ScreenCaptureModule: UtilityModule {
 
     /// Shows the thumbnail at once; encoding, the clipboard and files follow off the main
     /// thread with a single PNG encode (S4).
-    private func presentCapturedImage(_ image: CGImage, label: String) {
+    private func presentCapturedImage(_ image: CGImage) {
         guard let rt = activeRuntime else { return }
         let config = state.config
-        state.lastStatusMessage = "\(label): \(image.width) × \(image.height) px"
 
         var dragFile: QuickAccessDragFile?
         if config.showQuickAccessOverlay {
@@ -718,7 +706,7 @@ public final class ScreenCaptureModule: UtilityModule {
                 }
             } catch {
                 rt.log.error("could not encode a capture: \(error.localizedDescription, privacy: .public)")
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Capture Failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Capture Failed", error)
             }
         }
     }
@@ -738,7 +726,7 @@ public final class ScreenCaptureModule: UtilityModule {
                 }
                 await self.writeImageToPasteboard(image, png: png, rt, showHUD: showHUD)
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Copy Failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Copy Failed", error)
             }
         }
     }
@@ -757,7 +745,7 @@ public final class ScreenCaptureModule: UtilityModule {
                 }
                 await self.savePNG(png, rt, showHUD: showHUD)
             } catch {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Save Failed", subtitle: error.localizedDescription)
+                NoticeController.shared.showFailure("Save Failed", error)
             }
         }
     }
@@ -808,15 +796,11 @@ public final class ScreenCaptureModule: UtilityModule {
                 HUDController.shared.show(
                     symbol: "square.and.arrow.down",
                     title: "Saved",
-                    subtitle: url.lastPathComponent
+                    subtitle: .verbatim(url.lastPathComponent)
                 )
             }
         } catch {
-            HUDController.shared.show(
-                symbol: "exclamationmark.triangle",
-                title: "Save Failed",
-                subtitle: error.localizedDescription
-            )
+            NoticeController.shared.showFailure("Save Failed", error)
         }
     }
 

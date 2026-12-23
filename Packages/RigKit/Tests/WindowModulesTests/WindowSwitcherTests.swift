@@ -12,6 +12,8 @@ struct SwitcherKeyMachineTests {
         switch Int(code) {
         case kVK_ANSI_A: return "A"
         case kVK_ANSI_W: return "w"
+        case kVK_ANSI_Q: return "q"
+        case kVK_ANSI_M: return "m"
         case kVK_ANSI_1: return "1"
         case kVK_ANSI_Semicolon: return ";"
         default: return nil
@@ -149,13 +151,36 @@ struct SwitcherKeyMachineTests {
         #expect(m.pendingCommitOnLoad)
     }
 
-    @Test func actionKeysBecomeSearchTextOnceTyping() {
+    @Test(arguments: [(kVK_ANSI_W, "w", SwitcherCommand.closeSelected), (kVK_ANSI_Q, "q", .quitSelected), (kVK_ANSI_M, "m", .toggleMinimizeSelected)])
+    func windowActionsNeedCommand(key: Int, letter: String, action: SwitcherCommand) {
         var m = SwitcherKeyMachine()
         _ = down(&m, kVK_Tab, option)
-        #expect(down(&m, kVK_ANSI_W, option).command == .closeSelected)
-        #expect(down(&m, kVK_ANSI_1, option).command == .appendSearch("1"))
-        #expect(down(&m, kVK_ANSI_W, option).command == .appendSearch("w"))
-        #expect(down(&m, kVK_ANSI_W, [.maskAlternate, .maskCommand]).command == .closeSelected)
+        // The first letter typed is search text too.
+        #expect(down(&m, key, option).command == .appendSearch(letter))
+        #expect(down(&m, key, [.maskAlternate, .maskCommand]).command == action)
+        #expect(down(&m, key, option).command == .appendSearch(letter))
+    }
+
+    @Test func shortcutHeldWithCommandUsesOptionForActions() {
+        var m = SwitcherKeyMachine()
+        m.cycleSpec = HotkeySpec(keyCode: UInt32(kVK_Tab), modifiers: ["command"])
+        _ = down(&m, kVK_Tab, .maskCommand)
+        #expect(down(&m, kVK_ANSI_Q, .maskCommand).command == .appendSearch("q"))
+        #expect(down(&m, kVK_ANSI_Q, [.maskCommand, .maskAlternate]).command == .quitSelected)
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: m.cycleSpec) == "⌥")
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: SwitcherKeyMachine.defaultCycleSpec) == "⌘")
+    }
+
+    @Test func shortcutHeldWithEveryOtherModifierUsesShiftForActions() {
+        var m = SwitcherKeyMachine()
+        m.cycleSpec = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: ["control", "option", "command"])
+        let held: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+        _ = down(&m, kVK_ANSI_Grave, held)
+        #expect(down(&m, kVK_ANSI_W, held).command == .appendSearch("w"))
+        #expect(down(&m, kVK_ANSI_W, held.union(.maskShift)).command == .closeSelected)
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: m.cycleSpec) == "⇧")
+        let all = HotkeySpec(keyCode: UInt32(kVK_ANSI_Grave), modifiers: ["control", "option", "shift", "command"])
+        #expect(SwitcherKeyMachine.actionModifierSymbol(for: all) == nil)
     }
 
     @Test func unknownKeysAreSwallowedWithoutCommand() {

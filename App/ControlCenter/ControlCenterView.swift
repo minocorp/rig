@@ -14,6 +14,8 @@ struct ControlCenterView: View {
     var body: some View {
         VStack(spacing: 8) {
             RecoveryBanner(recovery: recovery, onDetails: onShowRecovery)
+            AttentionCards(host: host)
+            VoiceOverShortcutCard(host: host)
             if isEditing {
                 editor
             } else {
@@ -59,6 +61,7 @@ struct ControlCenterView: View {
                 Image(systemName: "gearshape")
             }
             .help("Settings")
+            .accessibilityLabel("Settings")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

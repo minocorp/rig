@@ -8,10 +8,24 @@ struct WindowSwitcherHUDView: View {
     let selectedIndex: Int
     let showThumbnails: Bool
     let searchQuery: String
+    /// The symbol of the modifier that W, M and Q need, such as ⌘. Nil when the shortcut
+    /// holds every modifier, so nothing is left to tell them from search text.
+    let actionModifier: String?
     let onSelect: (Int) -> Void
 
     private var selectedID: String? {
         windows.indices.contains(selectedIndex) ? windows[selectedIndex].id : nil
+    }
+
+    private var hints: [KeyHint] {
+        let switchHint = KeyHint("↩", "Switch")
+        guard let actionModifier else { return [switchHint] }
+        return [
+            switchHint,
+            KeyHint("\(actionModifier)W", "Close"),
+            KeyHint("\(actionModifier)M", "Minimize"),
+            KeyHint("\(actionModifier)Q", "Quit")
+        ]
     }
 
     var body: some View {
@@ -28,12 +42,7 @@ struct WindowSwitcherHUDView: View {
                 windowList
             }
             Divider()
-            KeyHintBar([
-                KeyHint("↩", "Switch"),
-                KeyHint("W", "Close"),
-                KeyHint("M", "Minimize"),
-                KeyHint("Q", "Quit")
-            ])
+            KeyHintBar(hints)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .frame(height: 28)

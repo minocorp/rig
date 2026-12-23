@@ -110,24 +110,24 @@ final class RecoveryCenter {
     func moduleName(_ id: String) -> String {
         switch id {
         case CrashCulprit.core: return "Rig"
-        case CrashCulprit.unknown: return "Unknown"
+        case CrashCulprit.unknown: return String(localized: "Unknown")
         default: return host.module(id: id)?.name ?? id
         }
     }
 
     func confidenceText(_ confidence: AttributionConfidence) -> String {
         switch confidence {
-        case .high: return "High"
-        case .medium: return "Medium"
-        case .low: return "Low"
+        case .high: return String(localized: "High")
+        case .medium: return String(localized: "Medium")
+        case .low: return String(localized: "Low")
         }
     }
 
     func kindText(_ kind: ExitKind) -> String {
         switch kind {
-        case .crash: return "Crash"
-        case .jetsam: return "Out of memory"
-        case .killed: return "Force quit"
+        case .crash: return String(localized: "Crash")
+        case .jetsam: return String(localized: "Out of memory")
+        case .killed: return String(localized: "Force quit")
         }
     }
 }

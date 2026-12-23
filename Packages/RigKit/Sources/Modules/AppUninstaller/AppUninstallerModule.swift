@@ -75,6 +75,13 @@ public struct TrashOperationSummary: Sendable {
     public let trashedCount: Int
     public let freedBytes: UInt64
     public let failedPaths: [String]
+    /// Where each item came from and where it is in the Trash, for undo.
+    public let trashed: [TrashedItem]
+}
+
+public struct TrashedItem: Sendable, Equatable {
+    public let original: URL
+    public let inTrash: URL
 }
 
 struct AppUninstallerConfig: ModuleConfig {
@@ -97,28 +104,30 @@ enum AppLeftoverScanner {
     }
 
     static let allLocations: [ScanLocation] = [
-        ScanLocation(category: "Application Support", relativeDirectory: "Library/Application Support", allowAppNameMatch: true),
-        ScanLocation(category: "Caches", relativeDirectory: "Library/Caches", allowAppNameMatch: true),
-        ScanLocation(category: "Preferences", relativeDirectory: "Library/Preferences", allowAppNameMatch: true),
-        ScanLocation(category: "Containers", relativeDirectory: "Library/Containers", allowAppNameMatch: false),
-        ScanLocation(category: "Group Containers", relativeDirectory: "Library/Group Containers", allowAppNameMatch: false),
-        ScanLocation(category: "Saved State", relativeDirectory: "Library/Saved Application State", allowAppNameMatch: false),
-        ScanLocation(category: "Logs", relativeDirectory: "Library/Logs", allowAppNameMatch: true),
-        ScanLocation(category: "Launch Agents", relativeDirectory: "Library/LaunchAgents", allowAppNameMatch: false),
-        ScanLocation(category: "HTTP Storages", relativeDirectory: "Library/HTTPStorages", allowAppNameMatch: false),
-        ScanLocation(category: "WebKit", relativeDirectory: "Library/WebKit", allowAppNameMatch: true),
-        ScanLocation(category: "Application Scripts", relativeDirectory: "Library/Application Scripts", allowAppNameMatch: false)
+        ScanLocation(category: String(localized: "Application Support"), relativeDirectory: "Library/Application Support", allowAppNameMatch: true),
+        ScanLocation(category: String(localized: "Caches"), relativeDirectory: "Library/Caches", allowAppNameMatch: true),
+        ScanLocation(category: String(localized: "Preferences"), relativeDirectory: "Library/Preferences", allowAppNameMatch: true),
+        ScanLocation(category: String(localized: "Containers"), relativeDirectory: "Library/Containers", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Group Containers"), relativeDirectory: "Library/Group Containers", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Saved State"), relativeDirectory: "Library/Saved Application State", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Logs"), relativeDirectory: "Library/Logs", allowAppNameMatch: true),
+        ScanLocation(category: String(localized: "Launch Agents"), relativeDirectory: "Library/LaunchAgents", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "HTTP Storages"), relativeDirectory: "Library/HTTPStorages", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "WebKit"), relativeDirectory: "Library/WebKit", allowAppNameMatch: true),
+        ScanLocation(category: String(localized: "Application Scripts"), relativeDirectory: "Library/Application Scripts", allowAppNameMatch: false)
     ]
 
     static let orphanLocations: [ScanLocation] = [
-        ScanLocation(category: "Application Support", relativeDirectory: "Library/Application Support", allowAppNameMatch: false),
-        ScanLocation(category: "Caches", relativeDirectory: "Library/Caches", allowAppNameMatch: false),
-        ScanLocation(category: "Preferences", relativeDirectory: "Library/Preferences", allowAppNameMatch: false),
-        ScanLocation(category: "Containers", relativeDirectory: "Library/Containers", allowAppNameMatch: false),
-        ScanLocation(category: "Saved State", relativeDirectory: "Library/Saved Application State", allowAppNameMatch: false)
+        ScanLocation(category: String(localized: "Application Support"), relativeDirectory: "Library/Application Support", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Caches"), relativeDirectory: "Library/Caches", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Preferences"), relativeDirectory: "Library/Preferences", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Containers"), relativeDirectory: "Library/Containers", allowAppNameMatch: false),
+        ScanLocation(category: String(localized: "Saved State"), relativeDirectory: "Library/Saved Application State", allowAppNameMatch: false)
     ]
 
-    static let userDataCategories: Set<String> = ["Application Support", "Containers", "Group Containers"]
+    static let userDataDirectories: Set<String> = [
+        "Library/Application Support", "Library/Containers", "Library/Group Containers"
+    ]
 
     private static let genericAppNames: Set<String> = [
         "app", "application", "helper", "launcher", "updater", "installer",
@@ -284,7 +293,7 @@ enum AppLeftoverScanner {
                     confidence = LeftoverMatcher.match(
                         entryName: entryName,
                         bundleID: bid,
-                        isGroupContainers: loc.category == "Group Containers"
+                        isGroupContainers: loc.relativeDirectory == "Library/Group Containers"
                     )
                     if confidence == .estimated,
                        LeftoverMatcher.siblingCandidates(entryName: entryName, bundleID: bid).contains(where: isInstalledElsewhere) {
@@ -317,7 +326,7 @@ enum AppLeftoverScanner {
                     isAppBundle: false,
                     derivedBundleID: bundleID?.lowercased(),
                     confidence: match,
-                    mayHoldUserData: userDataCategories.contains(loc.category)
+                    mayHoldUserData: userDataDirectories.contains(loc.relativeDirectory)
                 ))
             }
         }
@@ -420,7 +429,7 @@ enum AppLeftoverScanner {
                     isAppBundle: false,
                     derivedBundleID: candidateID.lowercased(),
                     confidence: .estimated,
-                    mayHoldUserData: userDataCategories.contains(loc.category)
+                    mayHoldUserData: userDataDirectories.contains(loc.relativeDirectory)
                 ))
             }
         }
@@ -434,18 +443,38 @@ enum AppLeftoverScanner {
         var trashedCount = 0
         var freedBytes: UInt64 = 0
         var failedPaths: [String] = []
+        var trashed: [TrashedItem] = []
 
         for item in items {
             guard fm.fileExists(atPath: item.url.path) else { continue }
             do {
-                try fm.trashItem(at: item.url, resultingItemURL: nil)
+                var destination: NSURL?
+                try fm.trashItem(at: item.url, resultingItemURL: &destination)
+                if let destination {
+                    trashed.append(TrashedItem(original: item.url, inTrash: destination as URL))
+                }
                 trashedCount += 1
                 freedBytes &+= item.sizeBytes
             } catch {
                 failedPaths.append(item.relativePath)
             }
         }
-        return TrashOperationSummary(trashedCount: trashedCount, freedBytes: freedBytes, failedPaths: failedPaths)
+        return TrashOperationSummary(trashedCount: trashedCount, freedBytes: freedBytes, failedPaths: failedPaths, trashed: trashed)
+    }
+
+    /// Puts trashed items back where they were. Returns the ones that could not be: gone
+    /// from the Trash, or something new is in their place, which is never overwritten.
+    static func putBack(_ items: [TrashedItem]) -> [TrashedItem] {
+        let fm = FileManager.default
+        return items.filter { item in
+            do {
+                try fm.createDirectory(at: item.original.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: item.inTrash, to: item.original)
+                return false
+            } catch {
+                return true
+            }
+        }
     }
 
     static func directorySizeBytes(at url: URL) -> UInt64 {
@@ -546,6 +575,9 @@ public final class AppUninstallerState {
 
     public var showsOrphans: Bool = false
 
+    /// What the last "Move to Trash" moved, while it can still be put back.
+    public var undoable: [TrashedItem] = []
+
     public var filteredApps: [InstalledAppItem] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return installedApps }
@@ -558,6 +590,7 @@ public final class AppUninstallerModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.appUninstaller,
         name: "App Uninstaller",
+        summary: "Remove apps together with the files they leave behind",
         symbolName: "trash",
         optionalPermissions: [.fullDiskAccess],
         supportsControlCenter: true
@@ -721,14 +754,8 @@ public final class AppUninstallerModule: UtilityModule {
             onTrashSelected: { [weak self] selectedItems in
                 guard let self else { return }
                 self.smartDeletePanel.hide()
-                self.moveToTrash(selectedItems) { summary in
-                    let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
-                    HUDController.shared.show(
-                        symbol: "trash",
-                        title: "Moved \(summary.trashedCount) Item\(summary.trashedCount == 1 ? "" : "s") to Trash",
-                        subtitle: summary.failedPaths.isEmpty ? bytesStr : "\(summary.failedPaths.count) could not be moved",
-                        duration: 2.0
-                    )
+                self.moveToTrash(selectedItems) { [weak self] summary in
+                    self?.showTrashed(summary)
                 }
             }
         )
@@ -748,6 +775,64 @@ public final class AppUninstallerModule: UtilityModule {
             } catch {
                 HUDController.shared.show(symbol: "trash", title: "Still Moving Items to Trash", duration: 1.6)
             }
+        }
+    }
+
+    /// Says what moved and offers to put it back. The notice goes away after a while; the
+    /// App Uninstaller window keeps the button until the next removal.
+    private func showTrashed(_ summary: TrashOperationSummary) {
+        if !summary.trashed.isEmpty {
+            state.undoable = summary.trashed
+        }
+        let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
+        let failed = summary.failedPaths.count
+        let undo = NoticeController.Action("Undo") { [weak self] in self?.undoLastTrash() }
+        NoticeController.shared.show(
+            symbol: failed == 0 ? "trash" : "exclamationmark.triangle.fill",
+            title: summary.trashedCount == 0 ? "Nothing Moved to Trash" : "Moved \(summary.trashedCount) Items to Trash",
+            detail: failed == 0 ? .verbatim(size) : "\(failed) items could not be moved.",
+            action: summary.trashed.isEmpty ? nil : undo,
+            duration: failed == 0 ? .seconds(12) : nil
+        )
+    }
+
+    public func undoLastTrash() {
+        let items = state.undoable
+        guard let rt, !items.isEmpty else { return }
+        state.undoable = []
+        rt.task("uninstaller.undo") { [weak self] in
+            let failed: [TrashedItem], stillInTrash: [TrashedItem]
+            do {
+                (failed, stillInTrash) = try await rt.blocking("uninstaller.undo", timeout: .seconds(120)) {
+                    let failed = AppLeftoverScanner.putBack(items)
+                    return (failed, failed.filter { FileManager.default.fileExists(atPath: $0.inTrash.path) })
+                }
+            } catch {
+                // It may not have reached all of them, so they can be tried again.
+                self?.state.undoable = items
+                NoticeController.shared.showFailure("Couldn’t Put Items Back", error)
+                return
+            }
+            if failed.isEmpty {
+                HUDController.shared.show(symbol: "arrow.uturn.backward", title: "Put Back \(items.count) Items")
+            } else {
+                self?.state.undoable = stillInTrash
+                let detail: LocalizedStringResource = if stillInTrash.isEmpty {
+                    "No longer in the Trash."
+                } else if stillInTrash.count < failed.count {
+                    "Some are no longer in the Trash."
+                } else {
+                    "Still in the Trash."
+                }
+                NoticeController.shared.show(
+                    title: "Couldn’t Put Back \(failed.count) Items",
+                    detail: detail,
+                    action: stillInTrash.isEmpty ? nil : .init("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(stillInTrash.map(\.inTrash))
+                    }
+                )
+            }
+            self?.refreshInstalledApps()
         }
     }
 
@@ -807,7 +892,7 @@ public final class AppUninstallerModule: UtilityModule {
                 let appSize = AppLeftoverScanner.directorySizeBytes(at: appURL)
                 let appItem = LeftoverItem(
                     url: appURL,
-                    category: "Application",
+                    category: String(localized: "Application"),
                     displayName: appURL.lastPathComponent,
                     relativePath: appURL.path,
                     sizeBytes: appSize,
@@ -833,7 +918,7 @@ public final class AppUninstallerModule: UtilityModule {
 
     public func inspectDroppedApp(at url: URL) {
         guard url.pathExtension.lowercased() == "app" else {
-            HUDController.shared.show(symbol: "questionmark.app", title: "Drop an App")
+            NoticeController.shared.show(title: "Not an App", detail: "Drop an app to see its files.", duration: .seconds(8))
             return
         }
         guard let rt else { return }
@@ -842,7 +927,10 @@ public final class AppUninstallerModule: UtilityModule {
                 AppLeftoverScanner.readAppMetadata(at: url, computeSize: true)
             }) else { return }
             if meta.bundleIdentifier == RigXPCServiceName.appBundleID {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Rig Can't Remove Itself")
+                NoticeController.shared.show(
+                    title: "Rig Can’t Remove Itself",
+                    detail: "Quit Rig, then move it to the Trash in Finder."
+                )
                 return
             }
             self?.selectAppForInspection(meta)
@@ -872,13 +960,7 @@ public final class AppUninstallerModule: UtilityModule {
 
         moveToTrash(targets) { [weak self] summary in
             guard let self else { return }
-            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
-            HUDController.shared.show(
-                symbol: "trash",
-                title: "Moved \(summary.trashedCount) Items to Trash",
-                subtitle: summary.failedPaths.isEmpty ? bytesStr : "\(summary.failedPaths.count) could not be moved",
-                duration: 2.0
-            )
+            self.showTrashed(summary)
 
             self.state.selectedApp = nil
             self.state.selectedAppItems = []
@@ -920,26 +1002,19 @@ public final class AppUninstallerModule: UtilityModule {
             let failedSet = Set(summary.failedPaths)
             self.state.orphanedItems.removeAll { trashedSet.contains($0.id) && !failedSet.contains($0.relativePath) }
             self.state.checkedOrphanIDs.subtract(trashedSet)
-
-            let bytesStr = ByteCountFormatter.string(fromByteCount: Int64(clamping: summary.freedBytes), countStyle: .file)
-            HUDController.shared.show(
-                symbol: "trash",
-                title: "Moved \(summary.trashedCount) Items to Trash",
-                subtitle: bytesStr,
-                duration: 2.0
-            )
+            self.showTrashed(summary)
         }
     }
 
     public func showWindow() {
         guard rt != nil else {
-            HUDController.shared.show(symbol: "trash", title: "Turn On App Uninstaller", duration: 1.4)
+            NoticeController.shared.show(title: "App Uninstaller Is Off", detail: "Turn it on in Settings first.")
             return
         }
         if window == nil {
             let controller = NSHostingController(rootView: AppUninstallerWindowView(module: self, state: state))
             let newWindow = NSWindow(contentViewController: controller)
-            newWindow.title = "App Uninstaller"
+            newWindow.title = String(localized: "App Uninstaller")
             newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             newWindow.setContentSize(NSSize(width: 760, height: 520))
             newWindow.minSize = NSSize(width: 620, height: 400)
@@ -955,7 +1030,7 @@ public final class AppUninstallerModule: UtilityModule {
     }
 
     public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(AppUninstallerSettingsView(context: context))
+        AnyView(AppUninstallerSettingsView(module: self, context: context))
     }
 
     public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
@@ -1010,7 +1085,7 @@ private struct SmartDeleteDialogView: View {
                     Text("\(session.appName) was moved to Trash")
                         .font(.headline)
                         .lineLimit(1)
-                    Text("\(session.leftovers.count) leftover item\(session.leftovers.count == 1 ? "" : "s") found")
+                    Text("\(session.leftovers.count) leftover items found")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -1074,6 +1149,7 @@ private struct SmartDeleteDialogView: View {
 }
 
 private struct AppUninstallerSettingsView: View {
+    let module: AppUninstallerModule
     let context: ModuleSettingsContext
 
     private var config: AppUninstallerConfig {
@@ -1083,6 +1159,11 @@ private struct AppUninstallerSettingsView: View {
     private var smartDeleteEnabled: Bool { config.smartDeleteEnabled }
 
     var body: some View {
+        Section {
+            LabeledContent("Uninstall apps and their leftover files") {
+                Button("Open App Uninstaller…") { module.showWindow() }
+            }
+        }
         Section {
             SettingsToggle("Offer to remove leftovers when apps are trashed", isOn: Binding(
                 get: { smartDeleteEnabled },
@@ -1145,6 +1226,13 @@ private struct AppUninstallerWindowView: View {
             detail
         }
         .searchable(text: $state.searchQuery, placement: .sidebar, prompt: "Search")
+        .toolbar {
+            Button("Undo Move to Trash", systemImage: "arrow.uturn.backward") {
+                module.undoLastTrash()
+            }
+            .help("Put the last removed items back")
+            .disabled(state.undoable.isEmpty)
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first else { return false }
             module.inspectDroppedApp(at: url)
@@ -1366,7 +1454,7 @@ private struct LeftoverChecklistRow: View {
                                 .help("Matched by name or a longer bundle ID, so it may belong to another app")
                         }
                     }
-                    Text(item.mayHoldUserData && !item.isAppBundle ? "\(item.category) · may hold documents and data" : item.category)
+                    Text(item.mayHoldUserData && !item.isAppBundle ? String(localized: "\(item.category) · may hold documents and data") : item.category)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

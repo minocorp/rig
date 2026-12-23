@@ -13,10 +13,10 @@ enum ScreenCaptureError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .displayNotFound: return "No matching display found."
-        case .pngEncodingFailed: return "Could not encode screenshot as PNG."
-        case .timedOut: return "Screen capture did not respond in time."
-        case .notRunning: return "Screen Capture is not running."
+        case .displayNotFound: return String(localized: "No matching display found.")
+        case .pngEncodingFailed: return String(localized: "Could not encode screenshot as PNG.")
+        case .timedOut: return String(localized: "Screen capture did not respond in time.")
+        case .notRunning: return String(localized: "Screen Capture is not running.")
         }
     }
 }

@@ -275,10 +275,10 @@ public final class SupervisorClient: RecoveryStateProvider, Sendable {
 
     // MARK: Connection
 
-    static let turnedOff = "Automatic recovery is off."
-    static let turnedOffInSettings = "Automatic recovery was turned off in Login Items & Extensions."
-    static let needsApproval = "Allow Rig in Login Items & Extensions to turn on automatic recovery."
-    static let notAnswering = "The recovery agent did not answer."
+    static let turnedOff = String(localized: "Automatic recovery is off.")
+    static let turnedOffInSettings = String(localized: "Automatic recovery was turned off in Login Items & Extensions.")
+    static let needsApproval = String(localized: "Allow Rig in Login Items & Extensions to turn on automatic recovery.")
+    static let notAnswering = String(localized: "The recovery agent did not answer.")
 
     private func connect() async -> RecoveryState {
         switch SupervisorAgent.status {

@@ -204,13 +204,13 @@ enum TapFailureKind: Equatable, Sendable {
     /// Short text for the app's row in settings.
     var message: String {
         switch self {
-        case .permissionDenied: return "System Audio Recording isn't allowed."
-        case .processGone: return "The app's audio process went away. Retrying."
-        case .deviceUnavailable: return "The output device isn't available. Retrying."
-        case .notRunning: return "The output device didn't start. Retrying later."
-        case .silent: return "No sound came through, so the app was left as is. Retrying later."
-        case .other(let status?): return "Core Audio error \(status). Retrying later."
-        case .other(nil): return "Per-app audio couldn't start. Retrying later."
+        case .permissionDenied: return String(localized: "System Audio Recording isn't allowed.")
+        case .processGone: return String(localized: "The app's audio process went away. Retrying.")
+        case .deviceUnavailable: return String(localized: "The output device isn't available. Retrying.")
+        case .notRunning: return String(localized: "The output device didn't start. Retrying later.")
+        case .silent: return String(localized: "No sound came through, so the app was left as is. Retrying later.")
+        case .other(let status?): return String(localized: "Core Audio error \(status). Retrying later.")
+        case .other(nil): return String(localized: "Per-app audio couldn't start. Retrying later.")
         }
     }
 }

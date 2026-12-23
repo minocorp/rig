@@ -206,7 +206,7 @@ enum ClipboardImagePrep {
             case .unreadable: return "the image could not be read"
             case .tooManyPixels(let w, let h): return "\(w) × \(h) px is over the \(ClipboardBudget.maxImagePixels / 1_000_000) MP limit"
             case .tooManyBytes(let bytes): return "\(bytes / (1 << 20)) MiB is over the \(ClipboardBudget.maxImageBytes / (1 << 20)) MiB limit"
-            case .encodeFailed: return "PNG conversion failed"
+            case .encodeFailed: return String(localized: "PNG conversion failed")
             }
         }
     }
@@ -316,8 +316,10 @@ public final class ClipboardStore {
         case .loaded(let loaded, let dropped, let backup):
             items = loaded
             if dropped > 0 {
-                let kept = backup.map { " A copy of the file was kept as \($0.lastPathComponent)." } ?? ""
-                loadIssue = "\(dropped) history item\(dropped == 1 ? "" : "s") could not be read and \(dropped == 1 ? "was" : "were") skipped.\(kept)"
+                loadIssue = String(localized: "\(dropped) items in the history could not be read and were skipped.")
+                if let backup {
+                    loadIssue? += " " + String(localized: "A copy of the file was kept as \(backup.lastPathComponent).")
+                }
                 RigLog.logger(RigModuleID.clipboard).error("skipped \(dropped) unreadable history items")
             } else {
                 loadIssue = nil
@@ -325,14 +327,14 @@ public final class ClipboardStore {
             applyLimits()
         case .corrupt(let backup, let detail):
             if let backup {
-                loadIssue = "Clipboard history could not be read, so it started empty. A copy was kept as \(backup.lastPathComponent)."
+                loadIssue = String(localized: "Clipboard history could not be read, so it started empty. A copy was kept as \(backup.lastPathComponent).")
             } else {
-                loadIssue = "Clipboard history could not be read and no copy could be made, so Rig will not save over it."
+                loadIssue = String(localized: "Clipboard history could not be read and no copy could be made, so Rig will not save over it.")
                 isSavingBlocked = true
             }
             RigLog.logger(RigModuleID.clipboard).error("history unreadable (\(detail, privacy: .public)); started empty")
         case .unreadable(let detail):
-            loadIssue = "Clipboard history could not be opened (\(detail)). New copies are kept until Rig quits but not saved."
+            loadIssue = String(localized: "Clipboard history could not be opened (\(detail)). New copies are kept until Rig quits but not saved.")
             isSavingBlocked = true
             RigLog.logger(RigModuleID.clipboard).error("history could not be opened: \(detail, privacy: .public)")
         }
@@ -455,7 +457,7 @@ public final class ClipboardStore {
             return try await io.writeBlob(png)
         } catch {
             RigLog.logger(RigModuleID.clipboard).error("could not save an image: \(error.localizedDescription, privacy: .public)")
-            onSaveResult?("Could not save an image (\(error.localizedDescription)).")
+            onSaveResult?(String(localized: "Could not save an image (\(error.localizedDescription))."))
             return nil
         }
     }
@@ -547,7 +549,7 @@ public final class ClipboardStore {
                 RigLog.logger(RigModuleID.clipboard).error("could not save history: \(error.localizedDescription, privacy: .public)")
             }
             guard let self else { return }
-            self.writeError = failure.map { "Clipboard history could not be saved (\($0))." }
+            self.writeError = failure.map { String(localized: "Clipboard history could not be saved (\($0)).") }
             self.onSaveResult?(self.writeError)
         }
     }

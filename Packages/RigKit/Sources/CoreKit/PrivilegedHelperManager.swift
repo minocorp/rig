@@ -11,10 +11,10 @@ public enum HelperInstallStatus: String, Sendable, Equatable {
 
     public var displayLabel: String {
         switch self {
-        case .notRegistered: return "Not Installed"
-        case .requiresApproval: return "Approval Needed"
-        case .enabled: return "Active"
-        case .notFound: return "Unavailable"
+        case .notRegistered: return String(localized: "Not Installed")
+        case .requiresApproval: return String(localized: "Approval Needed")
+        case .enabled: return String(localized: "Active")
+        case .notFound: return String(localized: "Unavailable")
         }
     }
 }
@@ -104,7 +104,7 @@ public final class PrivilegedHelperManager {
         refreshStatus()
         wantsSleepDisabled = disabled
         guard status == .enabled else {
-            return (false, "System Helper is not enabled.")
+            return (false, String(localized: "The Rig helper is not enabled."))
         }
         do {
             let reply: HelperReply = try await client.call("setClamshellSleepDisabled", policy: .latestWins) { proxy, reply in
@@ -113,7 +113,7 @@ public final class PrivilegedHelperManager {
             lastError = reply.ok ? nil : reply.message
             return (reply.ok, reply.message)
         } catch {
-            let message = "Could not reach System Helper (\(error))."
+            let message = String(localized: "The Rig helper did not answer (\(String(describing: error))).")
             lastError = message
             return (false, message)
         }

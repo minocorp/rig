@@ -185,6 +185,13 @@ struct SnapMemoryTests {
         #expect(snap(&memory, .leftHalf, now: 3) == .leftHalf)
     }
 
+    @Test func repeatedQuarterShortcutReachesTheSixth() {
+        var memory = SnapMemory()
+        #expect(snap(&memory, .topRightQuarter, now: 0) == .topRightQuarter)
+        #expect(snap(&memory, .topRightQuarter, now: 1) == .topRightSixth)
+        #expect(snap(&memory, .topRightQuarter, now: 2) == .topRightQuarter)
+    }
+
     @Test func cycleRestartsAfterAPauseWhenTheWindowMoved() {
         var memory = SnapMemory()
         _ = snap(&memory, .leftHalf, now: 0)
@@ -318,5 +325,28 @@ struct WindowManagerConfigTests {
         ]
         #expect(added == [true, true, false, false])
         #expect(config.excludedBundleIDs == ["com.a", "com.b"])
+    }
+}
+
+struct SnapRegionTests {
+    @Test func regionsMatchTheActionsNames() {
+        #expect(WindowSnapAction.leftHalf.region == CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        #expect(WindowSnapAction.bottomRightQuarter.region == CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+        #expect(WindowSnapAction.maximize.region == CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    @Test func everyRegionStaysOnTheScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1, height: 1)
+        for action in WindowSnapAction.allCases {
+            guard let region = action.region else { continue }
+            #expect(screen.contains(region) && !region.isEmpty, "\(action)")
+        }
+    }
+
+    /// Where these put a window depends on where it was, so there is nothing to draw.
+    @Test func relativeActionsHaveNoRegion() {
+        for action in [WindowSnapAction.center, .restore, .nextDisplay, .previousDisplay] {
+            #expect(action.region == nil)
+        }
     }
 }

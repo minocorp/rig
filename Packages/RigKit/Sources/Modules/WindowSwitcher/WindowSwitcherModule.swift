@@ -52,6 +52,7 @@ public final class WindowSwitcherModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.windowSwitcher,
         name: "Window Switcher",
+        summary: "Switch between windows and find them by name",
         symbolName: "rectangle.stack",
         requiredPermissions: [.accessibility],
         optionalPermissions: [.screenRecording],
@@ -253,7 +254,7 @@ public final class WindowSwitcherModule: UtilityModule {
             }
             return SwitcherApp(
                 pid: app.processIdentifier,
-                name: app.localizedName ?? "App",
+                name: app.localizedName ?? String(localized: "App"),
                 lastActivated: lastActivated[app.processIdentifier] ?? 0
             )
         }
@@ -442,6 +443,7 @@ public final class WindowSwitcherModule: UtilityModule {
             selectedIndex: clampedIndex,
             showThumbnails: thumbnails,
             searchQuery: searchQuery,
+            actionModifier: SwitcherKeyMachine.actionModifierSymbol(for: keyState.withLock { $0.cycleSpec }),
             onSelect: { [weak self] idx in
                 self?.selectedIndex = idx
                 self?.dismiss(commit: true)

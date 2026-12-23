@@ -32,25 +32,27 @@ struct RecoveryBanner: View {
         }
     }
 
-    private var recoveredMessage: String {
+    private var recoveredMessage: LocalizedStringResource {
         guard let crash = recovery.recoveredCrash, CrashCulprit.isModule(crash.module) else {
             return "Rig quit unexpectedly and was reopened."
         }
         return "Rig quit unexpectedly in \(recovery.moduleName(crash.module)) and was reopened."
     }
 
-    private func quarantineMessage(_ summary: CrashSummary) -> String {
+    private func quarantineMessage(_ summary: CrashSummary) -> LocalizedStringResource {
         let name = recovery.moduleName(summary.moduleID)
         let others = recovery.quarantined.count - 1
-        let base = "\(name) made Rig quit \(summary.crashCount) times, so it was turned off."
-        return others > 0 ? base + " \(others) more \(others == 1 ? "module is" : "modules are") off too." : base
+        return others > 0
+            ? "\(name) made Rig quit \(summary.crashCount) times, so it was turned off. Other modules that are off too: \(others)."
+            : "\(name) made Rig quit \(summary.crashCount) times, so it was turned off."
     }
 
-    private func banner(symbol: String, message: String, primaryTitle: String?, primary: @escaping () -> Void) -> some View {
+    private func banner(symbol: String, message: LocalizedStringResource, primaryTitle: LocalizedStringResource?, primary: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: symbol)
                     .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
                 Text(message)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -64,13 +66,14 @@ struct RecoveryBanner: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
                 }
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button("Details", action: onDetails)
                 if let primaryTitle {
-                    Button(primaryTitle, action: primary)
+                    Button(action: primary) { Text(primaryTitle) }
                         .keyboardShortcut(.defaultAction)
                 }
             }

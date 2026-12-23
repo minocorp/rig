@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -7,19 +8,24 @@ public struct HotkeyDescriptor: Identifiable, Sendable, Equatable {
     public let moduleName: String
     public let actionTitle: String
     public let usesCarbonEngine: Bool
+    /// For window layouts: the part of the screen the action fills, in unit coordinates
+    /// from the top left. Settings draws it next to the title.
+    public let region: CGRect?
 
     public init(
         id: String,
         moduleID: String,
         moduleName: String,
-        actionTitle: String,
-        usesCarbonEngine: Bool = true
+        actionTitle: LocalizedStringResource,
+        usesCarbonEngine: Bool = true,
+        region: CGRect? = nil
     ) {
         self.id = id
         self.moduleID = moduleID
         self.moduleName = moduleName
-        self.actionTitle = actionTitle
+        self.actionTitle = String(localized: actionTitle)
         self.usesCarbonEngine = usesCarbonEngine
+        self.region = region
     }
 }
 
@@ -83,6 +89,16 @@ public final class HotkeyRegistry {
         }
         actionHandlers.removeValue(forKey: id)
         registrationFailures.remove(id)
+    }
+
+    /// Whether the action can run without its shortcut: its module is running and it does
+    /// not depend on keys being held, like the window switcher.
+    public func canPerform(_ actionID: String) -> Bool {
+        actionHandlers[actionID] != nil
+    }
+
+    public func perform(_ actionID: String) {
+        actionHandlers[actionID]?()
     }
 
     /// Whether the shortcut for `actionID` failed to register.
@@ -176,7 +192,7 @@ public final class HotkeyRegistry {
     public func conflictDescription(for actionID: String) -> String? {
         guard let spec = configStore.hotkey(for: actionID) else { return nil }
         if registrationFailures.contains(actionID) {
-            return "Conflicts with another app; macOS refused this shortcut"
+            return String(localized: "Conflicts with another app; macOS refused this shortcut")
         }
         return conflictDescription(for: spec, excludingActionID: actionID)
     }
@@ -185,11 +201,11 @@ public final class HotkeyRegistry {
         for other in descriptors where other.id != excludingActionID {
             if configStore.isModuleEnabled(other.moduleID),
                configStore.hotkey(for: other.id) == spec {
-                return "Conflicts with \(other.moduleName) (\(other.actionTitle))"
+                return String(localized: "Conflicts with \(other.moduleName) (\(other.actionTitle))")
             }
         }
         if let sys = systemHotkeys.first(where: { $0.spec == spec }) {
-            return "Used by macOS: \(sys.systemName)"
+            return String(localized: "Used by macOS: \(sys.systemName)")
         }
         return nil
     }

@@ -607,8 +607,8 @@ public final class ModuleHost {
         switch event {
         case .laneStateChanged(let lane, let state):
             laneStates[lane] = state
-        case .handlerSuspended(let moduleID, let label, let reason, _):
-            slots[moduleID]?.runtime?.degrade("Input handler \(label) paused: \(reason)", key: "input.\(label)")
+        case .handlerSuspended(let moduleID, let label, _, _):
+            slots[moduleID]?.runtime?.degrade("Paused for a moment because it responded too slowly to a key or the mouse. It resumes on its own.", key: "input.\(label)")
         case .handlerResumed(let moduleID, let label):
             slots[moduleID]?.runtime?.recover(key: "input.\(label)")
         }

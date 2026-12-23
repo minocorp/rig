@@ -125,7 +125,7 @@ struct ModuleRuntimeTests {
                 return 1
             }
         }
-        #expect(rt.health == .degraded("slow timed out"))
+        #expect(rt.health == .degraded("Took too long: slow"))
         gate.signal()
         let value = try await rt.blocking("slow", timeout: .seconds(2)) { 2 }
         #expect(value == 2)

@@ -4,32 +4,32 @@ import UniformTypeIdentifiers
 import CoreKit
 
 public struct SettingsToggle: View {
-    private let title: String
+    private let title: LocalizedStringResource
     @Binding private var isOn: Bool
 
-    public init(_ title: String, isOn: Binding<Bool>) {
+    public init(_ title: LocalizedStringResource, isOn: Binding<Bool>) {
         self.title = title
         self._isOn = isOn
     }
 
     public var body: some View {
-        Toggle(title, isOn: $isOn)
+        Toggle(isOn: $isOn) { Text(title) }
             .toggleStyle(.switch)
             .controlSize(.mini)
     }
 }
 
 public struct SettingsSubToggle: View {
-    private let title: String
+    private let title: LocalizedStringResource
     @Binding private var isOn: Bool
 
-    public init(_ title: String, isOn: Binding<Bool>) {
+    public init(_ title: LocalizedStringResource, isOn: Binding<Bool>) {
         self.title = title
         self._isOn = isOn
     }
 
     public var body: some View {
-        Toggle(title, isOn: $isOn)
+        Toggle(isOn: $isOn) { Text(title) }
             .toggleStyle(.checkbox)
             .padding(.leading, 20)
     }
@@ -55,12 +55,12 @@ public struct SettingsNotice: View {
         }
     }
 
-    private let message: String
+    private let message: LocalizedStringResource
     private let severity: Severity
-    private let actionTitle: String?
+    private let actionTitle: LocalizedStringResource?
     private let action: () -> Void
 
-    public init(_ message: String, severity: Severity = .warning, actionTitle: String? = nil, action: @escaping () -> Void = {}) {
+    public init(_ message: LocalizedStringResource, severity: Severity = .warning, actionTitle: LocalizedStringResource? = nil, action: @escaping () -> Void = {}) {
         self.message = message
         self.severity = severity
         self.actionTitle = actionTitle
@@ -71,11 +71,12 @@ public struct SettingsNotice: View {
         HStack(spacing: 10) {
             Image(systemName: severity.symbolName)
                 .foregroundStyle(severity.tint)
+                .accessibilityHidden(true)
             Text(message)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
             if let actionTitle {
-                Button(actionTitle, action: action)
+                Button(action: action) { Text(actionTitle) }
             }
         }
     }
@@ -90,7 +91,7 @@ public struct PermissionNotice: View {
         self.center = center
     }
 
-    private var message: String {
+    private var message: LocalizedStringResource {
         if permission == .accessibility && center.accessibilityLimitedToSomeApps {
             return "Needs Accessibility access to all apps"
         }
@@ -209,5 +210,6 @@ public struct RemoveButton: View {
         }
         .buttonStyle(.borderless)
         .help("Remove")
+        .accessibilityLabel("Remove")
     }
 }

@@ -15,10 +15,10 @@ public enum SystemEffectError: Error, Sendable, Equatable, CustomStringConvertib
 
     public var description: String {
         switch self {
-        case .unreadableState(let what): return "could not read \(what)"
-        case .writeFailed(let what): return "could not change \(what)"
-        case .conflictsWithUserMapping(let mapping): return "another key mapping already uses source \(mapping)"
-        case .ownedByAnotherModule(let owner): return "already held by \(owner)"
+        case .unreadableState(let what): return String(localized: "could not read \(what)")
+        case .writeFailed(let what): return String(localized: "could not change \(what)")
+        case .conflictsWithUserMapping(let mapping): return String(localized: "another app already changed this key (\(String(describing: mapping)))")
+        case .ownedByAnotherModule(let owner): return String(localized: "already held by \(owner)")
         case .notDeclared(let kind): return "\(kind.rawValue) is not declared in the module descriptor"
         }
     }

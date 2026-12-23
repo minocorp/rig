@@ -14,9 +14,9 @@ public struct KeyHint: Hashable, Sendable {
     public let key: String
     public let title: String
 
-    public init(_ key: String, _ title: String) {
+    public init(_ key: String, _ title: LocalizedStringResource) {
         self.key = key
-        self.title = title
+        self.title = String(localized: title)
     }
 }
 

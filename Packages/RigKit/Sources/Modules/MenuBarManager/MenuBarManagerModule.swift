@@ -77,6 +77,7 @@ public final class MenuBarManagerModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.menuBar,
         name: "Menu Bar",
+        summary: "Hide menu bar icons you rarely use",
         symbolName: "menubar.rectangle",
         optionalPermissions: [.accessibility],
         supportsControlCenter: true
@@ -174,7 +175,7 @@ public final class MenuBarManagerModule: UtilityModule {
             button.target = self
             button.action = #selector(toggleStatusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "Hide or show icons"
+            button.toolTip = String(localized: "Hide or show icons")
         }
         self.toggleItem = toggle
 
@@ -184,7 +185,7 @@ public final class MenuBarManagerModule: UtilityModule {
             button.title = "│"
             button.font = NSFont.menuBarFont(ofSize: 0)
             button.isEnabled = false
-            button.toolTip = "Drag icons left of here to hide them"
+            button.toolTip = String(localized: "Drag icons left of here to hide them")
         }
         self.dividerItem = divider
 
@@ -334,10 +335,9 @@ public final class MenuBarManagerModule: UtilityModule {
                 }
                 updateToggleChevron(collapsed: false)
                 if interactive {
-                    HUDController.shared.show(
-                        symbol: "exclamationmark.triangle.fill",
-                        title: "Move the divider left",
-                        duration: 2.2
+                    NoticeController.shared.show(
+                        title: "Couldn’t Hide Icons",
+                        detail: "Hold ⌘ and drag Rig’s divider to the left of its arrow in the menu bar."
                     )
                 }
                 return
@@ -350,32 +350,29 @@ public final class MenuBarManagerModule: UtilityModule {
                 guard MenuBarAccessibility.canReadAllApps() else {
                     state.needsAccessibility = true
                     if interactive {
-                        HUDController.shared.show(
+                        NoticeController.shared.show(
                             symbol: "hand.raised.fill",
-                            title: "Allow Accessibility",
-                            subtitle: "Rig needs it for all apps to hide icons",
-                            duration: 2.2
+                            title: "Needs Accessibility access",
+                            detail: "Rig needs it for all apps to hide icons.",
+                            action: .init("Open System Settings…") { MenuBarAccessibility.requestAccess() }
                         )
                     }
                     return
                 }
             case .needsApplicationsFolder:
                 if interactive {
-                    HUDController.shared.show(
+                    NoticeController.shared.show(
                         symbol: "folder.fill",
                         title: "Move Rig to Applications",
-                        subtitle: "macOS hides icons only for apps there",
-                        duration: 2.6
+                        detail: "macOS lets Rig hide icons only when Rig is in the Applications folder."
                     )
                 }
                 return
             case .unavailable:
                 if interactive {
-                    HUDController.shared.show(
-                        symbol: "menubar.rectangle",
-                        title: "Can't hide icons",
-                        subtitle: "This version of macOS doesn't allow it",
-                        duration: 2.2
+                    NoticeController.shared.show(
+                        title: "Couldn’t Hide Icons",
+                        detail: "This version of macOS doesn’t allow it."
                     )
                 }
                 return
@@ -474,7 +471,7 @@ public final class MenuBarManagerModule: UtilityModule {
             }
             Task {
                 try? await Task.sleep(for: .seconds(5))
-                once.resume(returning: VisibilityActivation(assertion: nil, message: "The menu bar did not answer"))
+                once.resume(returning: VisibilityActivation(assertion: nil, message: String(localized: "The menu bar did not answer")))
             }
         }
     }
@@ -486,7 +483,7 @@ public final class MenuBarManagerModule: UtilityModule {
             return
         }
         guard let assertion = activation.assertion else {
-            failAppVisibility(message: activation.message ?? "The system refused", interactive: interactive)
+            failAppVisibility(message: activation.message.map { .verbatim($0) } ?? "macOS refused the request", interactive: interactive)
             return
         }
         RigMenuBarVisibilityInvalidate(visibilityAssertion)
@@ -565,15 +562,10 @@ public final class MenuBarManagerModule: UtilityModule {
         setCollapsed(false, scheduleAutoCollapse: true, interactive: false)
     }
 
-    private func failAppVisibility(message: String, interactive: Bool) {
+    private func failAppVisibility(message: LocalizedStringResource, interactive: Bool) {
         setCollapsed(false, scheduleAutoCollapse: false, interactive: false)
         if interactive {
-            HUDController.shared.show(
-                symbol: "exclamationmark.triangle.fill",
-                title: "Couldn't hide icons",
-                subtitle: message,
-                duration: 2.2
-            )
+            NoticeController.shared.show(title: "Couldn’t Hide Icons", detail: message)
         }
     }
 
@@ -589,7 +581,7 @@ public final class MenuBarManagerModule: UtilityModule {
     private func updateToggleChevron(collapsed: Bool) {
         guard let button = toggleItem?.button else { return }
         let symbolName = collapsed ? "chevron.left" : "chevron.right"
-        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Menu Bar Manager")
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: String(localized: "Menu Bar"))
         button.image?.isTemplate = true
     }
 
@@ -821,11 +813,11 @@ public final class MenuBarManagerModule: UtilityModule {
         hideSearchBar()
 
         guard let rt, MenuBarAccessibility.canReadAllApps() else {
-            HUDController.shared.show(
+            NoticeController.shared.show(
                 symbol: "hand.raised.fill",
-                title: "Allow Accessibility",
-                subtitle: "Required to click menu bar items",
-                duration: 2.2
+                title: "Needs Accessibility access",
+                detail: "Rig needs it to click menu bar items.",
+                action: .init("Open System Settings…") { MenuBarAccessibility.requestAccess() }
             )
             return
         }
@@ -852,11 +844,10 @@ public final class MenuBarManagerModule: UtilityModule {
             if let frame, frame.minX >= 0, frame.width > 0, !item.isBehindNotch {
                 self.synthesizeClick(at: CGPoint(x: frame.midX, y: frame.midY))
             } else {
-                HUDController.shared.show(
+                NoticeController.shared.show(
                     symbol: "menubar.rectangle",
-                    title: item.ownerName,
-                    subtitle: "Item did not expose a clickable menu bar action",
-                    duration: 1.6
+                    title: "Couldn’t Open \(item.ownerName)",
+                    detail: "Its menu bar item can’t be clicked by other apps."
                 )
             }
         }
@@ -932,11 +923,11 @@ private struct MenuBarSettingsView: View {
     }
 
     private var appVisibilityFooter: String {
-        var text = "Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider."
+        var text = String(localized: "Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider.")
         // macOS 27.3 added a menu bar indicator for apps that control other apps. The
         // system's visibility restriction hides it along with the other icons.
         if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) {
-            text += " While icons are hidden, macOS also hides the indicator that shows when an app is controlling other apps."
+            text += " " + String(localized: "While icons are hidden, macOS also hides the indicator that shows when an app is controlling other apps.")
         }
         return text
     }
@@ -1021,6 +1012,7 @@ private struct MenuBarSearchBarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear Search")
                 }
             }
             .padding(.horizontal, 16)

@@ -12,6 +12,7 @@ public final class DisplayControlModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.display,
         name: "Displays",
+        summary: "Control the brightness and resolution of external displays",
         symbolName: "display",
         optionalPermissions: [.accessibility],
         inputLanes: [.media],
@@ -265,7 +266,7 @@ public final class DisplayControlModule: UtilityModule {
             guard let cgID = Self.cgDisplayID(for: screen) else { continue }
             let isBuiltin = CGDisplayIsBuiltin(cgID) != 0
             let isVirtual = virtualIDs.contains(cgID)
-            let name = screen.localizedName.isEmpty ? (isBuiltin ? "Built-in Display" : "Display \(cgID)") : screen.localizedName
+            let name = screen.localizedName.isEmpty ? (isBuiltin ? String(localized: "Built-in Display") : String(localized: "Display \(cgID)")) : screen.localizedName
             let maxEDR = Double(screen.maximumPotentialExtendedDynamicRangeColorComponentValue)
             let supportsEDR = maxEDR > 1.01
 
@@ -426,9 +427,9 @@ public final class DisplayControlModule: UtilityModule {
         if showHUD {
             HUDController.shared.show(
                 symbol: "sun.max.fill",
-                title: display.name,
+                title: .verbatim(display.name),
                 value: Double(clamped) / 100.0,
-                subtitle: "\(clamped)%"
+                subtitle: .verbatim("\(clamped)%")
             )
         }
 
@@ -488,7 +489,7 @@ public final class DisplayControlModule: UtilityModule {
         if showHUD {
             HUDController.shared.show(
                 symbol: clamped == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                title: display.name,
+                title: .verbatim(display.name),
                 value: Double(clamped) / 100.0,
                 subtitle: "Volume \(clamped)%"
             )
@@ -518,10 +519,11 @@ public final class DisplayControlModule: UtilityModule {
         let display = state.externalDisplays[pos]
 
         if showHUD {
+            let status: LocalizedStringResource = muted ? "Muted" : "Sound On"
             HUDController.shared.show(
                 symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                title: display.name,
-                subtitle: muted ? "Monitor Muted" : "Monitor Unmuted"
+                title: .verbatim(display.name),
+                subtitle: status
             )
         }
         guard display.supportsDDC else { return }
@@ -537,8 +539,8 @@ public final class DisplayControlModule: UtilityModule {
 
         HUDController.shared.show(
             symbol: "rectangle.connected.to.line.below",
-            title: display.name,
-            subtitle: source.name
+            title: .verbatim(display.name),
+            subtitle: .verbatim(source.name)
         )
         guard display.supportsDDC else { return }
         sendToWorker("ddc.input.write", "input source") { worker in
@@ -602,11 +604,11 @@ public final class DisplayControlModule: UtilityModule {
                 return
             }
             guard switched, let self, self.runtime === rt else { return }
-            let displayName = self.state.allDisplays.first(where: { $0.cgDisplayID == cgDisplayID })?.name ?? "Display"
+            let displayName = self.state.allDisplays.first(where: { $0.cgDisplayID == cgDisplayID })?.name ?? String(localized: "Display")
             HUDController.shared.show(
                 symbol: "display",
-                title: displayName,
-                subtitle: option.label
+                title: .verbatim(displayName),
+                subtitle: .verbatim(option.label)
             )
             await self.refreshLocalDisplays(rt)
         }
@@ -663,7 +665,7 @@ public final class DisplayControlModule: UtilityModule {
 
     public func createVirtualDisplay(name: String, width: UInt32, height: UInt32, ppi: UInt32, hiDPI: Bool) {
         guard let rt = runtime else {
-            state.lastVirtualDisplayError = "Turn on Displays to add a virtual display."
+            state.lastVirtualDisplayError = String(localized: "Turn on Displays to add a virtual display.")
             return
         }
         let serial = VirtualDisplaySerial.make(
@@ -681,7 +683,7 @@ public final class DisplayControlModule: UtilityModule {
         }
         guard let handle, displayID != 0 else {
             rt.log.error("virtual display \(width)x\(height) could not be created")
-            state.lastVirtualDisplayError = "Could not create the virtual display. The Virtual Display API may be unavailable on this macOS build."
+            state.lastVirtualDisplayError = String(localized: "Could not create the virtual display. The Virtual Display API may be unavailable on this macOS build.")
             return
         }
         state.lastVirtualDisplayError = nil
@@ -701,7 +703,7 @@ public final class DisplayControlModule: UtilityModule {
         HUDController.shared.show(
             symbol: "display.2",
             title: "Virtual Display Added",
-            subtitle: "\(width) × \(height)\(hiDPI ? " HiDPI" : "")"
+            subtitle: .verbatim("\(width) × \(height)\(hiDPI ? " HiDPI" : "")")
         )
         rt.after(.milliseconds(350), "virtualDisplay.added") { [weak self] in
             self?.refreshDisplays()

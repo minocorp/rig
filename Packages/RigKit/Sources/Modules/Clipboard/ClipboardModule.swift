@@ -70,10 +70,10 @@ public enum ClipboardFilter: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .all: return "All"
-        case .pinned: return "Pinned"
-        case .images: return "Images"
-        case .files: return "Files"
+        case .all: return String(localized: "All")
+        case .pinned: return String(localized: "Pinned")
+        case .images: return String(localized: "Images")
+        case .files: return String(localized: "Files")
         }
     }
 
@@ -146,21 +146,21 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         case .text, .url:
             let raw = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let singleLine = raw.replacingOccurrences(of: "\n", with: " ↵ ")
-            return singleLine.isEmpty ? "(Whitespace)" : String(singleLine.prefix(160))
+            return singleLine.isEmpty ? String(localized: "(Whitespace)") : String(singleLine.prefix(160))
         case .color:
             return colorHex ?? text ?? "#000000"
         case .image:
-            let dims = (imageWidth != nil && imageHeight != nil) ? "\(imageWidth!) × \(imageHeight!) px" : "Image"
-            return "Image · \(dims)"
+            guard let imageWidth, let imageHeight else { return String(localized: "Image") }
+            return String(localized: "Image · \("\(imageWidth) × \(imageHeight) px")")
         case .files:
             let paths = filePaths ?? []
             if paths.count == 1, let first = paths.first {
                 return URL(fileURLWithPath: first).lastPathComponent
             }
             if let first = paths.first {
-                return "\(URL(fileURLWithPath: first).lastPathComponent) +\(paths.count - 1) more"
+                return String(localized: "\(URL(fileURLWithPath: first).lastPathComponent) +\(paths.count - 1) more")
             }
-            return "Files"
+            return String(localized: "Files")
         }
     }
 
@@ -295,6 +295,7 @@ public final class ClipboardModule: UtilityModule {
     public static let descriptor = ModuleDescriptor(
         id: RigModuleID.clipboard,
         name: "Clipboard",
+        summary: "Find and paste what you copied earlier",
         symbolName: "doc.on.clipboard",
         optionalPermissions: [.accessibility],
         supportsControlCenter: true
@@ -362,7 +363,7 @@ public final class ClipboardModule: UtilityModule {
         store.onSaveResult = { [weak rt] failure in
             guard let rt else { return }
             if let failure {
-                rt.degrade(failure, key: Self.saveHealthKey)
+                rt.degrade(.verbatim(failure), key: Self.saveHealthKey)
             } else {
                 rt.recover(key: Self.saveHealthKey)
             }
@@ -454,13 +455,13 @@ public final class ClipboardModule: UtilityModule {
     }
 
     private func reportReadIssue(_ rt: ModuleRuntime) {
-        let message: String
+        let message: LocalizedStringResource
         if NSPasteboard.general.accessBehavior == .alwaysDeny {
             message = "Rig is not allowed to read the clipboard. Allow it in System Settings > Privacy & Security > Paste from Other Apps."
         } else {
             message = "The last \(readHealth.consecutiveFailures) clipboard changes could not be read, so they are not in the history."
         }
-        uiState.readIssue = message
+        uiState.readIssue = String(localized: message)
         rt.degrade(message, key: Self.readHealthKey)
     }
 
@@ -775,7 +776,7 @@ public final class ClipboardModule: UtilityModule {
         rt.task("paste.item") { [weak self] in
             guard let self else { return }
             guard await self.writeItemToPasteboard(item, plainTextOnly: plainTextOnly) else {
-                HUDController.shared.show(symbol: "exclamationmark.triangle", title: "Could Not Copy", subtitle: "The image file could not be read")
+                NoticeController.shared.show(title: "Couldn’t Copy", detail: "The image file could not be read.")
                 return
             }
 
@@ -791,7 +792,7 @@ public final class ClipboardModule: UtilityModule {
                     symbol: "doc.on.clipboard",
                     title: plainTextOnly ? "Copied Plain Text" : "Copied",
                     subtitle: self.uiState.config.autoPasteEnabled && !canPaste
-                        ? "Grant Accessibility for auto-paste"
+                        ? "Allow Accessibility to paste automatically"
                         : nil
                 )
             }
@@ -856,11 +857,12 @@ public final class ClipboardModule: UtilityModule {
     }
 
     private func showNotPastedHUD(_ target: NSRunningApplication, plainTextOnly: Bool) {
-        HUDController.shared.show(
-            symbol: "doc.on.clipboard",
-            title: plainTextOnly ? "Copied Plain Text" : "Copied",
-            subtitle: "Not pasted: \(target.localizedName ?? "the app") is not in front"
-        )
+        let reason: LocalizedStringResource = if let app = target.localizedName {
+            "\(app) was not in front. Press ⌘V to paste."
+        } else {
+            "The app was not in front. Press ⌘V to paste."
+        }
+        NoticeController.shared.show(symbol: "doc.on.clipboard", title: "Copied, Not Pasted", detail: reason, duration: .seconds(8))
     }
 
     /// Puts an item on the pasteboard. Images are read and converted off the main actor.
@@ -1020,13 +1022,6 @@ private struct ClipboardPopupView: View {
                 )
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-
-                Toggle("Pure Paste", isOn: Binding(
-                    get: { module.uiState.config.purePasteEnabled },
-                    set: { value in module.updateConfig { $0.purePasteEnabled = value } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
             }
 
             HStack(spacing: 12) {
@@ -1117,7 +1112,7 @@ private struct ClipboardPopupView: View {
                                 .resizable()
                                 .frame(width: 16, height: 16)
                         }
-                        Text(item.sourceAppName ?? "Unknown App")
+                        Text(item.sourceAppName ?? String(localized: "Unknown App"))
                         Text(item.copiedAt, style: .relative)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -1239,9 +1234,9 @@ private struct ClipboardPopupView: View {
         switch item.kind {
         case .text, .url, .color:
             let count = item.text?.count ?? 0
-            return "\(count) char\(count == 1 ? "" : "s")"
+            return String(localized: "\(count) characters")
         case .image:
-            let dims = (item.imageWidth != nil && item.imageHeight != nil) ? "\(item.imageWidth!)×\(item.imageHeight!)" : "Image"
+            let dims = (item.imageWidth != nil && item.imageHeight != nil) ? "\(item.imageWidth!)×\(item.imageHeight!)" : String(localized: "Image")
             if let bytes = item.imageByteCount {
                 let kb = max(1, bytes / 1024)
                 return "\(dims) · \(kb) KB"
@@ -1249,7 +1244,7 @@ private struct ClipboardPopupView: View {
             return dims
         case .files:
             let n = item.filePaths?.count ?? 0
-            return "\(n) file\(n == 1 ? "" : "s")"
+            return String(localized: "\(n) files")
         }
     }
 }
@@ -1354,7 +1349,7 @@ private struct ClipboardSettingsView: View {
 
         if let readIssue = module.uiState.readIssue {
             Section {
-                SettingsNotice(readIssue, severity: .error)
+                SettingsNotice(.verbatim(readIssue), severity: .error)
             }
         }
 
@@ -1362,15 +1357,15 @@ private struct ClipboardSettingsView: View {
             Section {
                 if let loadIssue = store.loadIssue {
                     if store.isSavingBlocked {
-                        SettingsNotice(loadIssue, severity: .error, actionTitle: "Start Fresh") {
+                        SettingsNotice(.verbatim(loadIssue), severity: .error, actionTitle: "Start Fresh") {
                             Task { await store.startFresh() }
                         }
                     } else {
-                        SettingsNotice(loadIssue)
+                        SettingsNotice(.verbatim(loadIssue))
                     }
                 }
                 if let writeError = store.writeError {
-                    SettingsNotice(writeError, severity: .error)
+                    SettingsNotice(.verbatim(writeError), severity: .error)
                 }
                 if store.pinnedImagesOverBudget {
                     SettingsNotice("Pinned images use more than 1 GB, so new images are not kept. Unpin some images to make room.")
@@ -1398,8 +1393,8 @@ private struct ClipboardSettingsView: View {
             }
         }
 
-        Section("Pure Paste") {
-            SettingsToggle("Paste as plain text", isOn: Binding(
+        Section("When Copying") {
+            SettingsToggle("Remove formatting", isOn: Binding(
                 get: { cfg.purePasteEnabled },
                 set: { value in module.updateConfig { $0.purePasteEnabled = value } }
             ))
