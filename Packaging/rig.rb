@@ -1,6 +1,6 @@
 cask "rig" do
-  version "2.3.0"
-  sha256 "e4fc3a9a138c9d834a005f729158a4042281091a4481fbb51df7e013e1561d26"
+  version "2.4.0"
+  sha256 "87faf82d2ef4698c72c09b8a430b3233fb59604d4118baabc9f6aa55a08bdda3"
 
   url "https://github.com/minocorp/rig/releases/download/v#{version}/Rig-#{version}.dmg"
   name "Rig"
