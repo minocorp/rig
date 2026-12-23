@@ -1,0 +1,7553 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@" : {
+      "shouldTranslate" : false
+    },
+    "%@  ·  C to copy" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@  ·  C 키로 복사"
+          }
+        }
+      }
+    },
+    "%@ +%lld more" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 외 %2$lld개"
+          }
+        }
+      }
+    },
+    "%@ Rig works normally but stays closed after a crash." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Rig은 정상으로 동작하지만 비정상 종료되면 다시 열리지 않습니다."
+          }
+        }
+      }
+    },
+    "%@ didn’t start" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 시작하지 못함"
+          }
+        }
+      }
+    },
+    "%@ free" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 남음"
+          }
+        }
+      }
+    },
+    "%@ items" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@개"
+          }
+        }
+      }
+    },
+    "%@ made Rig quit %lld times in this version." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 때문에 이 버전에서 Rig이 %2$lld번 종료되었습니다."
+          }
+        }
+      }
+    },
+    "%@ made Rig quit %lld times, so it was turned off." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 때문에 Rig이 %2$lld번 종료되어 이 모듈을 껐습니다."
+          }
+        }
+      }
+    },
+    "%@ made Rig quit %lld times, so it was turned off. Other modules that are off too: %lld." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 때문에 Rig이 %2$lld번 종료되어 이 모듈을 껐습니다. 함께 꺼진 다른 모듈: %3$lld개."
+          }
+        }
+      }
+    },
+    "%@ of %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ 중 %1$@"
+          }
+        }
+      }
+    },
+    "%@ options" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 옵션"
+          }
+        }
+      }
+    },
+    "%@ was moved to Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 휴지통으로 이동됨"
+          }
+        }
+      }
+    },
+    "%@ was not in front. Press ⌘V to paste." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 앱이 앞에 있지 않아 붙여넣지 않았습니다. ⌘V를 누르면 붙여넣습니다."
+          }
+        }
+      }
+    },
+    "%@ · Drag to select" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 드래그하여 선택"
+          }
+        }
+      }
+    },
+    "%@ · Swap %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · 스왑 %2$@"
+          }
+        }
+      }
+    },
+    "%@ · may hold documents and data" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 문서나 데이터가 들어 있을 수 있음"
+          }
+        }
+      }
+    },
+    "%@. Rig stopped retrying." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@. Rig이 더 이상 다시 시도하지 않습니다."
+          }
+        }
+      }
+    },
+    "%@. Rig tries again in %lld s." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@. %2$lld초 뒤에 다시 시도합니다."
+          }
+        }
+      }
+    },
+    "%@: %@" : {
+      "shouldTranslate" : false
+    },
+    "%lld" : {
+      "shouldTranslate" : false
+    },
+    "%lld Disks Not Ejected" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Disk Not Ejected"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Disks Not Ejected"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크 %lld개를 추출하지 못함"
+          }
+        }
+      }
+    },
+    "%lld characters" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld character"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld characters"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld자"
+          }
+        }
+      }
+    },
+    "%lld files" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 %lld개"
+          }
+        }
+      }
+    },
+    "%lld items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld items"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개"
+          }
+        }
+      }
+    },
+    "%lld items could not be moved." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld item could not be moved."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld items could not be moved."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개는 옮기지 못했습니다."
+          }
+        }
+      }
+    },
+    "%lld items could not be removed." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld item could not be removed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld items could not be removed."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개는 지우지 못했습니다."
+          }
+        }
+      }
+    },
+    "%lld items in the history could not be read and were skipped." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld item in the history could not be read and was skipped."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld items in the history could not be read and were skipped."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 %lld개를 읽지 못해 건너뛰었습니다."
+          }
+        }
+      }
+    },
+    "%lld leftover items found" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld leftover item found"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld leftover items found"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "남은 파일 %lld개 발견"
+          }
+        }
+      }
+    },
+    "%lld pt" : {
+      "shouldTranslate" : false
+    },
+    "%lld windows" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld window"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld windows"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 %lld개"
+          }
+        }
+      }
+    },
+    "%lld%%" : {
+      "shouldTranslate" : false
+    },
+    "%lldh" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld시간"
+          }
+        }
+      }
+    },
+    "%lldh %lldm" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld시간 %2$lld분"
+          }
+        }
+      }
+    },
+    "%lldm" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld분"
+          }
+        }
+      }
+    },
+    "%llds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld초"
+          }
+        }
+      }
+    },
+    "(Whitespace)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(공백)"
+          }
+        }
+      }
+    },
+    "1 Hour" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1시간"
+          }
+        }
+      }
+    },
+    "1 second" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1초"
+          }
+        }
+      }
+    },
+    "10 fps" : {
+      "shouldTranslate" : false
+    },
+    "1080p HiDPI" : {
+      "shouldTranslate" : false
+    },
+    "12 fps" : {
+      "shouldTranslate" : false
+    },
+    "1440p HiDPI" : {
+      "shouldTranslate" : false
+    },
+    "15 Minutes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "15분"
+          }
+        }
+      }
+    },
+    "15 fps" : {
+      "shouldTranslate" : false
+    },
+    "15 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "15초"
+          }
+        }
+      }
+    },
+    "2 Hours" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2시간"
+          }
+        }
+      }
+    },
+    "2 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2초"
+          }
+        }
+      }
+    },
+    "3 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3초"
+          }
+        }
+      }
+    },
+    "30 Minutes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30분"
+          }
+        }
+      }
+    },
+    "30 fps" : {
+      "shouldTranslate" : false
+    },
+    "30 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30초"
+          }
+        }
+      }
+    },
+    "4 Hours" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "4시간"
+          }
+        }
+      }
+    },
+    "4K HiDPI" : {
+      "shouldTranslate" : false
+    },
+    "5 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5초"
+          }
+        }
+      }
+    },
+    "60 fps" : {
+      "shouldTranslate" : false
+    },
+    "8 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "8초"
+          }
+        }
+      }
+    },
+    "A copy of the file was kept as %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 사본을 %@(으)로 보관했습니다."
+          }
+        }
+      }
+    },
+    "A zip of the crash ledger, recent crash reports, Rig’s log from this session and module states, to attach to an issue." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "충돌 기록, 최근 충돌 보고서, 이번 실행의 Rig 로그, 모듈 상태를 zip 파일로 묶습니다. 문제를 제보할 때 첨부하세요."
+          }
+        }
+      }
+    },
+    "Accessibility" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "손쉬운 사용"
+          }
+        }
+      }
+    },
+    "Accessibility stopped working after an update. Remove Rig from the list in System Settings, add it again, then relaunch." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트한 뒤 손쉬운 사용 권한이 동작하지 않습니다. 시스템 설정의 목록에서 Rig을 제거했다가 다시 추가한 다음 Rig을 다시 실행하세요."
+          }
+        }
+      }
+    },
+    "Active" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활성화됨"
+          }
+        }
+      }
+    },
+    "Actual Size" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실제 크기"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가"
+          }
+        }
+      }
+    },
+    "Add App…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 추가…"
+          }
+        }
+      }
+    },
+    "Advanced" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고급"
+          }
+        }
+      }
+    },
+    "After 10 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10초 후"
+          }
+        }
+      }
+    },
+    "After 20 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "20초 후"
+          }
+        }
+      }
+    },
+    "After 30 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30초 후"
+          }
+        }
+      }
+    },
+    "After 5 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5초 후"
+          }
+        }
+      }
+    },
+    "All" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두"
+          }
+        }
+      }
+    },
+    "Allow %@…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 허용…"
+          }
+        }
+      }
+    },
+    "Allow Accessibility" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "손쉬운 사용 허용"
+          }
+        }
+      }
+    },
+    "Allow Accessibility to paste automatically" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 붙여넣으려면 손쉬운 사용을 허용하세요"
+          }
+        }
+      }
+    },
+    "Allow Rig in Login Items & Extensions to turn on automatic recovery." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 복구를 켜려면 로그인 항목 및 확장 프로그램에서 Rig을 허용하세요."
+          }
+        }
+      }
+    },
+    "Allowed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용됨"
+          }
+        }
+      }
+    },
+    "Almost maximize" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "거의 최대화"
+          }
+        }
+      }
+    },
+    "An app may be using them. Close it and try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱에서 사용 중일 수 있습니다. 앱을 닫고 다시 시도하세요."
+          }
+        }
+      }
+    },
+    "Annotate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주석"
+          }
+        }
+      }
+    },
+    "Annotate…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주석…"
+          }
+        }
+      }
+    },
+    "App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱"
+          }
+        }
+      }
+    },
+    "App Uninstaller" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 제거"
+          }
+        }
+      }
+    },
+    "App Uninstaller Is Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 제거가 꺼져 있음"
+          }
+        }
+      }
+    },
+    "Application" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응용 프로그램"
+          }
+        }
+      }
+    },
+    "Application Scripts" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응용 프로그램 스크립트"
+          }
+        }
+      }
+    },
+    "Application Support" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응용 프로그램 지원 파일"
+          }
+        }
+      }
+    },
+    "Application Windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응용 프로그램 윈도우"
+          }
+        }
+      }
+    },
+    "Applications" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "응용 프로그램"
+          }
+        }
+      }
+    },
+    "Applies to mice only. Trackpad scrolling is unchanged." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마우스에만 적용됩니다. 트랙패드 스크롤은 그대로입니다."
+          }
+        }
+      }
+    },
+    "Approval Needed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인 필요"
+          }
+        }
+      }
+    },
+    "Approve in System Settings…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정에서 승인…"
+          }
+        }
+      }
+    },
+    "Area" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영역"
+          }
+        }
+      }
+    },
+    "Area Capture" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영역 캡처"
+          }
+        }
+      }
+    },
+    "Arrow" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화살표"
+          }
+        }
+      }
+    },
+    "At %lld%%" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%%일 때"
+          }
+        }
+      }
+    },
+    "Audio" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오"
+          }
+        }
+      }
+    },
+    "Audio Device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오 기기"
+          }
+        }
+      }
+    },
+    "Audio tap UID could not be queried." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오디오 탭의 UID를 확인하지 못했습니다."
+          }
+        }
+      }
+    },
+    "Automatic recovery" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 복구"
+          }
+        }
+      }
+    },
+    "Automatic recovery could not be changed: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 복구를 변경하지 못했습니다: %@"
+          }
+        }
+      }
+    },
+    "Automatic recovery is off." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 복구가 꺼져 있습니다."
+          }
+        }
+      }
+    },
+    "Automatic recovery was turned off in Login Items & Extensions." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 항목 및 확장 프로그램에서 자동 복구가 꺼졌습니다."
+          }
+        }
+      }
+    },
+    "Back up or move to another Mac" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업하거나 다른 Mac으로 옮기기"
+          }
+        }
+      }
+    },
+    "Background item" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 항목"
+          }
+        }
+      }
+    },
+    "Bass" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저음"
+          }
+        }
+      }
+    },
+    "Battery" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리"
+          }
+        }
+      }
+    },
+    "Battery at %lld%%" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 %lld%%"
+          }
+        }
+      }
+    },
+    "Battery · %lld%%" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 · %lld%%"
+          }
+        }
+      }
+    },
+    "Bluetooth Mic" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth 마이크"
+          }
+        }
+      }
+    },
+    "Bluetooth Mic Locked" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth 마이크 전환 막음"
+          }
+        }
+      }
+    },
+    "Blur" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "흐리게"
+          }
+        }
+      }
+    },
+    "Bottom half" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아래쪽 절반"
+          }
+        }
+      }
+    },
+    "Bottom-center sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아래 가운데 1/6"
+          }
+        }
+      }
+    },
+    "Bottom-left quarter" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 아래 1/4"
+          }
+        }
+      }
+    },
+    "Bottom-left sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 아래 1/6"
+          }
+        }
+      }
+    },
+    "Bottom-right quarter" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 아래 1/4"
+          }
+        }
+      }
+    },
+    "Bottom-right sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 아래 1/6"
+          }
+        }
+      }
+    },
+    "Brightness keys control external displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "밝기 키로 외장 디스플레이 조절"
+          }
+        }
+      }
+    },
+    "Brightness of %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 밝기"
+          }
+        }
+      }
+    },
+    "Built-in Display" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내장 디스플레이"
+          }
+        }
+      }
+    },
+    "CPU" : {
+      "shouldTranslate" : false
+    },
+    "CPU %@ · Memory %@ · %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %1$@ · 메모리 %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "CPU runner animation" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU 달리기 애니메이션"
+          }
+        }
+      }
+    },
+    "Caches" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "캐시"
+          }
+        }
+      }
+    },
+    "Calculating" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계산 중"
+          }
+        }
+      }
+    },
+    "Cancel" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "취소"
+          }
+        }
+      }
+    },
+    "Caps Lock as Hyper key" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caps Lock을 Hyper 키로 사용"
+          }
+        }
+      }
+    },
+    "Capture Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "캡처하지 못함"
+          }
+        }
+      }
+    },
+    "Capture area" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영역 캡처"
+          }
+        }
+      }
+    },
+    "Capture screen" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 캡처"
+          }
+        }
+      }
+    },
+    "Center" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가운데"
+          }
+        }
+      }
+    },
+    "Center third" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가운데 1/3"
+          }
+        }
+      }
+    },
+    "Change" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경"
+          }
+        }
+      }
+    },
+    "Change scrolling, mouse buttons and the Caps Lock key" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤, 마우스 버튼, Caps Lock 키의 동작을 바꿉니다"
+          }
+        }
+      }
+    },
+    "Change the way Tab moves focus" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab으로 초점을 이동하는 방법 변경"
+          }
+        }
+      }
+    },
+    "Charging" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "충전 중"
+          }
+        }
+      }
+    },
+    "Check Again" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 확인"
+          }
+        }
+      }
+    },
+    "Check for Updates…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 확인…"
+          }
+        }
+      }
+    },
+    "Checking…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인 중…"
+          }
+        }
+      }
+    },
+    "Choose Folder…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "폴더 선택…"
+          }
+        }
+      }
+    },
+    "Choose an app from the list or drop one here." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록에서 앱을 선택하거나 여기로 드래그하세요."
+          }
+        }
+      }
+    },
+    "Choose the tools you want. You can change this anytime in Settings." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 도구를 고르세요. 설정에서 언제든지 바꿀 수 있습니다."
+          }
+        }
+      }
+    },
+    "Choose…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택…"
+          }
+        }
+      }
+    },
+    "Clear All" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 지우기"
+          }
+        }
+      }
+    },
+    "Clear History" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 지우기"
+          }
+        }
+      }
+    },
+    "Clear History…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 지우기…"
+          }
+        }
+      }
+    },
+    "Clear Search" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색어 지우기"
+          }
+        }
+      }
+    },
+    "Clear Shortcut" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키 지우기"
+          }
+        }
+      }
+    },
+    "Clear clipboard history?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록을 지울까요?"
+          }
+        }
+      }
+    },
+    "Click" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클릭"
+          }
+        }
+      }
+    },
+    "Click the Rig icon in the menu bar to use your tools. Right-click it to see every shortcut." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대의 Rig 아이콘을 클릭하면 도구를 쓸 수 있습니다. 오른쪽 클릭하면 모든 단축키를 볼 수 있습니다."
+          }
+        }
+      }
+    },
+    "Clipboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드"
+          }
+        }
+      }
+    },
+    "Clipboard history could not be opened (%@). New copies are kept until Rig quits but not saved." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록을 열지 못했습니다(%@). 새로 복사한 항목은 Rig을 종료할 때까지만 유지되고 저장되지 않습니다."
+          }
+        }
+      }
+    },
+    "Clipboard history could not be read and no copy could be made, so Rig will not save over it." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록을 읽지 못했고 사본도 만들지 못했습니다. 기존 파일을 덮어쓰지 않도록 저장하지 않습니다."
+          }
+        }
+      }
+    },
+    "Clipboard history could not be read, so it started empty. A copy was kept as %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록을 읽지 못해 빈 상태로 시작했습니다. 사본을 %@(으)로 보관했습니다."
+          }
+        }
+      }
+    },
+    "Clipboard history could not be saved (%@)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록을 저장하지 못했습니다(%@)."
+          }
+        }
+      }
+    },
+    "Close" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "닫기"
+          }
+        }
+      }
+    },
+    "Collecting samples…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터를 모으는 중…"
+          }
+        }
+      }
+    },
+    "Color" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상"
+          }
+        }
+      }
+    },
+    "Color format" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상 형식"
+          }
+        }
+      }
+    },
+    "Confidence: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신뢰도: %@"
+          }
+        }
+      }
+    },
+    "Conflicts with %@ (%@)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@(%2$@) 단축키와 겹침"
+          }
+        }
+      }
+    },
+    "Conflicts with another app; macOS refused this shortcut" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱과 겹쳐 macOS가 이 단축키를 거부했습니다"
+          }
+        }
+      }
+    },
+    "Containers" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "컨테이너"
+          }
+        }
+      }
+    },
+    "Continue" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속"
+          }
+        }
+      }
+    },
+    "Control the brightness and resolution of external displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "외장 디스플레이의 밝기와 해상도를 조절합니다"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사됨"
+          }
+        }
+      }
+    },
+    "Copied %@ color" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 색상을 복사함"
+          }
+        }
+      }
+    },
+    "Copied Path" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "경로를 복사함"
+          }
+        }
+      }
+    },
+    "Copied Plain Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반 텍스트로 복사됨"
+          }
+        }
+      }
+    },
+    "Copied Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트를 복사함"
+          }
+        }
+      }
+    },
+    "Copied dimensions" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크기를 복사함"
+          }
+        }
+      }
+    },
+    "Copied, Not Pasted" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사만 하고 붙여넣지 못함"
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사"
+          }
+        }
+      }
+    },
+    "Copy Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사하지 못함"
+          }
+        }
+      }
+    },
+    "Copy Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트 복사"
+          }
+        }
+      }
+    },
+    "Copy path with ⇧⌘C" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇧⌘C로 경로 복사"
+          }
+        }
+      }
+    },
+    "Copy picture of screen to clipboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 그림을 클립보드에 복사"
+          }
+        }
+      }
+    },
+    "Copy picture of selected area to clipboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 영역의 그림을 클립보드에 복사"
+          }
+        }
+      }
+    },
+    "Copy text from area" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영역에서 텍스트 복사"
+          }
+        }
+      }
+    },
+    "Copy to clipboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 복사"
+          }
+        }
+      }
+    },
+    "Core Audio error %d. Retrying later." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Core Audio 오류 %d. 나중에 다시 시도합니다."
+          }
+        }
+      }
+    },
+    "Could not attach CoreAudio IOProc (OSStatus %d)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Core Audio에 연결하지 못했습니다(OSStatus %d)."
+          }
+        }
+      }
+    },
+    "Could not create private aggregate device (OSStatus %d)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통합 오디오 기기를 만들지 못했습니다(OSStatus %d)."
+          }
+        }
+      }
+    },
+    "Could not create process audio tap (OSStatus %d)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱의 오디오 탭을 만들지 못했습니다(OSStatus %d)."
+          }
+        }
+      }
+    },
+    "Could not create the virtual display. The Virtual Display API may be unavailable on this macOS build." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 디스플레이를 만들지 못했습니다. 이 macOS 버전에서 지원하지 않을 수 있습니다."
+          }
+        }
+      }
+    },
+    "Could not encode screenshot as PNG." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷을 PNG로 변환하지 못했습니다."
+          }
+        }
+      }
+    },
+    "Could not keep the Mac awake (%@)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac을 깨어 있게 하지 못함(%@)"
+          }
+        }
+      }
+    },
+    "Could not match target display for screen recording." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화할 디스플레이를 찾지 못했습니다."
+          }
+        }
+      }
+    },
+    "Could not restore sleep (%@)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠자기를 되돌리지 못했습니다(%@)."
+          }
+        }
+      }
+    },
+    "Could not save an image (%@)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지를 저장하지 못했습니다(%@)."
+          }
+        }
+      }
+    },
+    "Could not start aggregate audio device (OSStatus %d)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통합 오디오 기기를 시작하지 못했습니다(OSStatus %d)."
+          }
+        }
+      }
+    },
+    "Couldn’t Copy" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사하지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Copy Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트를 복사하지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Empty the Whole Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통을 모두 비우지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Hide Icons" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘을 숨기지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Import Settings" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정을 가져오지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t List Disks" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크 목록을 읽지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Open %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 열지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Pick a Color" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상을 고르지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Put Back %lld Items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Couldn’t Put Back %lld Item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Couldn’t Put Back %lld Items"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개를 되돌려 놓지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Put Items Back" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항목을 되돌려 놓지 못함"
+          }
+        }
+      }
+    },
+    "Couldn’t Read the Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통을 읽지 못함"
+          }
+        }
+      }
+    },
+    "Crash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비정상 종료"
+          }
+        }
+      }
+    },
+    "Create" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "생성"
+          }
+        }
+      }
+    },
+    "Custom" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 설정"
+          }
+        }
+      }
+    },
+    "Custom metrics" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 지표"
+          }
+        }
+      }
+    },
+    "Cut %lld items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cut %lld item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Cut %lld items"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 잘라내기"
+          }
+        }
+      }
+    },
+    "Cut and paste files" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 잘라내기 및 붙여넣기"
+          }
+        }
+      }
+    },
+    "Cut files in Finder, hide desktop icons, prevent accidental quits" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder에서 파일을 잘라내고, 데스크탑 아이콘을 숨기고, 실수로 앱을 종료하지 않게 합니다"
+          }
+        }
+      }
+    },
+    "Cycles" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "충전 주기"
+          }
+        }
+      }
+    },
+    "Default duration" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 시간"
+          }
+        }
+      }
+    },
+    "Delete" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "삭제"
+          }
+        }
+      }
+    },
+    "Delete with ⌫" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌫로 삭제"
+          }
+        }
+      }
+    },
+    "Deselect All" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 선택 해제"
+          }
+        }
+      }
+    },
+    "Desktop" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑"
+          }
+        }
+      }
+    },
+    "Desktop Icons Hidden" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 아이콘 숨김"
+          }
+        }
+      }
+    },
+    "Desktop Icons Shown" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 아이콘 표시"
+          }
+        }
+      }
+    },
+    "Details" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세부사항"
+          }
+        }
+      }
+    },
+    "Diagnostics" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진단 정보"
+          }
+        }
+      }
+    },
+    "Did not finish starting within 10 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10초 안에 시작하지 못함"
+          }
+        }
+      }
+    },
+    "Did not finish stopping within 10 seconds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10초 안에 끝나지 못함"
+          }
+        }
+      }
+    },
+    "Dim in software when hardware control fails" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하드웨어로 조절할 수 없으면 소프트웨어로 어둡게"
+          }
+        }
+      }
+    },
+    "Disk" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크"
+          }
+        }
+      }
+    },
+    "Dismiss" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "닫기"
+          }
+        }
+      }
+    },
+    "Display" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스플레이"
+          }
+        }
+      }
+    },
+    "Display %u" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스플레이 %u"
+          }
+        }
+      }
+    },
+    "Displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스플레이"
+          }
+        }
+      }
+    },
+    "Don't snap" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배치하지 않음"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "완료"
+          }
+        }
+      }
+    },
+    "Drag icons left of here to hide them" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숨길 아이콘을 이 왼쪽으로 드래그하세요"
+          }
+        }
+      }
+    },
+    "Drag to measure" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "드래그하여 측정"
+          }
+        }
+      }
+    },
+    "Drop an app to see its files." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 드래그하면 관련 파일을 볼 수 있습니다."
+          }
+        }
+      }
+    },
+    "Edit Controls…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제어 항목 편집…"
+          }
+        }
+      }
+    },
+    "Eject" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추출"
+          }
+        }
+      }
+    },
+    "Ejected %lld Disks" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ejected %lld Disk"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ejected %lld Disks"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크 %lld개를 추출함"
+          }
+        }
+      }
+    },
+    "Ejecting %lld Disks…" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ejecting %lld Disk…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ejecting %lld Disks…"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디스크 %lld개 추출 중…"
+          }
+        }
+      }
+    },
+    "Ellipse" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "타원"
+          }
+        }
+      }
+    },
+    "Empty Now?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금 비울까요?"
+          }
+        }
+      }
+    },
+    "Empty Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통 비우기"
+          }
+        }
+      }
+    },
+    "Estimated" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추정"
+          }
+        }
+      }
+    },
+    "Export Diagnostics…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진단 정보 내보내기…"
+          }
+        }
+      }
+    },
+    "Export failed: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내지 못했습니다: %@"
+          }
+        }
+      }
+    },
+    "Exporting…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내는 중…"
+          }
+        }
+      }
+    },
+    "Export…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내기…"
+          }
+        }
+      }
+    },
+    "External Display %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "외장 디스플레이 %lld"
+          }
+        }
+      }
+    },
+    "Extra brightness on %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 추가 밝기"
+          }
+        }
+      }
+    },
+    "Extra brightness on XDR displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "XDR 디스플레이 추가 밝기"
+          }
+        }
+      }
+    },
+    "Failed to create animated GIF file." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "움직이는 GIF 파일을 만들지 못했습니다."
+          }
+        }
+      }
+    },
+    "Fan" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팬"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일"
+          }
+        }
+      }
+    },
+    "Filter" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필터"
+          }
+        }
+      }
+    },
+    "Find and paste what you copied earlier" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전에 복사한 항목을 찾아 붙여넣습니다"
+          }
+        }
+      }
+    },
+    "Finder" : {
+      "shouldTranslate" : false
+    },
+    "Force quit" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "강제 종료"
+          }
+        }
+      }
+    },
+    "Format" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "형식"
+          }
+        }
+      }
+    },
+    "Frame rate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프레임 속도"
+          }
+        }
+      }
+    },
+    "Freehand" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자유 그리기"
+          }
+        }
+      }
+    },
+    "Full Disk Access" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 디스크 접근 권한"
+          }
+        }
+      }
+    },
+    "GIF Limit Reached" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GIF 녹화 한도에 도달함"
+          }
+        }
+      }
+    },
+    "GIF recordings stop after 60 seconds. Saved %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GIF 녹화는 60초까지 할 수 있습니다. %@ 파일을 저장했습니다."
+          }
+        }
+      }
+    },
+    "GPU" : {
+      "shouldTranslate" : false
+    },
+    "Gap between windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 사이 간격"
+          }
+        }
+      }
+    },
+    "General" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반"
+          }
+        }
+      }
+    },
+    "Group Containers" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 컨테이너"
+          }
+        }
+      }
+    },
+    "HTTP Storages" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP 저장 공간"
+          }
+        }
+      }
+    },
+    "Health" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "성능 상태"
+          }
+        }
+      }
+    },
+    "Height" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "높이"
+          }
+        }
+      }
+    },
+    "HiDPI" : {
+      "shouldTranslate" : false
+    },
+    "Hidden" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숨김"
+          }
+        }
+      }
+    },
+    "Hide app volumes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 음량 가리기"
+          }
+        }
+      }
+    },
+    "Hide icons" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘 숨기기"
+          }
+        }
+      }
+    },
+    "Hide menu bar icons you rarely use" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자주 쓰지 않는 메뉴 막대 아이콘을 숨깁니다"
+          }
+        }
+      }
+    },
+    "Hide or show icons" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘 숨기기 또는 보기"
+          }
+        }
+      }
+    },
+    "Hide other apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱 숨기기"
+          }
+        }
+      }
+    },
+    "High" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "높음"
+          }
+        }
+      }
+    },
+    "Highlight" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "강조"
+          }
+        }
+      }
+    },
+    "History" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록"
+          }
+        }
+      }
+    },
+    "Hold Esc to Unlock" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esc를 길게 눌러 잠금 해제"
+          }
+        }
+      }
+    },
+    "Hold Esc to unlock" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esc를 길게 눌러 잠금 해제"
+          }
+        }
+      }
+    },
+    "Hold ⌘ and drag Rig’s divider to the left of its arrow in the menu bar." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대에서 ⌘를 누른 채 Rig의 구분선을 화살표 왼쪽으로 드래그하세요."
+          }
+        }
+      }
+    },
+    "Hold ⌘ and drag icons to the left of the divider to hide them." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘를 누른 채 아이콘을 구분선 왼쪽으로 드래그하면 숨겨집니다."
+          }
+        }
+      }
+    },
+    "Hold ⌘ and drag icons to the left of the divider to hide them. On this version of macOS, Rig hides whole apps: an app stays visible if any of its icons is right of the divider." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘를 누른 채 아이콘을 구분선 왼쪽으로 드래그하면 숨겨집니다. 이 macOS 버전에서는 앱 단위로 숨기므로, 아이콘이 하나라도 구분선 오른쪽에 있는 앱은 계속 보입니다."
+          }
+        }
+      }
+    },
+    "Hold ⌘Q" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Q 길게 누르기"
+          }
+        }
+      }
+    },
+    "Hold ⌘Q duration" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Q를 누르는 시간"
+          }
+        }
+      }
+    },
+    "Hold ⌘Q to Quit" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Q를 길게 누르면 종료"
+          }
+        }
+      }
+    },
+    "Hyper key" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hyper 키"
+          }
+        }
+      }
+    },
+    "Icons hidden" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘 숨김"
+          }
+        }
+      }
+    },
+    "Icons shown" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘 표시"
+          }
+        }
+      }
+    },
+    "Ignore copies from" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사를 기록하지 않을 앱"
+          }
+        }
+      }
+    },
+    "Image" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지"
+          }
+        }
+      }
+    },
+    "Image preview unavailable" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지를 미리 볼 수 없음"
+          }
+        }
+      }
+    },
+    "Image · %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 · %@"
+          }
+        }
+      }
+    },
+    "Images" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지"
+          }
+        }
+      }
+    },
+    "Import Settings…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 가져오기…"
+          }
+        }
+      }
+    },
+    "Import…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가져오기…"
+          }
+        }
+      }
+    },
+    "In System Settings, turn on Rig in the Accessibility list." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정의 손쉬운 사용 목록에서 Rig을 켜세요."
+          }
+        }
+      }
+    },
+    "In VoiceOver Utility, choose Caps Lock as the VoiceOver modifier. Or change Rig’s shortcuts in Settings." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOver 유틸리티에서 VoiceOver 보조 키를 Caps Lock으로 바꾸거나, 설정에서 Rig의 단축키를 바꾸세요."
+          }
+        }
+      }
+    },
+    "Include minimized windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소화한 윈도우 포함"
+          }
+        }
+      }
+    },
+    "Include pointer" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "포인터 포함"
+          }
+        }
+      }
+    },
+    "Indefinitely" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속"
+          }
+        }
+      }
+    },
+    "Input Monitoring" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력 모니터링"
+          }
+        }
+      }
+    },
+    "Input Source" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력 소스"
+          }
+        }
+      }
+    },
+    "Input source" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력 소스"
+          }
+        }
+      }
+    },
+    "Install…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치…"
+          }
+        }
+      }
+    },
+    "Its menu bar item can’t be clicked by other apps." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱에서 클릭할 수 없는 메뉴 막대 항목입니다."
+          }
+        }
+      }
+    },
+    "Keep Awake" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨어 있기"
+          }
+        }
+      }
+    },
+    "Keep Awake Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨어 있기를 켜지 못함"
+          }
+        }
+      }
+    },
+    "Keep Awake Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨어 있기 끔"
+          }
+        }
+      }
+    },
+    "Keep Awake On" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨어 있기 켬"
+          }
+        }
+      }
+    },
+    "Keep Files" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 유지"
+          }
+        }
+      }
+    },
+    "Keep Sleep Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠자기를 끈 채로 두기"
+          }
+        }
+      }
+    },
+    "Keep awake with the lid closed: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "덮개를 닫아도 깨어 있기: %@"
+          }
+        }
+      }
+    },
+    "Keep built-in mic when headphones connect" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "헤드폰을 연결해도 내장 마이크 사용"
+          }
+        }
+      }
+    },
+    "Keep display on" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 켠 상태로 유지"
+          }
+        }
+      }
+    },
+    "Keep history" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 보관"
+          }
+        }
+      }
+    },
+    "Keeps headphone audio at full quality." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "헤드폰의 음질을 그대로 유지합니다."
+          }
+        }
+      }
+    },
+    "Kept %@ (blocked %@)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 유지(%2$@ 막음)"
+          }
+        }
+      }
+    },
+    "Key step" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키를 한 번 누를 때 바뀌는 양"
+          }
+        }
+      }
+    },
+    "Keyboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드"
+          }
+        }
+      }
+    },
+    "Keyboard & Mouse" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 및 마우스"
+          }
+        }
+      }
+    },
+    "Keyboard Locked" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 잠김"
+          }
+        }
+      }
+    },
+    "Keyboard Unlocked" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 잠금 해제됨"
+          }
+        }
+      }
+    },
+    "Keyboard and mouse features are paused until Rig has Accessibility access." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "손쉬운 사용 권한을 허용할 때까지 키보드와 마우스 기능이 멈춰 있습니다."
+          }
+        }
+      }
+    },
+    "Keyboard keys" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 키"
+          }
+        }
+      }
+    },
+    "Label…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이블…"
+          }
+        }
+      }
+    },
+    "Launch Agents" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 에이전트"
+          }
+        }
+      }
+    },
+    "Layouts" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃"
+          }
+        }
+      }
+    },
+    "Leave Safe Mode" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안전 모드 끝내기"
+          }
+        }
+      }
+    },
+    "Left half" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 절반"
+          }
+        }
+      }
+    },
+    "Left third" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 1/3"
+          }
+        }
+      }
+    },
+    "Left two-thirds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 2/3"
+          }
+        }
+      }
+    },
+    "Leftovers from Removed Apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거한 앱이 남긴 파일"
+          }
+        }
+      }
+    },
+    "Location" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위치"
+          }
+        }
+      }
+    },
+    "Lock Keys" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 잠금"
+          }
+        }
+      }
+    },
+    "Lock keyboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 잠그기"
+          }
+        }
+      }
+    },
+    "Logs" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그"
+          }
+        }
+      }
+    },
+    "Low" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "낮음"
+          }
+        }
+      }
+    },
+    "Manage…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리…"
+          }
+        }
+      }
+    },
+    "Manually" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "직접 숨길 때만"
+          }
+        }
+      }
+    },
+    "Matched by name or a longer bundle ID, so it may belong to another app" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름이나 더 긴 번들 ID로 찾은 항목이라 다른 앱의 파일일 수 있습니다"
+          }
+        }
+      }
+    },
+    "Maximize" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대화"
+          }
+        }
+      }
+    },
+    "Measure pixels" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "픽셀 측정"
+          }
+        }
+      }
+    },
+    "Medium" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중간"
+          }
+        }
+      }
+    },
+    "Memory" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모리"
+          }
+        }
+      }
+    },
+    "Menu Bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대"
+          }
+        }
+      }
+    },
+    "Menu bar shows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대에 표시"
+          }
+        }
+      }
+    },
+    "Metrics file" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지표 파일"
+          }
+        }
+      }
+    },
+    "Mic lock" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 고정"
+          }
+        }
+      }
+    },
+    "Microphone" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크"
+          }
+        }
+      }
+    },
+    "Microphone Live" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 켜짐"
+          }
+        }
+      }
+    },
+    "Microphone Muted" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 음소거됨"
+          }
+        }
+      }
+    },
+    "Mid" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중음"
+          }
+        }
+      }
+    },
+    "Middle button" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가운데 버튼"
+          }
+        }
+      }
+    },
+    "Minimize" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소화"
+          }
+        }
+      }
+    },
+    "Minimized" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최소화됨"
+          }
+        }
+      }
+    },
+    "Mission Control" : {
+      "shouldTranslate" : false
+    },
+    "Mission Control and Spaces" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mission Control 및 Spaces"
+          }
+        }
+      }
+    },
+    "Modules" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모듈"
+          }
+        }
+      }
+    },
+    "Mouse" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마우스"
+          }
+        }
+      }
+    },
+    "Mouse scroll speed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마우스 스크롤 속도"
+          }
+        }
+      }
+    },
+    "Move Rig to Applications" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig을 응용 프로그램 폴더로 옮기세요"
+          }
+        }
+      }
+    },
+    "Move Rig to the Applications folder to hide icons. On this version of macOS, apps elsewhere would hide their own icons too. Search still works." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘을 숨기려면 Rig을 응용 프로그램 폴더로 옮기세요. 이 macOS 버전에서 다른 위치에 있는 앱은 자기 아이콘까지 숨기게 됩니다. 검색은 그대로 쓸 수 있습니다."
+          }
+        }
+      }
+    },
+    "Move focus to active or next window" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활성 또는 다음 윈도우로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move focus to floating window" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플로팅 윈도우로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move focus to next window in app" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱의 다음 윈도우로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move focus to the Dock" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock으로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move focus to the menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move focus to window toolbar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 도구 막대로 초점 이동"
+          }
+        }
+      }
+    },
+    "Move left a space" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽으로 Space 이동"
+          }
+        }
+      }
+    },
+    "Move right a space" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽으로 Space 이동"
+          }
+        }
+      }
+    },
+    "Move the divider to the left of the arrow" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구분선을 화살표 왼쪽으로 옮기세요"
+          }
+        }
+      }
+    },
+    "Move to Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통으로 이동"
+          }
+        }
+      }
+    },
+    "Move windows to halves, thirds and corners" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우를 화면의 절반, 1/3, 모서리로 옮깁니다"
+          }
+        }
+      }
+    },
+    "Moved %lld Items to Trash" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Moved %lld Item to Trash"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Moved %lld Items to Trash"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개를 휴지통으로 옮김"
+          }
+        }
+      }
+    },
+    "Moved Items" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항목을 옮김"
+          }
+        }
+      }
+    },
+    "Mute microphone" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 음소거"
+          }
+        }
+      }
+    },
+    "Muted" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음소거됨"
+          }
+        }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름"
+          }
+        }
+      }
+    },
+    "Navigate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이동"
+          }
+        }
+      }
+    },
+    "Needs %@ access" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "권한 필요: %@"
+          }
+        }
+      }
+    },
+    "Needs Accessibility access" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "손쉬운 사용 권한 필요"
+          }
+        }
+      }
+    },
+    "Needs Accessibility access to all apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 앱에 대한 손쉬운 사용 권한 필요"
+          }
+        }
+      }
+    },
+    "Needs attention" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인 필요"
+          }
+        }
+      }
+    },
+    "Needs the Rig helper" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 도우미 필요"
+          }
+        }
+      }
+    },
+    "Network" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네트워크"
+          }
+        }
+      }
+    },
+    "Never" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안 함"
+          }
+        }
+      }
+    },
+    "Next display" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 디스플레이"
+          }
+        }
+      }
+    },
+    "Next: %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 번호: %lld"
+          }
+        }
+      }
+    },
+    "No Controls" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제어 항목 없음"
+          }
+        }
+      }
+    },
+    "No Disks to Eject" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추출할 디스크 없음"
+          }
+        }
+      }
+    },
+    "No History" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 없음"
+          }
+        }
+      }
+    },
+    "No Layout %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃 %lld 없음"
+          }
+        }
+      }
+    },
+    "No Leftovers Found" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "남은 파일 없음"
+          }
+        }
+      }
+    },
+    "No Microphone" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 없음"
+          }
+        }
+      }
+    },
+    "No Module Selected" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 모듈 없음"
+          }
+        }
+      }
+    },
+    "No Permissions Needed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요한 권한 없음"
+          }
+        }
+      }
+    },
+    "No Results" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "결과 없음"
+          }
+        }
+      }
+    },
+    "No Selection" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 항목 없음"
+          }
+        }
+      }
+    },
+    "No Shortcuts" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키 없음"
+          }
+        }
+      }
+    },
+    "No Text Found" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트를 찾지 못함"
+          }
+        }
+      }
+    },
+    "No Text on Clipboard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 텍스트 없음"
+          }
+        }
+      }
+    },
+    "No Visible Windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보이는 윈도우 없음"
+          }
+        }
+      }
+    },
+    "No active input device" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 중인 입력 기기가 없습니다"
+          }
+        }
+      }
+    },
+    "No crashes recorded." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록된 비정상 종료가 없습니다."
+          }
+        }
+      }
+    },
+    "No longer in the Trash." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 이상 휴지통에 없습니다."
+          }
+        }
+      }
+    },
+    "No matches" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일치하는 항목 없음"
+          }
+        }
+      }
+    },
+    "No matching display found." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당하는 디스플레이를 찾지 못했습니다."
+          }
+        }
+      }
+    },
+    "No matching windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일치하는 윈도우 없음"
+          }
+        }
+      }
+    },
+    "No menu bar items" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 항목 없음"
+          }
+        }
+      }
+    },
+    "No sound came through, so the app was left as is. Retrying later." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소리가 들어오지 않아 앱을 그대로 두었습니다. 나중에 다시 시도합니다."
+          }
+        }
+      }
+    },
+    "No video frames were captured." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화된 화면이 없습니다."
+          }
+        }
+      }
+    },
+    "None" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "없음"
+          }
+        }
+      }
+    },
+    "Not Installed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 안 됨"
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에"
+          }
+        }
+      }
+    },
+    "Not an App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱이 아님"
+          }
+        }
+      }
+    },
+    "Notch" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노치"
+          }
+        }
+      }
+    },
+    "Nothing Moved to Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통으로 옮긴 항목 없음"
+          }
+        }
+      }
+    },
+    "OK" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끔"
+          }
+        }
+      }
+    },
+    "Offer to remove leftovers when apps are trashed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 휴지통에 버리면 남은 파일도 지울지 묻기"
+          }
+        }
+      }
+    },
+    "On" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켬"
+          }
+        }
+      }
+    },
+    "On battery" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 중"
+          }
+        }
+      }
+    },
+    "On. If Rig quits unexpectedly, it reopens within seconds and turns off a module that keeps crashing." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜져 있습니다. Rig이 예기치 않게 종료되면 몇 초 안에 다시 열리고, 계속 문제를 일으키는 모듈은 꺼집니다."
+          }
+        }
+      }
+    },
+    "Open Activity Monitor" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "활성 상태 보기 열기"
+          }
+        }
+      }
+    },
+    "Open App Uninstaller" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 제거 열기"
+          }
+        }
+      }
+    },
+    "Open App Uninstaller…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 제거 열기…"
+          }
+        }
+      }
+    },
+    "Open Login Items & Extensions…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 항목 및 확장 프로그램 열기…"
+          }
+        }
+      }
+    },
+    "Open Mouse Settings…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마우스 설정 열기…"
+          }
+        }
+      }
+    },
+    "Open System Settings…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정 열기…"
+          }
+        }
+      }
+    },
+    "Open VoiceOver Utility" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOver 유틸리티 열기"
+          }
+        }
+      }
+    },
+    "Open at login" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 시 열기"
+          }
+        }
+      }
+    },
+    "Open at login could not be changed: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 시 열기를 변경하지 못했습니다: %@"
+          }
+        }
+      }
+    },
+    "Open history" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록 열기"
+          }
+        }
+      }
+    },
+    "Open with Return" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return 키로 열기"
+          }
+        }
+      }
+    },
+    "Options…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "옵션…"
+          }
+        }
+      }
+    },
+    "Other Apps Hidden" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱 숨김"
+          }
+        }
+      }
+    },
+    "Out of memory" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모리 부족"
+          }
+        }
+      }
+    },
+    "Output" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력"
+          }
+        }
+      }
+    },
+    "PNG conversion failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PNG로 변환하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Passwords and other private items are always ignored. Text over 1 MB and images over 40 megapixels or 50 MB are not kept." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호를 비롯한 비공개 항목은 항상 기록하지 않습니다. 1MB가 넘는 텍스트와 4천만 화소 또는 50MB가 넘는 이미지도 보관하지 않습니다."
+          }
+        }
+      }
+    },
+    "Paste" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "붙여넣기"
+          }
+        }
+      }
+    },
+    "Paste after choosing an item" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항목을 고르면 붙여넣기"
+          }
+        }
+      }
+    },
+    "Paste as Plain Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반 텍스트로 붙여넣기"
+          }
+        }
+      }
+    },
+    "Paste as plain text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반 텍스트로 붙여넣기"
+          }
+        }
+      }
+    },
+    "Paused for a moment because it responded too slowly to a key or the mouse. It resumes on its own." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키나 마우스에 너무 늦게 반응해 잠시 멈췄습니다. 곧 저절로 다시 동작합니다."
+          }
+        }
+      }
+    },
+    "Per-app audio" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 오디오"
+          }
+        }
+      }
+    },
+    "Per-app audio can't hear apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 오디오에 앱 소리가 들어오지 않음"
+          }
+        }
+      }
+    },
+    "Per-app audio can't hear your apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 오디오에 앱 소리가 들어오지 않음"
+          }
+        }
+      }
+    },
+    "Per-app audio couldn't start. Retrying later." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 오디오를 시작하지 못했습니다. 나중에 다시 시도합니다."
+          }
+        }
+      }
+    },
+    "Per-app audio keeps failing for an app" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한 앱에서 앱별 오디오가 계속 실패함"
+          }
+        }
+      }
+    },
+    "Per-app volume" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 음량"
+          }
+        }
+      }
+    },
+    "Permissions" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "권한"
+          }
+        }
+      }
+    },
+    "Pick color" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "색상 고르기"
+          }
+        }
+      }
+    },
+    "Pin" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정"
+          }
+        }
+      }
+    },
+    "Pinned" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정됨"
+          }
+        }
+      }
+    },
+    "Pinned images use more than 1 GB, so new images are not kept. Unpin some images to make room." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정한 이미지가 1GB를 넘어 새 이미지를 보관하지 않습니다. 이미지 고정을 일부 해제해 공간을 만드세요."
+          }
+        }
+      }
+    },
+    "Pinned items are kept." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정한 항목은 남습니다."
+          }
+        }
+      }
+    },
+    "Pixelate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "픽셀화"
+          }
+        }
+      }
+    },
+    "Plain" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일반 텍스트"
+          }
+        }
+      }
+    },
+    "Plugged in" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원 연결됨"
+          }
+        }
+      }
+    },
+    "Power" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전력"
+          }
+        }
+      }
+    },
+    "Preferences" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "환경설정"
+          }
+        }
+      }
+    },
+    "Presets" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프리셋"
+          }
+        }
+      }
+    },
+    "Press Caps Lock alone for Escape" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caps Lock만 누르면 Esc 입력"
+          }
+        }
+      }
+    },
+    "Press ⌘Q Again" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Q를 한 번 더 누르세요"
+          }
+        }
+      }
+    },
+    "Press ⌘Q twice" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Q 두 번 누르기"
+          }
+        }
+      }
+    },
+    "Press ⌘V to move" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘V를 누르면 이동"
+          }
+        }
+      }
+    },
+    "Previous display" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 디스플레이"
+          }
+        }
+      }
+    },
+    "Process %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로세스 %@"
+          }
+        }
+      }
+    },
+    "Put Back %lld Items" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Put Back %lld Item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Put Back %lld Items"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개를 되돌려 놓음"
+          }
+        }
+      }
+    },
+    "Put the last removed items back" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막으로 지운 항목을 되돌려 놓습니다"
+          }
+        }
+      }
+    },
+    "Quit" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료"
+          }
+        }
+      }
+    },
+    "Quit %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 종료"
+          }
+        }
+      }
+    },
+    "Quit App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 종료"
+          }
+        }
+      }
+    },
+    "Quit Rig" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 종료"
+          }
+        }
+      }
+    },
+    "Quit Rig, then move it to the Trash in Finder." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig을 종료한 다음 Finder에서 휴지통으로 옮기세요."
+          }
+        }
+      }
+    },
+    "Quit apps when last window closes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막 윈도우를 닫으면 앱 종료"
+          }
+        }
+      }
+    },
+    "Quit protection" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료 방지"
+          }
+        }
+      }
+    },
+    "Quitting %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 종료 중"
+          }
+        }
+      }
+    },
+    "Read %@ · Write %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽기 %1$@ · 쓰기 %2$@"
+          }
+        }
+      }
+    },
+    "Recent Crashes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 비정상 종료"
+          }
+        }
+      }
+    },
+    "Record" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화"
+          }
+        }
+      }
+    },
+    "Record %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 녹화"
+          }
+        }
+      }
+    },
+    "Record Shortcut" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키 입력"
+          }
+        }
+      }
+    },
+    "Record area" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영역 녹화"
+          }
+        }
+      }
+    },
+    "Record system audio" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 오디오 녹음"
+          }
+        }
+      }
+    },
+    "Recording" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화"
+          }
+        }
+      }
+    },
+    "Recording Cancelled" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화 취소됨"
+          }
+        }
+      }
+    },
+    "Recording Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화하지 못함"
+          }
+        }
+      }
+    },
+    "Recovery" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구"
+          }
+        }
+      }
+    },
+    "Rectangle" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사각형"
+          }
+        }
+      }
+    },
+    "Redact" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가리기"
+          }
+        }
+      }
+    },
+    "Redo" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 실행"
+          }
+        }
+      }
+    },
+    "Relaunch" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 실행"
+          }
+        }
+      }
+    },
+    "Remember per app" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱마다 기억"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거"
+          }
+        }
+      }
+    },
+    "Remove apps" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "남은 파일까지 제거"
+          }
+        }
+      }
+    },
+    "Remove apps together with the files they leave behind" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 남은 파일까지 함께 제거합니다"
+          }
+        }
+      }
+    },
+    "Remove formatting" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서식 제거"
+          }
+        }
+      }
+    },
+    "Remove tracking from links" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "링크에서 추적 정보 제거"
+          }
+        }
+      }
+    },
+    "Reopen Rig after a crash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비정상 종료되면 Rig 다시 열기"
+          }
+        }
+      }
+    },
+    "Repeat half or quarter shortcut to cycle sizes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "절반이나 1/4 단축키를 반복하면 크기 바꾸기"
+          }
+        }
+      }
+    },
+    "Rescan" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 검색"
+          }
+        }
+      }
+    },
+    "Reset" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "재설정"
+          }
+        }
+      }
+    },
+    "Reset Opacity" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "불투명도 재설정"
+          }
+        }
+      }
+    },
+    "Reset to 1" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1로 재설정"
+          }
+        }
+      }
+    },
+    "Reset to Default" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본값으로 재설정"
+          }
+        }
+      }
+    },
+    "Resolution" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해상도"
+          }
+        }
+      }
+    },
+    "Restore" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원"
+          }
+        }
+      }
+    },
+    "Restore Sleep" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠자기 되돌리기"
+          }
+        }
+      }
+    },
+    "Restore layout %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃 %lld 복원"
+          }
+        }
+      }
+    },
+    "Restored %lld windows" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restored %lld window"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Restored %lld windows"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 %lld개를 복원함"
+          }
+        }
+      }
+    },
+    "Reverse scroll direction" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤 방향 반대로"
+          }
+        }
+      }
+    },
+    "Rig Can’t Remove Itself" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig은 스스로 제거할 수 없음"
+          }
+        }
+      }
+    },
+    "Rig Helper" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 도우미"
+          }
+        }
+      }
+    },
+    "Rig Is Ready" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig을 쓸 준비가 됐습니다"
+          }
+        }
+      }
+    },
+    "Rig No Longer Changes Pointer Acceleration" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 더 이상 포인터 가속을 바꾸지 않음"
+          }
+        }
+      }
+    },
+    "Rig can control only some apps. Its features work with whichever app is in front, so allow Rig to control all apps." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 일부 앱만 제어할 수 있습니다. Rig은 맨 앞에 있는 앱에서 동작하므로 모든 앱을 제어하도록 허용하세요."
+          }
+        }
+      }
+    },
+    "Rig could not find the apps these belong to. Check each item: containers and support folders can hold documents and data." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일을 만든 앱을 찾지 못했습니다. 컨테이너와 지원 파일 폴더에는 문서나 데이터가 들어 있을 수 있으니 하나씩 확인하세요."
+          }
+        }
+      }
+    },
+    "Rig couldn't find its divider" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig의 구분선을 찾지 못했습니다"
+          }
+        }
+      }
+    },
+    "Rig is allowed to control only some apps. Choose all apps." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 Rig이 일부 앱만 제어할 수 있습니다. 모든 앱을 선택하세요."
+          }
+        }
+      }
+    },
+    "Rig is in safe mode after quitting unexpectedly several times, so no module starts on its own." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 여러 번 예기치 않게 종료되어 안전 모드로 실행 중입니다. 모듈이 자동으로 시작되지 않습니다."
+          }
+        }
+      }
+    },
+    "Rig is not allowed to read the clipboard. Allow it in System Settings > Privacy & Security > Paste from Other Apps." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig에 클립보드를 읽을 권한이 없습니다. 시스템 설정 > 개인정보 보호 및 보안 > 다른 앱에서 붙여넣기에서 허용하세요."
+          }
+        }
+      }
+    },
+    "Rig is reconnecting to the keyboard and mouse. Features that use them resume on their own." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드와 마우스에 다시 연결하고 있습니다. 관련 기능은 저절로 다시 동작합니다."
+          }
+        }
+      }
+    },
+    "Rig needs Accessibility for all apps to list menu bar items." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 항목을 보여주려면 모든 앱에 대한 손쉬운 사용 권한이 필요합니다."
+          }
+        }
+      }
+    },
+    "Rig needs Full Disk Access." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 디스크 접근 권한이 필요합니다."
+          }
+        }
+      }
+    },
+    "Rig needs it for all apps to hide icons." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘을 숨기려면 모든 앱에 대해 허용해야 합니다."
+          }
+        }
+      }
+    },
+    "Rig needs it to click menu bar items." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 항목을 클릭하는 데 필요합니다."
+          }
+        }
+      }
+    },
+    "Rig needs it to lock the keyboard." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드를 잠그는 데 필요합니다."
+          }
+        }
+      }
+    },
+    "Rig quit unexpectedly and was reopened." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 예기치 않게 종료되어 다시 열렸습니다."
+          }
+        }
+      }
+    },
+    "Rig quit unexpectedly in %@ and was reopened." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 모듈에서 문제가 생겨 Rig이 종료되었다가 다시 열렸습니다."
+          }
+        }
+      }
+    },
+    "Rig started in safe mode after crashing repeatedly, so this module is off." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 반복해서 비정상 종료되어 안전 모드로 시작했습니다. 그래서 이 모듈이 꺼져 있습니다."
+          }
+        }
+      }
+    },
+    "Rig started in safe mode after quitting unexpectedly several times. Modules are off." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig이 여러 번 예기치 않게 종료되어 안전 모드로 시작했습니다. 모듈은 꺼져 있습니다."
+          }
+        }
+      }
+    },
+    "Rig, needs attention" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig, 확인 필요"
+          }
+        }
+      }
+    },
+    "Right half" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 절반"
+          }
+        }
+      }
+    },
+    "Right third" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 1/3"
+          }
+        }
+      }
+    },
+    "Right two-thirds" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 2/3"
+          }
+        }
+      }
+    },
+    "Rig’s recovery agent appears as a background item in System Settings > General > Login Items & Extensions. It also opens Rig at login." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig의 복구 에이전트는 시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램에 백그라운드 항목으로 표시됩니다. 로그인할 때 Rig을 여는 역할도 합니다."
+          }
+        }
+      }
+    },
+    "Save" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장"
+          }
+        }
+      }
+    },
+    "Save Current Layout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 레이아웃 저장"
+          }
+        }
+      }
+    },
+    "Save Current Layout…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 레이아웃 저장…"
+          }
+        }
+      }
+    },
+    "Save Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장하지 못함"
+          }
+        }
+      }
+    },
+    "Save Layout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃 저장"
+          }
+        }
+      }
+    },
+    "Save picture of screen as a file" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 그림을 파일로 저장"
+          }
+        }
+      }
+    },
+    "Save picture of selected area as a file" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 영역의 그림을 파일로 저장"
+          }
+        }
+      }
+    },
+    "Save to" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장 위치"
+          }
+        }
+      }
+    },
+    "Saved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장됨"
+          }
+        }
+      }
+    },
+    "Saved %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 저장됨"
+          }
+        }
+      }
+    },
+    "Saved %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 파일을 저장했습니다."
+          }
+        }
+      }
+    },
+    "Saved State" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장된 상태"
+          }
+        }
+      }
+    },
+    "Save…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장…"
+          }
+        }
+      }
+    },
+    "Scaled" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "크기 조절"
+          }
+        }
+      }
+    },
+    "Screen" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면"
+          }
+        }
+      }
+    },
+    "Screen Capture" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 캡처"
+          }
+        }
+      }
+    },
+    "Screen Capture is not running." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 캡처가 실행 중이 아닙니다."
+          }
+        }
+      }
+    },
+    "Screen Recording" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 기록"
+          }
+        }
+      }
+    },
+    "Screen capture did not respond in time." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 캡처가 제시간에 응답하지 않았습니다."
+          }
+        }
+      }
+    },
+    "Screenshot and recording options" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷 및 기록 옵션"
+          }
+        }
+      }
+    },
+    "Screenshots" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷"
+          }
+        }
+      }
+    },
+    "Scrolling Capture" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤 캡처"
+          }
+        }
+      }
+    },
+    "Scrolling Capture Failed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤 캡처를 하지 못함"
+          }
+        }
+      }
+    },
+    "Scrolling capture" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤 캡처"
+          }
+        }
+      }
+    },
+    "Scrolling… %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크롤 중… %lld"
+          }
+        }
+      }
+    },
+    "Search" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색"
+          }
+        }
+      }
+    },
+    "Search Menu Bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 검색"
+          }
+        }
+      }
+    },
+    "Search Menu Bar…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 검색…"
+          }
+        }
+      }
+    },
+    "Search clipboard history" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록 검색"
+          }
+        }
+      }
+    },
+    "Search menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대 검색"
+          }
+        }
+      }
+    },
+    "See CPU, memory and network use" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU, 메모리, 네트워크 사용량을 봅니다"
+          }
+        }
+      }
+    },
+    "Select All" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 선택"
+          }
+        }
+      }
+    },
+    "Select an App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 선택하세요"
+          }
+        }
+      }
+    },
+    "Select next input source" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 입력 소스 선택"
+          }
+        }
+      }
+    },
+    "Select previous input source" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 입력 소스 선택"
+          }
+        }
+      }
+    },
+    "Set Up…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정하기…"
+          }
+        }
+      }
+    },
+    "Set the volume of each app and mute the microphone" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱마다 음량을 조절하고 마이크를 음소거합니다"
+          }
+        }
+      }
+    },
+    "Settings" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정"
+          }
+        }
+      }
+    },
+    "Settings file" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 파일"
+          }
+        }
+      }
+    },
+    "Settings…" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정…"
+          }
+        }
+      }
+    },
+    "Shortcuts" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키"
+          }
+        }
+      }
+    },
+    "Show Desktop" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 보기"
+          }
+        }
+      }
+    },
+    "Show Finder Search Window" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder 검색 윈도우 보기"
+          }
+        }
+      }
+    },
+    "Show Launchpad" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad 보기"
+          }
+        }
+      }
+    },
+    "Show Notification Center" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알림 센터 보기"
+          }
+        }
+      }
+    },
+    "Show Spotlight Search" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spotlight 검색 보기"
+          }
+        }
+      }
+    },
+    "Show app volumes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱별 음량 보기"
+          }
+        }
+      }
+    },
+    "Show in Finder" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder에서 보기"
+          }
+        }
+      }
+    },
+    "Show in menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대에서 보기"
+          }
+        }
+      }
+    },
+    "Show indicator when switching" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전환할 때 표시하기"
+          }
+        }
+      }
+    },
+    "Show microphone in menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대에서 마이크 보기"
+          }
+        }
+      }
+    },
+    "Show thumbnail after capture" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "캡처한 뒤 축소판 보기"
+          }
+        }
+      }
+    },
+    "Show when pointer is over the menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "포인터를 메뉴 막대에 올리면 보기"
+          }
+        }
+      }
+    },
+    "Show when scrolling over the menu bar" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대에서 스크롤하면 보기"
+          }
+        }
+      }
+    },
+    "Show window previews" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 미리보기 표시"
+          }
+        }
+      }
+    },
+    "Show windows from current Space only" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 Space의 윈도우만 보기"
+          }
+        }
+      }
+    },
+    "Shown" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "표시됨"
+          }
+        }
+      }
+    },
+    "Side buttons" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "옆 버튼"
+          }
+        }
+      }
+    },
+    "Sleep Restored" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠자기를 되돌림"
+          }
+        }
+      }
+    },
+    "Sleep is turned off for this whole Mac, and Rig's helper did not do it. An earlier version of Rig may have left it after quitting unexpectedly. Restore normal sleep?" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac 전체의 잠자기가 꺼져 있으며, Rig 도우미가 끈 것은 아닙니다. 이전 버전의 Rig이 예기치 않게 종료되면서 남겼을 수 있습니다. 잠자기를 다시 켤까요?"
+          }
+        }
+      }
+    },
+    "Smart Delete can't read the Trash. Allow Full Disk Access." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통을 읽을 수 없어 남은 파일을 찾지 못합니다. 전체 디스크 접근 권한을 허용하세요."
+          }
+        }
+      }
+    },
+    "Smooth scrolling" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부드러운 스크롤"
+          }
+        }
+      }
+    },
+    "Snap when dragging to screen edges" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 가장자리로 드래그하면 배치"
+          }
+        }
+      }
+    },
+    "Some are no longer in the Trash." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부는 더 이상 휴지통에 없습니다."
+          }
+        }
+      }
+    },
+    "Sort by" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정렬 기준"
+          }
+        }
+      }
+    },
+    "Sound" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사운드"
+          }
+        }
+      }
+    },
+    "Sound On" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소리 켜짐"
+          }
+        }
+      }
+    },
+    "Standard" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "표준"
+          }
+        }
+      }
+    },
+    "Start Fresh" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로 시작"
+          }
+        }
+      }
+    },
+    "Start automatically" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 켜기"
+          }
+        }
+      }
+    },
+    "Stay awake while these apps are open" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 앱이 열려 있는 동안 깨어 있기"
+          }
+        }
+      }
+    },
+    "Stay awake with the lid closed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "덮개를 닫아도 깨어 있기"
+          }
+        }
+      }
+    },
+    "Step" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "번호"
+          }
+        }
+      }
+    },
+    "Still Emptying the Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 휴지통을 비우는 중"
+          }
+        }
+      }
+    },
+    "Still Moving Items to Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 휴지통으로 옮기는 중"
+          }
+        }
+      }
+    },
+    "Still in the Trash." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 휴지통에 있습니다."
+          }
+        }
+      }
+    },
+    "Stop" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중지"
+          }
+        }
+      }
+    },
+    "Stop on low battery" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리가 부족하면 끄기"
+          }
+        }
+      }
+    },
+    "Stop the Mac from sleeping" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 잠자지 않게 합니다"
+          }
+        }
+      }
+    },
+    "Stopped early to limit memory use. Saved %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모리를 아끼려고 일찍 멈췄습니다. %@ 파일을 저장했습니다."
+          }
+        }
+      }
+    },
+    "Stroke" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선 굵기"
+          }
+        }
+      }
+    },
+    "Style" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스타일"
+          }
+        }
+      }
+    },
+    "Switch" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전환"
+          }
+        }
+      }
+    },
+    "Switch automatically" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 전환"
+          }
+        }
+      }
+    },
+    "Switch between windows and find them by name" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우를 전환하고 이름으로 찾습니다"
+          }
+        }
+      }
+    },
+    "Switch to Desktop 1" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 1로 전환"
+          }
+        }
+      }
+    },
+    "Switch to Desktop 2" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 2로 전환"
+          }
+        }
+      }
+    },
+    "Switch to Desktop 3" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 3으로 전환"
+          }
+        }
+      }
+    },
+    "Switch to Desktop 4" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 4로 전환"
+          }
+        }
+      }
+    },
+    "Switch windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 전환"
+          }
+        }
+      }
+    },
+    "System" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템"
+          }
+        }
+      }
+    },
+    "System Audio Recording" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 오디오 녹음"
+          }
+        }
+      }
+    },
+    "System Audio Recording isn't allowed." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 오디오 녹음 권한이 없습니다."
+          }
+        }
+      }
+    },
+    "System Default" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 기본값"
+          }
+        }
+      }
+    },
+    "System Monitor" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 모니터"
+          }
+        }
+      }
+    },
+    "Tab to change format" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab 키로 형식 변경"
+          }
+        }
+      }
+    },
+    "Take screenshots, record, and copy text from the screen" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면을 캡처하고 녹화하고, 화면의 텍스트를 복사합니다"
+          }
+        }
+      }
+    },
+    "Temperature" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "온도"
+          }
+        }
+      }
+    },
+    "Text" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "텍스트"
+          }
+        }
+      }
+    },
+    "The Rig helper did not answer (%@)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 도우미가 응답하지 않았습니다(%@)."
+          }
+        }
+      }
+    },
+    "The Rig helper is not enabled." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 도우미가 켜져 있지 않습니다."
+          }
+        }
+      }
+    },
+    "The app was not in front. Press ⌘V to paste." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱이 앞에 있지 않아 붙여넣지 않았습니다. ⌘V를 누르면 붙여넣습니다."
+          }
+        }
+      }
+    },
+    "The app's audio process went away. Retrying." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱의 오디오 프로세스가 사라졌습니다. 다시 시도하는 중입니다."
+          }
+        }
+      }
+    },
+    "The image file could not be read." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 파일을 읽지 못했습니다."
+          }
+        }
+      }
+    },
+    "The last %lld clipboard changes could not be read, so they are not in the history." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근에 복사한 %lld개를 읽지 못해 기록에 없습니다."
+          }
+        }
+      }
+    },
+    "The menu bar did not answer" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메뉴 막대가 응답하지 않았습니다"
+          }
+        }
+      }
+    },
+    "The output device didn't start. Retrying later." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 기기가 시작되지 않았습니다. 나중에 다시 시도합니다."
+          }
+        }
+      }
+    },
+    "The output device isn't available. Retrying." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력 기기를 쓸 수 없습니다. 다시 시도하는 중입니다."
+          }
+        }
+      }
+    },
+    "The recording could not be written. Check that the save folder is available and has free space." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화 파일을 저장하지 못했습니다. 저장 폴더를 쓸 수 있는지, 남은 공간이 있는지 확인하세요."
+          }
+        }
+      }
+    },
+    "The recording could not start (%@)." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화를 시작하지 못했습니다(%@)."
+          }
+        }
+      }
+    },
+    "The recovery agent did not answer." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 에이전트가 응답하지 않았습니다."
+          }
+        }
+      }
+    },
+    "These tools move windows or respond to keys, so macOS needs your permission. They stay off until you allow it." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아래 도구는 윈도우를 옮기거나 키 입력에 반응하므로 macOS의 허용이 필요합니다. 허용할 때까지는 꺼져 있습니다."
+          }
+        }
+      }
+    },
+    "Thick" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "굵게"
+          }
+        }
+      }
+    },
+    "Thin" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "얇게"
+          }
+        }
+      }
+    },
+    "This shortcut restores a saved window layout." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장해 둔 윈도우 레이아웃을 복원하는 단축키입니다."
+          }
+        }
+      }
+    },
+    "This version of macOS doesn't let apps hide menu bar icons. Search still works." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 macOS 버전에서는 앱이 메뉴 막대 아이콘을 숨길 수 없습니다. 검색은 그대로 쓸 수 있습니다."
+          }
+        }
+      }
+    },
+    "This version of macOS doesn’t allow it." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 macOS 버전에서는 할 수 없습니다."
+          }
+        }
+      }
+    },
+    "Thumbnail stays for" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "축소판 표시 시간"
+          }
+        }
+      }
+    },
+    "Time left" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "남은 시간"
+          }
+        }
+      }
+    },
+    "Toggle Keep Awake" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깨어 있기 켜거나 끄기"
+          }
+        }
+      }
+    },
+    "Toggle desktop icons" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데스크탑 아이콘 숨기기 또는 보기"
+          }
+        }
+      }
+    },
+    "Toggle microphone mute" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 음소거 켜거나 끄기"
+          }
+        }
+      }
+    },
+    "Took too long: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "너무 오래 걸려 중단함: %@"
+          }
+        }
+      }
+    },
+    "Tool" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도구"
+          }
+        }
+      }
+    },
+    "Top half" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위쪽 절반"
+          }
+        }
+      }
+    },
+    "Top processes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상위 프로세스"
+          }
+        }
+      }
+    },
+    "Top-center sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위 가운데 1/6"
+          }
+        }
+      }
+    },
+    "Top-left quarter" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 위 1/4"
+          }
+        }
+      }
+    },
+    "Top-left sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 위 1/6"
+          }
+        }
+      }
+    },
+    "Top-right quarter" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 위 1/4"
+          }
+        }
+      }
+    },
+    "Top-right sixth" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 위 1/6"
+          }
+        }
+      }
+    },
+    "Trash Emptied" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통을 비움"
+          }
+        }
+      }
+    },
+    "Trash Empty" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통이 이미 비어 있음"
+          }
+        }
+      }
+    },
+    "Treble" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고음"
+          }
+        }
+      }
+    },
+    "Try Again" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 시도"
+          }
+        }
+      }
+    },
+    "Turn Back On" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 켜기"
+          }
+        }
+      }
+    },
+    "Turn Do Not Disturb On/Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "방해금지 모드 켜기/끄기"
+          }
+        }
+      }
+    },
+    "Turn Dock Hiding On/Off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock 가리기 켜기/끄기"
+          }
+        }
+      }
+    },
+    "Turn On Again" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 켜기"
+          }
+        }
+      }
+    },
+    "Turn Zoom on or off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확대/축소 켜거나 끄기"
+          }
+        }
+      }
+    },
+    "Turn it on in Settings first." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 설정에서 켜세요."
+          }
+        }
+      }
+    },
+    "Turn keyboard access on or off" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 연결 켜거나 끄기"
+          }
+        }
+      }
+    },
+    "Turn on Displays to add a virtual display." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 디스플레이를 추가하려면 디스플레이 모듈을 켜세요."
+          }
+        }
+      }
+    },
+    "Turn on a module or edit controls to add some here." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모듈을 켜거나 제어 항목을 편집하면 여기에 표시됩니다."
+          }
+        }
+      }
+    },
+    "Turned Off After Crashes" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비정상 종료로 꺼진 모듈"
+          }
+        }
+      }
+    },
+    "Turned off after crashing %lld times" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld번 비정상 종료되어 꺼짐"
+          }
+        }
+      }
+    },
+    "Tweaks" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편의 기능"
+          }
+        }
+      }
+    },
+    "Type Shortcut" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키를 누르세요"
+          }
+        }
+      }
+    },
+    "Type to filter windows" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력하여 윈도우 찾기"
+          }
+        }
+      }
+    },
+    "Unavailable" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 없음"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 취소"
+          }
+        }
+      }
+    },
+    "Undo Move to Trash" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴지통으로 이동 실행 취소"
+          }
+        }
+      }
+    },
+    "Uninstall" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거"
+          }
+        }
+      }
+    },
+    "Uninstall apps and their leftover files" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱과 남은 파일 제거"
+          }
+        }
+      }
+    },
+    "Uninstaller" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 제거"
+          }
+        }
+      }
+    },
+    "Unknown" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알 수 없음"
+          }
+        }
+      }
+    },
+    "Unknown App" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알 수 없는 앱"
+          }
+        }
+      }
+    },
+    "Unmute microphone" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크 음소거 해제"
+          }
+        }
+      }
+    },
+    "Unpin" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정 해제"
+          }
+        }
+      }
+    },
+    "Until dismissed" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "닫을 때까지"
+          }
+        }
+      }
+    },
+    "Update interval" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 간격"
+          }
+        }
+      }
+    },
+    "Use Default Location" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 위치 사용"
+          }
+        }
+      }
+    },
+    "Use Default Settings" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 설정 사용"
+          }
+        }
+      }
+    },
+    "Use app rules" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 규칙 사용"
+          }
+        }
+      }
+    },
+    "Used by macOS: %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS에서 사용 중: %@"
+          }
+        }
+      }
+    },
+    "Version %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "버전 %@"
+          }
+        }
+      }
+    },
+    "Video frame rate" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비디오 프레임 속도"
+          }
+        }
+      }
+    },
+    "Virtual Display" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 디스플레이"
+          }
+        }
+      }
+    },
+    "Virtual Display Added" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 디스플레이 추가됨"
+          }
+        }
+      }
+    },
+    "Virtual displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가상 디스플레이"
+          }
+        }
+      }
+    },
+    "VoiceOver also uses Control-Option. Choose Caps Lock as the VoiceOver modifier in VoiceOver Utility, or change the shortcuts below." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOver도 Control-Option을 사용합니다. VoiceOver 유틸리티에서 VoiceOver 보조 키를 Caps Lock으로 바꾸거나, 아래 단축키를 바꾸세요."
+          }
+        }
+      }
+    },
+    "VoiceOver uses Control-Option too" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOver도 Control-Option을 사용함"
+          }
+        }
+      }
+    },
+    "Volume" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음량"
+          }
+        }
+      }
+    },
+    "Volume %lld%%" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음량 %lld%%"
+          }
+        }
+      }
+    },
+    "Volume keys control external displays" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음량 키로 외장 디스플레이 조절"
+          }
+        }
+      }
+    },
+    "Volume of %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 음량"
+          }
+        }
+      }
+    },
+    "WebKit" : {
+      "shouldTranslate" : false
+    },
+    "Welcome to Rig" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig 시작하기"
+          }
+        }
+      }
+    },
+    "When Copying" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복사할 때"
+          }
+        }
+      }
+    },
+    "When connected to power" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원에 연결했을 때"
+          }
+        }
+      }
+    },
+    "While icons are hidden, macOS also hides the indicator that shows when an app is controlling other apps." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이콘을 숨긴 동안에는 앱이 다른 앱을 제어하고 있음을 알리는 macOS 표시도 함께 숨겨집니다."
+          }
+        }
+      }
+    },
+    "Width" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "너비"
+          }
+        }
+      }
+    },
+    "Window Snapping" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 배치"
+          }
+        }
+      }
+    },
+    "Window Snapping Is Not Running" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 배치가 실행 중이 아님"
+          }
+        }
+      }
+    },
+    "Window Switcher" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "윈도우 전환"
+          }
+        }
+      }
+    },
+    "Workspace %lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 공간 %lld"
+          }
+        }
+      }
+    },
+    "already held by %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미 사용 중: %@"
+          }
+        }
+      }
+    },
+    "another app already changed this key (%@)" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱이 이미 이 키를 바꿈(%@)"
+          }
+        }
+      }
+    },
+    "build %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빌드 %@"
+          }
+        }
+      }
+    },
+    "config.json could not be opened (%@). Rig is using default settings and will not change the file." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json을 열지 못했습니다(%@). 기본 설정을 쓰고 있으며 이 파일은 바꾸지 않습니다."
+          }
+        }
+      }
+    },
+    "config.json could not be read, so Rig started with default settings." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json을 읽지 못해 기본 설정으로 시작했습니다."
+          }
+        }
+      }
+    },
+    "config.json could not be read, so Rig started with default settings. A copy was saved as %@." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json을 읽지 못해 기본 설정으로 시작했습니다. 사본을 %@(으)로 저장했습니다."
+          }
+        }
+      }
+    },
+    "could not change %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경하지 못함: %@"
+          }
+        }
+      }
+    },
+    "could not read %@" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽지 못함: %@"
+          }
+        }
+      }
+    },
+    "macOS Shortcut #%lld" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 단축키 #%lld"
+          }
+        }
+      }
+    },
+    "macOS lets Rig hide icons only when Rig is in the Applications folder." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS에서는 Rig이 응용 프로그램 폴더에 있어야 아이콘을 숨길 수 있습니다."
+          }
+        }
+      }
+    },
+    "macOS now has its own setting. To keep acceleration off, turn it off under Mouse > Advanced." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이제 macOS에 같은 설정이 있습니다. 가속을 끄려면 마우스 > 고급에서 끄세요."
+          }
+        }
+      }
+    },
+    "macOS refused the request" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS가 요청을 거부했습니다"
+          }
+        }
+      }
+    },
+    "rgb(%u, %u, %u)" : {
+      "shouldTranslate" : false
+    },
+    "sleep is still disabled" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠자기가 여전히 꺼져 있음"
+          }
+        }
+      }
+    },
+    "·" : {
+      "shouldTranslate" : false
+    },
+    "↑ %@" : {
+      "shouldTranslate" : false
+    },
+    "↓ %@" : {
+      "shouldTranslate" : false
+    }
+  },
+  "version" : "1.0"
+}

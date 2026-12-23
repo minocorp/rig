@@ -42,7 +42,11 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            SWIFT_EMIT_LOC_STRINGS=YES \
             build
+
+      - name: Check translations
+        run: scripts/check-localization.py build/DerivedData
 
       # Release is what ships: dSYMs, the link map and CrashAttribution.json must work there.
       - name: Build Rig.app (Release)

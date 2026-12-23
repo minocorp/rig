@@ -1,0 +1,70 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSAppleEventsUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig uses Apple Events for Finder power shortcuts such as cut-and-move files and copying paths."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder에서 파일을 잘라내 옮기고 경로를 복사하는 단축키에 사용합니다."
+          }
+        }
+      }
+    },
+    "NSAudioCaptureUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig uses System Audio Recording to control per-app volume, audio routing, and optional screen recording sound."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱마다 음량과 출력 기기를 조절하고, 화면을 녹화할 때 소리를 함께 녹음하는 데 사용합니다."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig accesses microphone device state to mute your mic globally and prevent Bluetooth headsets from switching your input."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크를 음소거하고, Bluetooth 헤드셋이 입력 기기를 바꾸지 못하게 하는 데 사용합니다."
+          }
+        }
+      }
+    },
+    "NSScreenCaptureUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rig uses Screen Recording for screenshots, area OCR, color picking, screen recording, and live window thumbnails."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크린샷, 화면 녹화, 영역 텍스트 복사, 색상 고르기, 윈도우 미리보기에 사용합니다."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
