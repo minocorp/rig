@@ -185,6 +185,13 @@ struct SnapMemoryTests {
         #expect(snap(&memory, .leftHalf, now: 3) == .leftHalf)
     }
 
+    @Test func repeatedQuarterShortcutReachesTheSixth() {
+        var memory = SnapMemory()
+        #expect(snap(&memory, .topRightQuarter, now: 0) == .topRightQuarter)
+        #expect(snap(&memory, .topRightQuarter, now: 1) == .topRightSixth)
+        #expect(snap(&memory, .topRightQuarter, now: 2) == .topRightQuarter)
+    }
+
     @Test func cycleRestartsAfterAPauseWhenTheWindowMoved() {
         var memory = SnapMemory()
         _ = snap(&memory, .leftHalf, now: 0)

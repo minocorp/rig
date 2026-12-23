@@ -8,6 +8,8 @@ struct WindowSwitcherHUDView: View {
     let selectedIndex: Int
     let showThumbnails: Bool
     let searchQuery: String
+    /// The symbol of the modifier that W, M and Q need, such as ⌘.
+    let actionModifier: String
     let onSelect: (Int) -> Void
 
     private var selectedID: String? {
@@ -30,9 +32,9 @@ struct WindowSwitcherHUDView: View {
             Divider()
             KeyHintBar([
                 KeyHint("↩", "Switch"),
-                KeyHint("W", "Close"),
-                KeyHint("M", "Minimize"),
-                KeyHint("Q", "Quit")
+                KeyHint("\(actionModifier)W", "Close"),
+                KeyHint("\(actionModifier)M", "Minimize"),
+                KeyHint("\(actionModifier)Q", "Quit")
             ])
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)

@@ -955,7 +955,7 @@ public final class AppUninstallerModule: UtilityModule {
     }
 
     public func makeSettingsView(_ context: ModuleSettingsContext) -> AnyView {
-        AnyView(AppUninstallerSettingsView(context: context))
+        AnyView(AppUninstallerSettingsView(module: self, context: context))
     }
 
     public func makeControls(_ context: ModuleSettingsContext) -> [ControlCenterItem] {
@@ -1074,6 +1074,7 @@ private struct SmartDeleteDialogView: View {
 }
 
 private struct AppUninstallerSettingsView: View {
+    let module: AppUninstallerModule
     let context: ModuleSettingsContext
 
     private var config: AppUninstallerConfig {
@@ -1083,6 +1084,11 @@ private struct AppUninstallerSettingsView: View {
     private var smartDeleteEnabled: Bool { config.smartDeleteEnabled }
 
     var body: some View {
+        Section {
+            LabeledContent("Uninstall apps and their leftover files") {
+                Button("Open App Uninstaller…") { module.showWindow() }
+            }
+        }
         Section {
             SettingsToggle("Offer to remove leftovers when apps are trashed", isOn: Binding(
                 get: { smartDeleteEnabled },

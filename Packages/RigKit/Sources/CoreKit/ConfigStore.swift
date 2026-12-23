@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Observation
 
@@ -486,8 +487,43 @@ public final class ConfigStore {
             pinIfMissing(&cfg, moduleID: RigModuleID.windowManager, key: "snapOnDrag", value: .bool(true))
             pinIfMissing(&cfg, moduleID: RigModuleID.macosTweaks, key: "finderCopyPathEnabled", value: .bool(true))
         }
+        if cfg.schemaVersion < 4 {
+            keepOldSixthShortcuts(&cfg)
+        }
         cfg.schemaVersion = max(cfg.schemaVersion, RigConfig.currentSchemaVersion)
         return cfg
+    }
+
+    /// The ⌃⌥⇧ defaults the six sixths had until 2.3.0.
+    private nonisolated static let oldSixthDefaults = [
+        "windowManager.topLeftSixth": kVK_ANSI_U,
+        "windowManager.topCenterSixth": kVK_ANSI_I,
+        "windowManager.topRightSixth": kVK_ANSI_O,
+        "windowManager.bottomLeftSixth": kVK_ANSI_J,
+        "windowManager.bottomCenterSixth": kVK_ANSI_K,
+        "windowManager.bottomRightSixth": kVK_ANSI_L,
+    ].mapValues { HotkeySpec(keyCode: UInt32($0), modifiers: ["control", "option", "shift"]) }
+
+    /// The sixths have no default shortcut any more, because two of them collided with
+    /// other Rig defaults and only one of the two worked. Existing users keep theirs,
+    /// except where another module that is turned on uses the same keys.
+    private nonisolated static func keepOldSixthShortcuts(_ cfg: inout RigConfig) {
+        // Defaults reach the file only when it is next saved, so these may be missing.
+        var hotkeys = cfg.hotkeys
+        for (actionID, key) in [("keepAwake.toggle", kVK_ANSI_K), ("screenCapture.ocr", kVK_ANSI_O)] where hotkeys[actionID] == nil {
+            hotkeys[actionID] = .assigned(HotkeySpec(keyCode: UInt32(key), modifiers: ["control", "option", "shift"]))
+        }
+        let enabled = Set(cfg.enabledModules)
+        for (actionID, spec) in oldSixthDefaults {
+            let binding = cfg.hotkeys[actionID] ?? .assigned(spec)
+            guard binding == .assigned(spec) else { continue }
+            let taken = hotkeys.contains { other, otherBinding in
+                other != actionID
+                    && otherBinding == .assigned(spec)
+                    && enabled.contains(String(other.prefix { $0 != "." }))
+            }
+            cfg.hotkeys[actionID] = taken ? .cleared : binding
+        }
     }
 
     private nonisolated static func pinIfMissing(_ cfg: inout RigConfig, moduleID: String, key: String, value: JSONValue) {

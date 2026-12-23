@@ -25,7 +25,7 @@ struct WindowManagerSettingsView: View {
                 get: { config.snapOnDrag },
                 set: { enabled in updateConfig { $0.snapOnDrag = enabled } }
             ))
-            SettingsToggle("Repeat half shortcut to cycle sizes", isOn: Binding(
+            SettingsToggle("Repeat half or quarter shortcut to cycle sizes", isOn: Binding(
                 get: { config.repeatedHotkeyCycling },
                 set: { enabled in updateConfig { $0.repeatedHotkeyCycling = enabled } }
             ))

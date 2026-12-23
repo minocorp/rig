@@ -442,6 +442,7 @@ public final class WindowSwitcherModule: UtilityModule {
             selectedIndex: clampedIndex,
             showThumbnails: thumbnails,
             searchQuery: searchQuery,
+            actionModifier: SwitcherKeyMachine.actionModifierSymbol(for: keyState.withLock { $0.cycleSpec }),
             onSelect: { [weak self] idx in
                 self?.selectedIndex = idx
                 self?.dismiss(commit: true)

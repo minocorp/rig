@@ -49,6 +49,27 @@ struct SwitcherKeyMachine: Sendable {
         spec.cgEventFlags.subtracting(.maskShift)
     }
 
+    /// The modifier that turns W, M and Q into window actions; without it they are search
+    /// text. ⌘, unless the shortcut itself is held with ⌘.
+    static func actionModifier(for spec: HotkeySpec?) -> String? {
+        let held = spec?.modifiers ?? []
+        return ["command", "option", "control"].first { !held.contains($0) }
+    }
+
+    static func actionModifierSymbol(for spec: HotkeySpec?) -> String {
+        switch actionModifier(for: spec) {
+        case "command": "⌘"
+        case "option": "⌥"
+        case "control": "⌃"
+        default: ""
+        }
+    }
+
+    private func isAction(_ activeMods: CGEventFlags) -> Bool {
+        guard let modifier = Self.actionModifier(for: cycleSpec) else { return false }
+        return activeMods.contains(HotkeySpec(keyCode: 0, modifiers: [modifier]).cgEventFlags)
+    }
+
     mutating func handle(
         type: CGEventType,
         keyCode: UInt32,
@@ -165,13 +186,13 @@ struct SwitcherKeyMachine: Sendable {
         case kVK_Delete:
             return Output(decision: .swallow, command: .backspace)
 
-        case kVK_ANSI_W where !hasSearchQuery || activeMods.contains(.maskCommand):
+        case kVK_ANSI_W where isAction(activeMods):
             return Output(decision: .swallow, command: .closeSelected)
 
-        case kVK_ANSI_Q where !hasSearchQuery || activeMods.contains(.maskCommand):
+        case kVK_ANSI_Q where isAction(activeMods):
             return Output(decision: .swallow, command: .quitSelected)
 
-        case kVK_ANSI_M where !hasSearchQuery || activeMods.contains(.maskCommand):
+        case kVK_ANSI_M where isAction(activeMods):
             return Output(decision: .swallow, command: .toggleMinimizeSelected)
 
         default:

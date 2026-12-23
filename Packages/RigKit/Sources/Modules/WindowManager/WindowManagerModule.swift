@@ -66,7 +66,9 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    public var defaultHotkey: HotkeySpec {
+    /// Nil for the sixths: their old defaults collided with Keep Awake and Copy Text, and
+    /// repeating a quarter shortcut reaches the corner ones.
+    public var defaultHotkey: HotkeySpec? {
         let ctrlOpt = ["control", "option"]
         let ctrlOptShift = ["control", "option", "shift"]
         let ctrlOptCmd = ["control", "option", "command"]
@@ -84,12 +86,8 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
         case .rightThird: return HotkeySpec(keyCode: UInt32(kVK_ANSI_G), modifiers: ctrlOpt)
         case .leftTwoThirds: return HotkeySpec(keyCode: UInt32(kVK_ANSI_E), modifiers: ctrlOpt)
         case .rightTwoThirds: return HotkeySpec(keyCode: UInt32(kVK_ANSI_T), modifiers: ctrlOpt)
-        case .topLeftSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_U), modifiers: ctrlOptShift)
-        case .topCenterSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_I), modifiers: ctrlOptShift)
-        case .topRightSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_O), modifiers: ctrlOptShift)
-        case .bottomLeftSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_J), modifiers: ctrlOptShift)
-        case .bottomCenterSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_K), modifiers: ctrlOptShift)
-        case .bottomRightSixth: return HotkeySpec(keyCode: UInt32(kVK_ANSI_L), modifiers: ctrlOptShift)
+        case .topLeftSixth, .topCenterSixth, .topRightSixth,
+             .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth: return nil
         case .maximize: return HotkeySpec(keyCode: UInt32(kVK_Return), modifiers: ctrlOpt)
         case .almostMaximize: return HotkeySpec(keyCode: UInt32(kVK_ANSI_M), modifiers: ctrlOpt)
         case .center: return HotkeySpec(keyCode: UInt32(kVK_ANSI_C), modifiers: ctrlOpt)
@@ -103,6 +101,10 @@ public enum WindowSnapAction: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .leftHalf: return [.leftHalf, .leftTwoThirds, .leftThird]
         case .rightHalf: return [.rightHalf, .rightTwoThirds, .rightThird]
+        case .topLeftQuarter: return [.topLeftQuarter, .topLeftSixth]
+        case .topRightQuarter: return [.topRightQuarter, .topRightSixth]
+        case .bottomLeftQuarter: return [.bottomLeftQuarter, .bottomLeftSixth]
+        case .bottomRightQuarter: return [.bottomRightQuarter, .bottomRightSixth]
         default: return nil
         }
     }
@@ -508,7 +510,15 @@ public final class WindowManagerModule: UtilityModule {
     }
 
     public func restoreWorkspaceLayout(at index: Int) {
-        guard config.savedLayouts.indices.contains(index) else { return }
+        guard config.savedLayouts.indices.contains(index) else {
+            HUDController.shared.show(
+                symbol: "rectangle.3.group",
+                title: "No Layout \(index + 1)",
+                subtitle: "Save it in Settings",
+                duration: 2.5
+            )
+            return
+        }
         restoreWorkspaceLayout(config.savedLayouts[index])
     }
 
